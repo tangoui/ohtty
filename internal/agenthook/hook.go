@@ -1,0 +1,116 @@
+package agenthook
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/client"
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+)
+
+const limit = 256 << 10
+
+type payload struct {
+	Event            string `json:"hook_event_name"`
+	Type             string `json:"type"`
+	NotificationType string `json:"notification_type"`
+	Message          string `json:"message"`
+	Assistant        string `json:"last_assistant_message"`
+	CodexAssistant   string `json:"last-assistant-message"`
+	SessionID        string `json:"session_id"`
+	ThreadID         string `json:"thread-id"`
+	TurnID           string `json:"turn-id"`
+	Tool             string `json:"tool_name"`
+	ToolInput        struct {
+		Command string `json:"command"`
+	} `json:"tool_input"`
+}
+
+func Decode(agent string, b []byte) (ipc.HookReport, error) {
+	var p payload
+	if len(b) > limit || json.Unmarshal(b, &p) != nil {
+		return ipc.HookReport{}, errors.New("invalid hook input")
+	}
+	report := ipc.HookReport{Agent: model.CommandKind(agent), AgentID: model.SafeSummary(p.SessionID), TurnID: model.SafeSummary(p.TurnID)}
+	switch agent {
+	case "claude":
+		switch p.Event {
+		case "Notification":
+			switch p.NotificationType {
+			case "permission_prompt":
+				report.Reason = model.Approval
+			case "idle_prompt", "elicitation_dialog", "elicitation":
+				report.Reason = model.Answer
+			}
+			report.Summary = p.Message
+		case "Stop":
+			report.Reason, report.Summary = model.Done, p.Assistant
+		}
+	case "codex":
+		if p.Type == "agent-turn-complete" {
+			report.Reason, report.AgentID, report.Summary = model.Done, model.SafeSummary(p.ThreadID), p.CodexAssistant
+		}
+		switch p.Event {
+		case "PermissionRequest":
+			report.Reason, report.Summary = model.Approval, p.Tool
+			if p.ToolInput.Command != "" {
+				report.Summary = p.ToolInput.Command
+			}
+		case "PostToolUse":
+			report.ClearApproval = true
+		}
+	default:
+		return ipc.HookReport{}, errors.New("unknown agent")
+	}
+	report.Summary = model.SafeSummary(report.Summary)
+	return report, nil
+}
+
+func Run(args []string, in io.Reader, env func(string) string) {
+	if len(args) == 0 {
+		return
+	}
+	endpoint, pane, session, instance := env("OHSSH_IPC_ENDPOINT"), env("OHSSH_PANE_ID"), env("OHSSH_SESSION_ID"), env("OHSSH_PANE_INSTANCE")
+	if endpoint == "" || pane == "" || session == "" || instance == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Millisecond)
+	defer cancel()
+	var b []byte
+	if len(args) > 1 {
+		b = []byte(args[len(args)-1])
+	} else {
+		result := make(chan []byte, 1)
+		go func() {
+			data, err := io.ReadAll(io.LimitReader(in, limit+1))
+			if err != nil {
+				data = nil
+			}
+			result <- data
+		}()
+		select {
+		case b = <-result:
+		case <-ctx.Done():
+			return
+		}
+	}
+	report, err := Decode(args[0], b)
+	if err != nil || (report.Reason == "" && !report.ClearApproval) {
+		return
+	}
+	report.Instance = instance
+	profile, err := ipc.NewProfile(endpoint)
+	if err != nil {
+		return
+	}
+	remote, err := client.Dial(ctx, profile)
+	if err != nil {
+		return
+	}
+	defer remote.Close()
+	_ = remote.Call(ctx, ipc.Control{Op: "notifyEvent", SessionID: session, PaneID: pane, Hook: report}, nil)
+}

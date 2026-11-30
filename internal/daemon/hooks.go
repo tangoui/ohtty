@@ -1,0 +1,52 @@
+package daemon
+
+import (
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+	"time"
+)
+
+func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	terminal := d.terminals[paneID]
+	if terminal == nil || terminal.sessionID != sessionID || terminal.instance != report.Instance {
+		return ipc.ErrProtocol
+	}
+	if report.Agent != model.Claude && report.Agent != model.Codex {
+		return ipc.ErrProtocol
+	}
+	if report.TurnID != "" && report.TurnID == terminal.lastTurn {
+		return nil
+	}
+	next := d.state.Clone()
+	pane := next.Session(sessionID).Pane(paneID)
+	if pane == nil || pane.Status != model.Running {
+		return ipc.ErrProtocol
+	}
+	if validAgentID(report.AgentID) {
+		pane.Agent, pane.AgentID = report.Agent, report.AgentID
+	}
+	if terminal.agentKind == model.Shell && !terminal.command.started.IsZero() {
+		terminal.command.agent = report.Agent
+	}
+	if report.ClearApproval {
+		current := next.Attention.Latest[paneID]
+		if current.Source == "codex" && (current.Reason == model.Approval || current.Reason == model.Inferred) {
+			next.Attention.Forget(paneID)
+		} else {
+			return nil
+		}
+	} else {
+		if report.Reason != model.Approval && report.Reason != model.Answer && report.Reason != model.Done {
+			return ipc.ErrProtocol
+		}
+		next.Attention.Publish(model.AttentionEvent{HostID: next.Session(sessionID).HostID, SessionID: sessionID, PaneID: paneID,
+			Reason: report.Reason, Source: string(report.Agent), Summary: model.SafeSummary(report.Summary), At: time.Now()}, d.isFocused(paneID))
+	}
+	if err := d.saveAttention(next, true); err != nil {
+		return err
+	}
+	terminal.lastTurn = report.TurnID
+	return nil
+}

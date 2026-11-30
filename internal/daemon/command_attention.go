@@ -1,0 +1,89 @@
+package daemon
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/tango/ui/terminal/vt"
+)
+
+type commandTracker struct {
+	line    string
+	started time.Time
+	agent   model.CommandKind
+}
+
+func (t *commandTracker) observe(e vt.Event, at time.Time, settings model.NotificationSettings) model.AttentionEvent {
+	switch e.Kind {
+	case vt.EventCommandLine:
+		t.line = e.CommandLine
+	case vt.EventCommandStart:
+		if t.started.IsZero() {
+			t.started = at
+			t.agent = commandAgent(t.line)
+		}
+	case vt.EventCommandEnd:
+		start, line, agent := t.started, t.line, t.agent
+		*t = commandTracker{}
+		if start.IsZero() || !e.HasExitCode || agent != "" || at.Sub(start) < settings.Threshold(e.ExitCode) {
+			break
+		}
+		result := model.AttentionEvent{Reason: model.Done, Source: "shell", At: at, ExitCode: e.ExitCode, Summary: line, Duration: at.Sub(start)}
+		if e.ExitCode != 0 {
+			result.Reason = model.Failure
+			result.Summary = fmt.Sprintf("%s · 退出 %d", line, e.ExitCode)
+		}
+		return result
+	}
+	return model.AttentionEvent{}
+}
+
+func commandAgent(line string) model.CommandKind {
+	fields := strings.Fields(line)
+	for _, field := range fields {
+		switch field {
+		case "exec", "env", "command", "nohup", "time":
+			continue
+		}
+		if strings.Contains(field, "=") {
+			continue
+		}
+		base := field[strings.LastIndex(field, "/")+1:]
+		base = strings.Trim(base, "\"';&|")
+		if base == "codex" || base == "claude" {
+			return model.CommandKind(base)
+		}
+		break
+	}
+	return ""
+}
+
+var approvalPatterns = []string{
+	"Would you like to run the following command?",
+	"Would you like to grant these permissions?",
+	"Would you like to make the following edits?",
+	"Would you like to send input to the existing terminal?",
+	"Do you want to approve network access to",
+}
+
+func approvalScreen(screen string, patterns []string) bool {
+	if len(patterns) == 0 {
+		patterns = approvalPatterns
+	}
+	lines := strings.Split(screen, "\n")
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		for _, p := range patterns {
+			if p == "" || !strings.HasPrefix(line, p) {
+				continue
+			}
+			choices := strings.Join(lines[i:min(i+14, len(lines))], "\n")
+			if strings.Contains(choices, "1.") && (strings.Contains(choices, "2.") || strings.Contains(choices, "esc")) {
+				return true
+			}
+		}
+	}
+	return false
+}

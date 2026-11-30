@@ -1,0 +1,195 @@
+package model
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+type Reason string
+
+const (
+	Approval Reason = "approval"
+	Answer   Reason = "answer"
+	Inferred Reason = "inferred"
+	Failure  Reason = "failure"
+	Done     Reason = "done"
+)
+
+func (r Reason) Label() string {
+	switch r {
+	case Approval:
+		return "等审批"
+	case Answer:
+		return "等回答"
+	case Inferred:
+		return "可能在等审批"
+	case Failure:
+		return "失败"
+	case Done:
+		return "跑完"
+	}
+	return ""
+}
+
+func (r Reason) Priority() int {
+	switch r {
+	case Approval:
+		return 100
+	case Answer:
+		return 90
+	case Inferred:
+		return 80
+	case Failure:
+		return 70
+	case Done:
+		return 60
+	}
+	return 0
+}
+
+type NotificationSettings struct {
+	Disabled          bool            `json:",omitempty"`
+	Silent            bool            `json:",omitempty"`
+	DisabledReasons   map[Reason]bool `json:",omitempty"`
+	MutedSessions     map[string]bool `json:",omitempty"`
+	MutedUntil        time.Time       `json:",omitzero"`
+	CompletionSeconds int             `json:",omitempty"`
+	FailureSeconds    int             `json:",omitempty"`
+	IdleSeconds       int             `json:",omitempty"`
+	ApprovalPatterns  []string        `json:",omitempty"`
+}
+
+func (s NotificationSettings) Allows(reason Reason, session string, now time.Time) bool {
+	return !s.Disabled && !s.DisabledReasons[reason] && !s.MutedSessions[session] && !now.Before(s.MutedUntil)
+}
+func (s NotificationSettings) PlaySound() bool { return !s.Silent }
+func (s NotificationSettings) Threshold(code int) time.Duration {
+	seconds := s.CompletionSeconds
+	fallback := 10
+	if code != 0 {
+		seconds = s.FailureSeconds
+		fallback = 3
+	}
+	if seconds <= 0 {
+		seconds = fallback
+	}
+	return time.Duration(seconds) * time.Second
+}
+func (s NotificationSettings) Idle() time.Duration {
+	seconds := s.IdleSeconds
+	if seconds <= 0 {
+		seconds = 3
+	}
+	return time.Duration(seconds) * time.Second
+}
+func (s NotificationSettings) clone() NotificationSettings {
+	s.DisabledReasons = maps.Clone(s.DisabledReasons)
+	s.MutedSessions = maps.Clone(s.MutedSessions)
+	s.ApprovalPatterns = slices.Clone(s.ApprovalPatterns)
+	return s
+}
+
+type AttentionEvent struct {
+	Sequence                  uint64
+	HostID, SessionID, PaneID string
+	Reason                    Reason
+	Source, Summary           string
+	At                        time.Time
+	Duration                  time.Duration `json:",omitempty"`
+	ExitCode                  int
+	Unread                    bool
+	Attempted                 bool   `json:",omitempty"`
+	DeliveredID               string `json:",omitempty"`
+}
+
+type Attention struct {
+	Sequence uint64                    `json:",omitempty"`
+	Revision uint64                    `json:",omitempty"`
+	Latest   map[string]AttentionEvent `json:",omitempty"`
+	Withdraw []string                  `json:",omitempty"`
+}
+
+func (a Attention) Clone() Attention {
+	a.Latest = maps.Clone(a.Latest)
+	a.Withdraw = slices.Clone(a.Withdraw)
+	return a
+}
+
+func (a *Attention) Publish(event AttentionEvent, read bool) AttentionEvent {
+	if a.Latest == nil {
+		a.Latest = make(map[string]AttentionEvent)
+	}
+	a.QueueWithdrawal(a.Latest[event.PaneID].DeliveredID)
+	a.Sequence++
+	event.Sequence = a.Sequence
+	event.Unread = !read
+	a.Latest[event.PaneID] = event
+	return event
+}
+
+func (a *Attention) QueueWithdrawal(id string) {
+	if id != "" && !slices.Contains(a.Withdraw, id) {
+		a.Withdraw = append(a.Withdraw, id)
+	}
+}
+
+func (a *Attention) Read(pane string, seq uint64) bool {
+	event, ok := a.Latest[pane]
+	if !ok || !event.Unread || (seq != 0 && event.Sequence != seq) {
+		return false
+	}
+	a.QueueWithdrawal(event.DeliveredID)
+	event.Unread, event.DeliveredID = false, ""
+	a.Latest[pane] = event
+	return true
+}
+
+func (a *Attention) Forget(pane string) bool {
+	event, ok := a.Latest[pane]
+	if !ok {
+		return false
+	}
+	a.QueueWithdrawal(event.DeliveredID)
+	delete(a.Latest, pane)
+	return true
+}
+
+func (a Attention) Unread() []AttentionEvent {
+	events := make([]AttentionEvent, 0, len(a.Latest))
+	for _, event := range a.Latest {
+		if event.Unread {
+			events = append(events, event)
+		}
+	}
+	slices.SortFunc(events, func(a, b AttentionEvent) int {
+		if a.At.Equal(b.At) {
+			if a.Sequence > b.Sequence {
+				return -1
+			}
+			if a.Sequence < b.Sequence {
+				return 1
+			}
+			return 0
+		}
+		return b.At.Compare(a.At)
+	})
+	return events
+}
+
+// SafeSummary limits notifications to one line of terminal-safe text.
+func SafeSummary(s string) string {
+	s, _, _ = strings.Cut(s, "\n")
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(s) {
+		if b.Len() >= 384 {
+			break
+		}
+		if !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}

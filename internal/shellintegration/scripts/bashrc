@@ -1,0 +1,49 @@
+[[ -r ~/.bashrc ]] && source ~/.bashrc
+_ohssh_running=0
+_ohssh_ready=0
+_ohssh_prompt_command=$(declare -p PROMPT_COMMAND 2>/dev/null)
+_ohssh_debug_trap=$(trap -p DEBUG)
+_ohssh_osc7() {
+  local LC_ALL=C p=$PWD ch encoded= i
+  for ((i=0; i<${#p}; i++)); do
+    ch=${p:i:1}
+    case "$ch" in [a-zA-Z0-9/._~-]) encoded=$encoded$ch ;;
+    *) printf -v ch '%%%02X' "'$ch"; encoded=$encoded$ch ;; esac
+  done
+  printf '\033]7;file://%s\007' "$encoded"
+}
+_ohssh_prompt() {
+  local code=$?
+  _ohssh_ready=0
+  if [[ $_ohssh_running == 1 ]]; then printf '\033]133;D;%d\007' "$code"; fi
+  _ohssh_running=0
+  _ohssh_osc7
+  printf '\033]133;A\007'
+  return "$code"
+}
+_ohssh_prompt_end() { _ohssh_ready=1; }
+_ohssh_debug() {
+  [[ $_ohssh_ready == 1 ]] || return 0
+  case "$1" in _ohssh_*) return 0 ;; esac
+  _ohssh_ready=0
+  _ohssh_running=1
+  local line=$1
+  line=${line//\\/\\\\}
+  line=${line//;/\\x3b}
+  line=${line//$'\e'/\\x1b}
+  line=${line//$'\a'/\\x07}
+  printf '\033]633;E;%s\007\033]133;C\007' "$line"
+}
+if [[ $_ohssh_prompt_command == 'declare -a '* ]]; then
+  PROMPT_COMMAND=(_ohssh_prompt "${PROMPT_COMMAND[@]}" _ohssh_prompt_end)
+else
+  PROMPT_COMMAND="_ohssh_prompt; ${PROMPT_COMMAND:+$PROMPT_COMMAND; }_ohssh_prompt_end"
+fi
+PS1="${PS1}"'\[\e]133;B\a\]'
+if [[ -n $_ohssh_debug_trap ]]; then
+  _ohssh_debug_trap=${_ohssh_debug_trap% DEBUG}
+  eval "set -- ${_ohssh_debug_trap#trap -- }"
+  trap '_ohssh_debug "$BASH_COMMAND"; '"$1" DEBUG
+else
+  trap '_ohssh_debug "$BASH_COMMAND"' DEBUG
+fi

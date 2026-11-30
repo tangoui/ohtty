@@ -1,0 +1,203 @@
+package window
+
+import (
+	"context"
+	"errors"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/client"
+	"github.com/tangoui/ohssh/internal/ipc"
+)
+
+// paneSource owns IPC attachments for one view. It can reconnect without
+// changing the view or moving the terminal's retained UI state.
+type paneSource struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	paneID string
+
+	mu       sync.Mutex
+	client   *client.Client
+	active   *client.Stream
+	changed  chan struct{}
+	liveOnly bool
+	focused  bool
+	grid     ipc.Grid
+}
+
+func newPaneSource(ctx context.Context, id string) *paneSource {
+	ctx, cancel := context.WithCancel(ctx)
+	return &paneSource{ctx: ctx, cancel: cancel, paneID: id, changed: make(chan struct{})}
+}
+
+func (s *paneSource) setClient(c *client.Client) {
+	s.mu.Lock()
+	if s.client == c {
+		s.mu.Unlock()
+		return
+	}
+	s.client = c
+	s.liveOnly = false
+	old := s.active
+	s.active = nil
+	s.wakeLocked()
+	s.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+}
+
+func (s *paneSource) wakeLocked() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+func (s *paneSource) retryLive() {
+	s.mu.Lock()
+	s.liveOnly = true
+	old := s.active
+	s.active = nil
+	s.wakeLocked()
+	s.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+}
+
+func (s *paneSource) Resize(cols, rows, width, height int) error {
+	g := ipc.Grid{Cols: min(cols, 400), Rows: min(rows, 200), Width: min(width, 65535), Height: min(height, 65535)}
+	if !g.Valid() {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.grid = g
+	if s.active != nil {
+		return s.active.Resize(g)
+	}
+	return nil
+}
+
+func (s *paneSource) setFocused(focused bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.focused == focused {
+		return
+	}
+	s.focused = focused
+	if s.active != nil {
+		s.active.ReportAttentionFocus(focused)
+	}
+	if focused && s.active != nil {
+		_ = s.active.Focus()
+	}
+}
+
+func (s *paneSource) Write(data []byte) (int, error) {
+	s.mu.Lock()
+	stream := s.active
+	s.mu.Unlock()
+	if stream == nil {
+		return 0, io.ErrClosedPipe
+	}
+	return stream.Write(data)
+}
+
+func (s *paneSource) Close() error {
+	s.cancel()
+	s.setClient(nil)
+	return nil
+}
+
+func (s *paneSource) next() (ipc.Frame, error) {
+	for s.ctx.Err() == nil {
+		s.mu.Lock()
+		remote, stream, live, changed := s.client, s.active, s.liveOnly, s.changed
+		s.mu.Unlock()
+		if remote == nil {
+			select {
+			case <-changed:
+				continue
+			case <-s.ctx.Done():
+				return ipc.Frame{}, io.EOF
+			}
+		}
+		if stream == nil {
+			s.attach(remote, live, changed)
+			continue
+		}
+		f, err := stream.Next(s.ctx)
+		s.mu.Lock()
+		matches := s.active == stream
+		if matches && (err != nil || f.Kind == ipc.StreamEnd) {
+			s.active = nil
+			if errors.Is(err, ipc.ErrProtocol) {
+				s.liveOnly = true
+			}
+		}
+		s.mu.Unlock()
+		if !matches {
+			continue
+		}
+		if err == nil && f.Kind != ipc.StreamEnd {
+			return f, nil
+		}
+		stream.Close()
+		if err != nil && remoteClosed(remote) {
+			select {
+			case <-changed:
+			case <-s.ctx.Done():
+			}
+		}
+	}
+	return ipc.Frame{}, io.EOF
+}
+
+func remoteClosed(remote *client.Client) bool {
+	select {
+	case <-remote.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *paneSource) attach(remote *client.Client, live bool, changed <-chan struct{}) {
+	ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
+	stream, err := remote.Attach(ctx, s.paneID, live)
+	cancel()
+	if errors.Is(err, client.ErrTerminalUnavailable) {
+		select {
+		case <-s.ctx.Done():
+		case <-changed:
+		}
+		return
+	}
+	if err != nil {
+		timer := time.NewTimer(200 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-s.ctx.Done():
+		case <-changed:
+		case <-timer.C:
+		}
+		return
+	}
+	s.mu.Lock()
+	if s.ctx.Err() != nil || s.changed != changed {
+		s.mu.Unlock()
+		stream.Close()
+		return
+	}
+	s.active = stream
+	if s.grid.Valid() {
+		_ = stream.Resize(s.grid)
+	}
+	if s.focused {
+		_ = stream.Focus()
+		stream.ReportAttentionFocus(true)
+	}
+	s.mu.Unlock()
+}

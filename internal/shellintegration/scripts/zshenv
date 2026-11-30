@@ -1,0 +1,6 @@
+_ohssh_wrapper_zdotdir=$ZDOTDIR
+export ZDOTDIR="$OHSSH_ORIGINAL_ZDOTDIR"
+[[ -r "$ZDOTDIR/.zshenv" ]] && source "$ZDOTDIR/.zshenv"
+export OHSSH_ORIGINAL_ZDOTDIR="$ZDOTDIR"
+export ZDOTDIR="$_ohssh_wrapper_zdotdir"
+unset _ohssh_wrapper_zdotdir

@@ -1,0 +1,69 @@
+package shellintegration
+
+import (
+	"embed"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/tangoui/tango/sys/pty"
+)
+
+//go:embed scripts/*
+var scripts embed.FS
+
+func Prepare(root string, opts *pty.Options) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	name := filepath.Base(opts.Path)
+	if name != "zsh" && name != "bash" && name != "fish" {
+		return nil
+	}
+	env := opts.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	if envValue(env, "OHSSH_SHELL_INTEGRATED") != "" {
+		return nil
+	}
+	dir := filepath.Join(root, "shell-v1")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	for _, file := range []string{"zshenv", "zshrc", "bashrc", "fish.fish"} {
+		body, _ := scripts.ReadFile("scripts/" + file)
+		target := filepath.Join(dir, file)
+		if file == "zshrc" || file == "zshenv" {
+			target = filepath.Join(dir, "."+file)
+		}
+		if err := os.WriteFile(target, body, 0600); err != nil {
+			return err
+		}
+	}
+	switch name {
+	case "zsh":
+		original := envValue(env, "ZDOTDIR")
+		if original == "" {
+			original = envValue(env, "HOME")
+		}
+		env = append(env, "OHSSH_ORIGINAL_ZDOTDIR="+original, "ZDOTDIR="+dir)
+	case "bash":
+		opts.Args = append(opts.Args[:1], "--rcfile", filepath.Join(dir, "bashrc"), "-i")
+	case "fish":
+		path := strings.ReplaceAll(filepath.Join(dir, "fish.fish"), "'", "\\'")
+		opts.Args = append(opts.Args[:1], "-i", "-C", "source '"+path+"'")
+	}
+	opts.Env = append(env, "OHSSH_SHELL_INTEGRATED=1")
+	return nil
+}
+
+func envValue(env []string, name string) string {
+	for i := len(env) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(env[i], name+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
