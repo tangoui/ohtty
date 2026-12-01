@@ -1,0 +1,112 @@
+package window
+
+import (
+	"image"
+	"math"
+	"testing"
+
+	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/input"
+	"github.com/tangoui/tango/ui/theme"
+)
+
+func TestSelectedTabPaintFollowsWorkspaceAndFocus(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		th := theme.Shadcn()
+		if dark {
+			th = theme.Shadcn(theme.Dark())
+		}
+		tuneWindowTheme(th)
+		w := Window{state: model.State{Sessions: []model.Session{
+			{ID: "one", ActiveTab: "a", Tabs: []model.Tab{{ID: "a", Name: "one"}, {ID: "b", Name: "two"}}},
+			{ID: "other", ActiveTab: "d", Tabs: []model.Tab{{ID: "c", Name: "three"}, {ID: "d", Name: "four"}}},
+		}}}
+		w.showSession("one")
+		driver := ui.NewDriver(func(c *ui.Context) { w.tabbar(c) }, ui.DriverOptions{
+			Width: 720, Height: 38, Theme: th, Accessibility: true,
+		})
+		verify := func(active, inactive string) {
+			t.Helper()
+			driver.Settle()
+			frame := driver.Frame()
+			a, aOK := driver.A11yFind(a11y.RoleTab, active)
+			b, bOK := driver.A11yFind(a11y.RoleTab, inactive)
+			if !aOK || !bOK || !a.States.Has(a11y.Selected) || b.States.Has(a11y.Selected) {
+				t.Fatalf("selection for %q and %q is incorrect", active, inactive)
+			}
+			fill := frame.RGBAAt(int(a.Bounds.X)+8, int(a.Bounds.Y+a.Bounds.H/2))
+			background := frame.RGBAAt(int(b.Bounds.X)+8, int(b.Bounds.Y+b.Bounds.H/2))
+			if int(fill.R)-int(background.R) < 8 || !dark && fill.R != 255 {
+				t.Errorf("dark=%v active tab %q has fill %v against %v", dark, active, fill, background)
+			}
+		}
+		verify("one", "two")
+		w.selectTab("b")
+		verify("two", "one")
+		w.showSession("other")
+		verify("four", "three")
+		driver.Inject(input.WindowFocus{Focused: false})
+		verify("four", "three")
+	}
+}
+
+func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
+	session := model.Session{ID: "workspace", Name: "Workspace", ActiveTab: "shell", Tabs: []model.Tab{
+		{ID: "shell", Kind: model.TerminalTab, Name: "xxxx"},
+		{ID: "files", Kind: model.FilesTab, Name: "xxxxx"},
+	}}
+	w := Window{state: model.State{Sessions: []model.Session{session}}}
+	w.view.session, w.view.tab = session.ID, "shell"
+	w.loadCurrentTabs()
+	driver := ui.NewDriver(func(c *ui.Context) { w.tabbar(c) },
+		ui.DriverOptions{Width: 760, Height: 45, Theme: theme.Shadcn(theme.Dark()), Accessibility: true})
+	driver.Settle()
+	frame := driver.Frame()
+	center := float64(workspaceTitleHeight-titleControlBottomInset()) / 2
+	for _, name := range []string{"关闭标签 xxxx", "全部打开的标签", "新建标签页", "新建标签页选项"} {
+		button, ok := driver.A11yFind(a11y.RoleButton, name)
+		if !ok || math.Abs(float64(button.Bounds.Y+button.Bounds.H/2)-center) > 1 {
+			t.Errorf("titlebar button %q does not share the center", name)
+		}
+	}
+	if location, ok := driver.FindText("Workspace"); !ok || math.Abs(float64(location.Y+location.H/2)-center) > 1 {
+		t.Error("workspace caption does not share the titlebar center")
+	}
+	for _, title := range []string{"xxxx", "xxxxx"} {
+		tab, ok := driver.A11yFind(a11y.RoleTab, title)
+		if !ok {
+			t.Fatalf("missing tab %q", title)
+		}
+		bounds := tab.Bounds
+		if bounds.H != 26 || math.Abs(float64(bounds.Y+bounds.H/2)-center) > 1 {
+			t.Errorf("tab %q is outside the titlebar center: %+v", title, bounds)
+		}
+		label, ok := driver.FindText(title)
+		if !ok || math.Abs(float64(label.X-bounds.X)-30) > 1 {
+			t.Errorf("tab %q label starts at %+v, want 10+14+6 pt past the left edge", title, label)
+		}
+		x, y := int(bounds.X), int(bounds.Y)
+		iconY := tabInkCenter(frame, image.Rect(x+10, y+3, x+24, y+23))
+		labelY := tabInkCenter(frame, image.Rect(x+30, y+3, int(bounds.X+bounds.W)-24, y+23))
+		if math.Abs(iconY-center) > 1 || math.Abs(labelY-iconY) > 1 {
+			t.Errorf("tab %q pixel centers are icon=%.1f label=%.1f titlebar=%.1f", title, iconY, labelY, center)
+		}
+	}
+}
+
+func tabInkCenter(frame *image.RGBA, region image.Rectangle) float64 {
+	first, last := -1, -1
+	for y := region.Min.Y; y < region.Max.Y; y++ {
+		for x := region.Min.X; x < region.Max.X; x++ {
+			if frame.RGBAAt(x, y).R >= 100 {
+				if first == -1 {
+					first = y
+				}
+				last = y
+			}
+		}
+	}
+	return float64(first+last+1) / 2
+}

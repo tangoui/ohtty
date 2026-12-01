@@ -13,7 +13,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/tangoui/ohssh/internal/agenthook"
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/ohssh/internal/store"
@@ -45,10 +47,44 @@ type Daemon struct {
 	attentionWatchers map[*ipc.Peer]uint64
 	attentionFocus    map[streamKey]string
 	deliveryWake      chan struct{}
+	inspectSlots      chan struct{}
+	gitWatchers       map[*ipc.Peer]struct{}
+	gitVersions       map[string]uint64
+	hosted            bool
+	profile           ipc.Profile
 }
 
 func Open(db *store.Store, start func(pty.Options) (Process, error)) (*Daemon, error) {
-	state, err := db.Load()
+	return openDaemon(db, start, ipc.Profile{})
+}
+
+func OpenHosted(db *store.Store, profile ipc.Profile) (*Daemon, error) {
+	d, err := openDaemon(db, nil, profile)
+	if err != nil {
+		return nil, err
+	}
+	if policy, err := loadPolicy(profile); err == nil && policy.Epoch > d.state.Settings.HistoryEpoch {
+		d.state.Settings.DisableHistory, d.state.Settings.HistoryEpoch = policy.Disabled, policy.Epoch
+		if err := d.store.Save(d.state); err != nil {
+			return nil, err
+		}
+	}
+	if err := savePolicy(profile, d.state.Settings, d.state.Settings.DisableHistory); err != nil {
+		return nil, err
+	}
+	d.recoverTerminals()
+	agenthook.DrainPending(profile, func(request ipc.Control) {
+		_ = d.receiveHook(request.SessionID, request.PaneID, request.Hook)
+	})
+	return d, nil
+}
+
+func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profile ipc.Profile) (*Daemon, error) {
+	load := db.Load
+	if profile.Root != "" {
+		load = db.LoadForRecovery
+	}
+	state, err := load()
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +96,9 @@ func Open(db *store.Store, start func(pty.Options) (Process, error)) (*Daemon, e
 		terminals: make(map[string]*terminal), conns: make(map[net.Conn]struct{}), peers: make(map[*ipc.Peer]struct{}),
 		stopping: make(chan struct{}), done: make(chan struct{}), changes: make(chan struct{}, 1),
 		attentionWatchers: make(map[*ipc.Peer]uint64), attentionFocus: make(map[streamKey]string), deliveryWake: make(chan struct{}, 1),
+		inspectSlots: make(chan struct{}, 4),
+		gitWatchers:  make(map[*ipc.Peer]struct{}), gitVersions: make(map[string]uint64),
+		hosted: profile.Root != "", profile: profile,
 	}, nil
 }
 
@@ -135,6 +174,7 @@ func (d *Daemon) handle(conn net.Conn) {
 		p.Close()
 		d.mu.Lock()
 		delete(d.peers, p)
+		delete(d.gitWatchers, p)
 		d.unwatchAttention(p)
 		d.mu.Unlock()
 		for id, t := range streams {
@@ -155,6 +195,43 @@ func (d *Daemon) handle(conn net.Conn) {
 			if ipc.Decode(f.Payload, &request) != nil {
 				return
 			}
+			if request.Op == "shutdown" || request.Op == "shutdownAll" {
+				if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, ipc.Result{})) {
+					return
+				}
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+					defer cancel()
+					if request.Op == "shutdownAll" {
+						_ = d.ShutdownAll(ctx)
+					} else {
+						_ = d.Shutdown(ctx)
+					}
+				}()
+				continue
+			}
+			if capability := ipc.InspectionCapability(request.Op); capability != 0 {
+				res := fail(ipc.ErrProtocol)
+				if welcome.Capabilities&capability != 0 && len(streams) == 0 {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					if request.Op == "discoverGit" {
+						res = d.inspectWithGitProgress(ctx, request, func(entry ipc.GitRepositoryEntry) {
+							p.Send(ipc.Marshal(ipc.GitDiscoveryProgress, f.ID, 0, 0, entry))
+						})
+					} else {
+						res = d.inspect(ctx, request)
+					}
+					cancel()
+				}
+				frames, err := ipc.InspectionFrames(f.ID, res)
+				if err != nil {
+					frames = []ipc.Frame{ipc.Marshal(ipc.Response, f.ID, 0, 0, fail(err))}
+				}
+				if !p.SendInspection(frames) {
+					return
+				}
+				continue
+			}
 			result := d.control(p, streams, welcome.Capabilities, request)
 			if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, result)) {
 				return
@@ -169,7 +246,7 @@ func (d *Daemon) handle(conn net.Conn) {
 				return
 			}
 			if err == nil && !automaticFocusInput(f.Payload) {
-				_ = d.readAttention(t.paneID, 0)
+				d.acknowledgeTerminalInput(t)
 			}
 		default:
 			return
@@ -179,6 +256,21 @@ func (d *Daemon) handle(conn net.Conn) {
 
 func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64, r ipc.Control) ipc.Result {
 	switch r.Op {
+	case "sshForwardStart", "sshForwardPause", "sshForwardStop", "sshForwardList":
+		return d.sshForwardControl(r)
+	case "sshStatus", "sshAnswer", "sshRetry", "importSSH", "listSSHKnown", "removeSSHKnown":
+		return d.sshControl(r)
+	case "clearHistory":
+		return fail(d.clearTerminalHistory())
+	case "gitWatch":
+		if caps&ipc.GitV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		d.mu.Lock()
+		d.gitWatchers[p] = struct{}{}
+		p.Send(ipc.Marshal(ipc.GitUpdates, 0, 0, 0, d.gitVersions))
+		d.mu.Unlock()
+		return ipc.Result{}
 	case "notifyEvent":
 		if caps&ipc.AttentionV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -192,6 +284,23 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 	case "list":
 		state := d.State()
 		return ipc.Result{State: &state}
+	case "clearTerminal", "resetTerminal":
+		if caps&ipc.TerminalDisplayV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		d.mu.Lock()
+		term := d.terminals[r.PaneID]
+		d.mu.Unlock()
+		if term == nil || term.sessionID != r.SessionID {
+			return fail(errors.New("terminal is unavailable"))
+		}
+		if term.host != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			return fail(callHost(ctx, term.host.client, r.Op))
+		}
+		term.output(displaySequence(r.Op))
+		return ipc.Result{}
 	case "attach":
 		d.mu.Lock()
 		t := d.terminals[r.PaneID]
@@ -236,6 +345,10 @@ func fail(err error) ipc.Result {
 }
 
 func (d *Daemon) mutate(r ipc.Control) ipc.Result {
+	return d.mutateInDirectory(r, "")
+}
+
+func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	select {
@@ -249,22 +362,158 @@ func (d *Daemon) mutate(r ipc.Control) ipc.Result {
 	next := d.state.Clone()
 	session := next.Session(r.SessionID)
 	var added, removed *terminal
-	var closing []*terminal
-	result := ipc.Result{SessionID: r.SessionID, PaneID: r.PaneID}
+	var closing, duplicated []*terminal
+	var closedPaneIDs []string
+	result := ipc.Result{SessionID: r.SessionID, PaneID: r.PaneID, TabID: r.TabID}
 	var err error
 	switch r.Op {
+	case "saveSSHHost":
+		err = d.saveSSHHost(&next, r)
+	case "saveSSHImport":
+		if len(r.SSHImport) == 0 || len(r.SSHImport) > 200 {
+			return fail(errors.New("SSH 导入项目数量无效"))
+		}
+		next.SSHHosts = append(next.SSHHosts, r.SSHImport...)
+		err = next.Validate()
+	case "deleteSSHHost":
+		position := slices.IndexFunc(next.SSHHosts, func(h model.SSHHost) bool { return h.ID == r.Name })
+		if position < 0 {
+			return fail(errors.New("主机不存在"))
+		}
+		next.SSHHosts = slices.Delete(next.SSHHosts, position, position+1)
+		if err := next.Validate(); err != nil {
+			return fail(errors.New("主机仍被 SSH 标签或跳板链使用"))
+		}
+	case "createSSHTab":
+		if session == nil {
+			if r.SessionID != "" {
+				return fail(errors.New("会话不存在"))
+			}
+			host := next.SSHHost(r.Name)
+			if host == nil {
+				return fail(errors.New("主机不存在"))
+			}
+			next.Sessions = append(next.Sessions, model.Session{ID: rand.Text(), Name: host.Name, NameMode: "auto", HostID: "local", Dir: d.store.Directory(), GroupID: model.Ungrouped})
+			session = &next.Sessions[len(next.Sessions)-1]
+		}
+		var pane model.Pane
+		pane, added, err = d.launchSSH(next, session.ID, r.Name, r.Dir, "", false)
+		if err == nil {
+			tab := model.Tab{ID: rand.Text(), Kind: model.SSHTab, HostID: r.Name, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
+			session.Tabs = append(session.Tabs, tab)
+			session.SelectTab(tab.ID)
+			result.SessionID, result.TabID, result.PaneID = session.ID, tab.ID, pane.ID
+		}
 	case "create":
-		if strings.TrimSpace(r.Name) == "" {
+		autoName := strings.TrimSpace(r.Name) == ""
+		if autoName {
 			r.Name = model.DefaultSessionName(r.Dir, r.Command, next.Sessions)
 		}
 		var entry model.Session
 		entry, added, err = d.create(r)
 		if err == nil {
+			entry.MigrateTabs()
+			if r.GroupID != "" {
+				if r.GroupID != model.Ungrouped && next.Group(r.GroupID) == nil {
+					added.retire()
+					return fail(errors.New("group no longer exists"))
+				}
+				entry.GroupID = r.GroupID
+			} else {
+				next.AssignProjectGroup(&entry)
+			}
+			entry.NameMode = "manual"
+			if autoName {
+				entry.NameMode = "auto"
+			}
 			next.Settings.Recents = append([]string{entry.Dir}, slices.DeleteFunc(next.Settings.Recents, func(s string) bool { return s == entry.Dir })...)
 			next.Settings.Recents = next.Settings.Recents[:min(8, len(next.Settings.Recents))]
 			next.Sessions = append(next.Sessions, entry)
 			result.SessionID, result.PaneID = entry.ID, entry.Panes[0].ID
+			result.TabID = entry.ActiveTab
 		}
+	case "createTab":
+		if session == nil {
+			return fail(errors.New("session no longer exists"))
+		}
+		session.MigrateTabs()
+		dir := directory
+		if dir == "" {
+			dir = session.Dir
+			if pane := session.Pane(r.PaneID); pane != nil && !pane.CurrentDirRemote && pane.CurrentDir != "" {
+				dir = pane.CurrentDir
+			}
+		}
+		command := r.Command
+		if command.Kind == "" {
+			command.Kind = model.Shell
+		}
+		var pane model.Pane
+		pane, added, err = d.newPane(session.ID, dir, command, rand.Text(), "")
+		if err == nil {
+			tab := model.Tab{ID: rand.Text(), Kind: model.TerminalTab, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
+			session.Tabs = append(session.Tabs, tab)
+			session.SelectTab(tab.ID)
+			result.TabID, result.PaneID = tab.ID, pane.ID
+		}
+	case "duplicateTab":
+		if session == nil || session.Tab(r.TabID) == nil {
+			return fail(errors.New("tab no longer exists"))
+		}
+		var tab model.Tab
+		tab, duplicated, err = d.duplicateTab(session, session.Tab(r.TabID))
+		if err == nil {
+			session.Tabs = append(session.Tabs, tab)
+			session.SelectTab(tab.ID)
+			result.TabID = tab.ID
+			if leaves := tab.Root.Leaves(); len(leaves) > 0 {
+				result.PaneID = leaves[0]
+			}
+		}
+	case "selectTab", "renameTab", "moveTab":
+		if session == nil || session.Tab(r.TabID) == nil {
+			return fail(errors.New("tab no longer exists"))
+		}
+		switch r.Op {
+		case "selectTab":
+			session.SelectTab(r.TabID)
+		case "renameTab":
+			name := strings.TrimSpace(r.Name)
+			if len(name) > 256 {
+				return fail(errors.New("invalid tab name"))
+			}
+			session.Tab(r.TabID).Name = name
+		case "moveTab":
+			err = session.MoveTab(r.TabID, r.NodeID)
+		}
+	case "closeTabs":
+		if session == nil || len(r.IDs) == 0 {
+			return fail(errors.New("tabs no longer exist"))
+		}
+		for _, id := range r.IDs {
+			tab := session.Tab(id)
+			if tab == nil {
+				return fail(errors.New("tab no longer exists"))
+			}
+			for _, pane := range tab.Panes {
+				closedPaneIDs = append(closedPaneIDs, pane.ID)
+				if next.Attention.Forget(pane.ID) {
+					next.Attention.Revision++
+				}
+				if term := d.terminals[pane.ID]; term != nil {
+					closing = append(closing, term)
+				}
+			}
+			_, err = session.CloseTab(id)
+			if err != nil {
+				return fail(err)
+			}
+		}
+		if len(session.Tabs) == 0 {
+			next.Sessions = slices.DeleteFunc(next.Sessions, func(s model.Session) bool { return s.ID == r.SessionID })
+		}
+	case "createGroup", "renameGroup", "toggleGroup", "deleteGroup", "moveGroup", "moveSession":
+		err = amendGroups(&next, r, &result)
 	case "renameSession":
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
@@ -274,11 +523,42 @@ func (d *Daemon) mutate(r ipc.Control) ipc.Result {
 			return fail(errors.New("invalid session name"))
 		}
 		session.Name = name
+		session.NameMode = "manual"
+	case "resetSessionName":
+		if session == nil {
+			return fail(errors.New("session no longer exists"))
+		}
+		command := model.Command{Kind: model.Shell}
+		if len(session.Panes) > 0 {
+			command = session.Panes[0].Command
+		}
+		others := slices.DeleteFunc(slices.Clone(next.Sessions), func(s model.Session) bool { return s.ID == session.ID })
+		session.Name = model.DefaultSessionName(session.Dir, command, others)
+		session.NameMode = "auto"
+	case "renamePane":
+		if session == nil || session.Pane(r.PaneID) == nil {
+			return fail(errors.New("pane no longer exists"))
+		}
+		name := strings.TrimSpace(r.Name)
+		if len(name) > 256 {
+			return fail(errors.New("invalid pane name"))
+		}
+		session.Pane(r.PaneID).Name = name
+	case "setSessionDir":
+		if session == nil {
+			return fail(errors.New("session no longer exists"))
+		}
+		dir, err := sessionDirectory(r.Dir)
+		if err != nil {
+			return fail(err)
+		}
+		session.Dir = dir
 	case "closeSession":
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
 		}
-		for _, pane := range session.Panes {
+		for _, pane := range session.AllPanes() {
+			closedPaneIDs = append(closedPaneIDs, pane.ID)
 			if next.Attention.Forget(pane.ID) {
 				next.Attention.Revision++
 			}
@@ -291,8 +571,15 @@ func (d *Daemon) mutate(r ipc.Control) ipc.Result {
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
 		}
+		if directory == "" {
+			directory = session.Dir
+		}
 		var pane model.Pane
-		pane, added, err = d.newPane(session.ID, session.Dir, model.Command{Kind: model.Shell}, rand.Text(), "")
+		if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
+			pane, added, err = d.launchSSH(next, session.ID, tab.HostID, session.Pane(r.PaneID).CurrentDir, "", false)
+		} else {
+			pane, added, err = d.newPane(session.ID, directory, model.Command{Kind: model.Shell}, rand.Text(), "")
+		}
 		if err == nil {
 			err = session.Split(r.PaneID, rand.Text(), r.Direction, pane)
 			result.PaneID = pane.ID
@@ -328,10 +615,37 @@ func (d *Daemon) mutate(r ipc.Control) ipc.Result {
 		if pane == nil || pane.Status == model.Running {
 			return fail(errors.New("terminal cannot be restarted"))
 		}
-		*pane, added, err = d.newPane(session.ID, session.Dir, pane.Command, r.PaneID, pane.AgentID)
+		interruptedAt := pane.InterruptedAt
+		name := pane.Name
+		wasInterrupted := pane.Status == model.Interrupted
+		dir := session.Dir
+		if !pane.CurrentDirRemote {
+			if current, dirErr := sessionDirectory(pane.CurrentDir); dirErr == nil {
+				dir = current
+			}
+		}
+		if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
+			*pane, added, err = d.launchSSH(next, session.ID, tab.HostID, pane.CurrentDir, r.PaneID, true)
+		} else {
+			*pane, added, err = d.startPane(session.ID, dir, pane.Command, r.PaneID, pane.AgentID, session.Name, wasInterrupted && d.hosted, "")
+		}
+		pane.Name = name
+		if err == nil && wasInterrupted && !d.hosted {
+			if !interruptedAt.IsZero() {
+				added.emulator.Write([]byte("\x1b[90m             ─── ✕ 中断 " + interruptedAt.Local().Format("01/02 15:04") + " ───\x1b[0m\r\n"))
+			}
+			added.emulator.Write([]byte("\x1b[90m             ─── ↺ 恢复 " + time.Now().Format("01/02 15:04") + " ───\x1b[0m\r\n\r\n"))
+		}
 		removed = d.terminals[r.PaneID]
 	case "settings":
 		next.Settings = r.Settings
+		next.Settings.HistoryEpoch = d.state.Settings.HistoryEpoch
+		if d.hosted && r.Settings.DisableHistory != d.state.Settings.DisableHistory {
+			next.Settings.HistoryEpoch++
+			if err := savePolicy(d.profile, next.Settings, r.Settings.DisableHistory); err != nil {
+				return fail(err)
+			}
+		}
 	default:
 		return fail(fmt.Errorf("unknown operation %q", r.Op))
 	}
@@ -342,6 +656,9 @@ func (d *Daemon) mutate(r ipc.Control) ipc.Result {
 		if added != nil {
 			added.retire()
 		}
+		for _, term := range duplicated {
+			term.retire()
+		}
 		return fail(err)
 	}
 	if removed != nil {
@@ -349,15 +666,22 @@ func (d *Daemon) mutate(r ipc.Control) ipc.Result {
 		delete(d.terminals, r.PaneID)
 		removed.retire()
 	}
+	if r.Op == "closePane" {
+		d.removeTerminalFiles(r.PaneID)
+	}
 	for _, terminal := range closing {
 		d.dropPaneFocus(terminal.paneID)
 		delete(d.terminals, terminal.paneID)
 		terminal.retire()
 	}
+	for _, paneID := range closedPaneIDs {
+		d.removeTerminalFiles(paneID)
+	}
 	if added != nil {
-		d.terminals[result.PaneID] = added
-		go added.run(func(code int) { d.finished(result.SessionID, result.PaneID, added, code) })
-		go d.watchApproval(added)
+		duplicated = append(duplicated, added)
+	}
+	for _, term := range duplicated {
+		d.trackTerminal(term)
 	}
 	result.State = new(d.state.Clone())
 	return result
@@ -378,6 +702,11 @@ func (d *Daemon) saveState(next model.State) error {
 		return err
 	}
 	d.state = next
+	for id := range d.gitVersions {
+		if next.Session(id) == nil {
+			delete(d.gitVersions, id)
+		}
+	}
 	select {
 	case d.changes <- struct{}{}:
 	default:
@@ -410,6 +739,14 @@ func (d *Daemon) finished(sessionID, paneID string, term *terminal, code int) {
 	if d.terminals[paneID] != term {
 		return
 	}
+	if d.hosted && code == hostDisconnected {
+		go d.reconnectTerminal(sessionID, paneID, term)
+		return
+	}
+	if d.hosted && term.fallbackOnExit && code != 0 {
+		go d.restoreShellAfterAgentExit(sessionID, paneID, term)
+		return
+	}
 	next := d.state.Clone()
 	pane := next.Session(sessionID).Pane(paneID)
 	pane.Status, pane.ExitCode = model.Exited, code
@@ -421,7 +758,7 @@ func (d *Daemon) finished(sessionID, paneID string, term *terminal, code int) {
 func (d *Daemon) Shutdown(ctx context.Context) error {
 	d.stopOnce.Do(func() {
 		close(d.stopping)
-		go d.shutdown()
+		go d.shutdown(false)
 	})
 	select {
 	case <-d.done:
@@ -431,7 +768,15 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	}
 }
 
-func (d *Daemon) shutdown() {
+func (d *Daemon) ShutdownAll(ctx context.Context) error {
+	d.stopOnce.Do(func() {
+		close(d.stopping)
+		go d.shutdown(true)
+	})
+	return d.Shutdown(ctx)
+}
+
+func (d *Daemon) shutdown(endSessions bool) {
 	defer close(d.done)
 	d.mu.Lock()
 	if d.listener != nil {
@@ -441,7 +786,15 @@ func (d *Daemon) shutdown() {
 		c.Close()
 	}
 	next := d.state.Clone()
-	if next.MarkInterrupted() {
+	if (!d.hosted || endSessions) && next.MarkInterrupted() {
+		if d.hosted {
+			for i := range next.Sessions {
+				s := &next.Sessions[i]
+				for _, value := range s.AllPanes() {
+					s.Pane(value.ID).RecoveryPaused = true
+				}
+			}
+		}
 		d.stopErr = d.save(next)
 	}
 	terminals := make([]*terminal, 0, len(d.terminals))
@@ -449,9 +802,17 @@ func (d *Daemon) shutdown() {
 		terminals = append(terminals, t)
 	}
 	d.mu.Unlock()
+	var retired sync.WaitGroup
 	for _, t := range terminals {
-		t.retire()
+		retired.Go(func() {
+			if !endSessions && t.host != nil {
+				t.host.disconnect()
+			} else {
+				t.retire()
+			}
+		})
 	}
+	retired.Wait()
 	for _, t := range terminals {
 		<-t.reaped
 	}

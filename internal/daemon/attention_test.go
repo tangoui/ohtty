@@ -33,7 +33,8 @@ func TestAttentionSequenceSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.Shutdown(context.Background())
-	if list := second.Attention().Unread(); len(list) != 1 || list[0].Sequence != 1 || list[0].HostID != "local" {
+	if list := second.Attention().Unread(); len(list) != 1 || list[0].Sequence != 1 ||
+		list[0].HostID != "local" || list[0].TabID != "s-tab" {
 		t.Fatalf("%+v", list)
 	}
 	e.Reason = model.Done
@@ -52,7 +53,7 @@ func TestAttentionSequenceSurvivesRestart(t *testing.T) {
 	if len(second.Attention().Unread()) != 0 {
 		t.Fatal("new event still unread")
 	}
-	if rev := second.State().Revision; rev != 0 {
+	if rev := second.State().Revision; rev != 1 {
 		t.Fatalf("attention changed layout revision: %d", rev)
 	}
 }

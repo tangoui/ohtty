@@ -67,3 +67,10 @@ func envValue(env []string, name string) string {
 	}
 	return ""
 }
+
+// RemoteBashRC returns the same OSC integration for use with a temporary
+// descriptor on the remote shell.
+func RemoteBashRC() string {
+	body, _ := scripts.ReadFile("scripts/bashrc")
+	return string(body)
+}

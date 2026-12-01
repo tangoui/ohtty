@@ -16,12 +16,23 @@ func TestAgentPayloads(t *testing.T) {
 	}{
 		{"claude", `{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Permit?","session_id":"one"}`, model.Approval, "one"},
 		{"claude", `{"hook_event_name":"Notification","notification_type":"idle_prompt","message":"Which option?","session_id":"two"}`, model.Answer, "two"},
+		{"claude", `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_use_id":"q","session_id":"three"}`, model.Answer, "three"},
+		{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"Bash","session_id":"four"}`, model.Approval, "four"},
 		{"codex", `{"type":"agent-turn-complete","thread-id":"three","turn-id":"4","last-assistant-message":"Done"}`, model.Done, "three"},
 		{"codex", `{"hook_event_name":"PermissionRequest","session_id":"four","tool_name":"Bash","tool_input":{"command":"true"}}`, model.Approval, "four"},
 	} {
 		e, err := Decode(tc.agent, []byte(tc.input))
 		if err != nil || e.Reason != tc.reason || e.AgentID != tc.id {
 			t.Errorf("%+v %v", e, err)
+		}
+	}
+}
+
+func TestClaudePostToolClearsOnlyAskUserQuestion(t *testing.T) {
+	for _, name := range []string{"AskUserQuestion", "Bash"} {
+		got, err := Decode("claude", []byte(`{"hook_event_name":"PostToolUse","tool_name":"`+name+`","tool_use_id":"fixture"}`))
+		if err != nil || got.ClearAnswer != (name == "AskUserQuestion") || got.ClearApproval || got.ToolUseID != "fixture" {
+			t.Fatalf("%s: %+v, %v", name, got, err)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package window
 import (
 	"slices"
 
+	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 )
 
@@ -63,53 +64,158 @@ func (t *sessionTabs) reconcile(sessions []model.Session) {
 	}
 }
 
-func (w *Window) applyTab() {
-	if w.tabs.active == "" {
-		w.view.selectSession("")
-	} else {
-		w.view.selectSession(w.tabs.active)
-		w.view.update(w.state.Sessions)
+func (w *Window) currentTab(session *model.Session) *model.Tab {
+	return session.Tab(w.view.tab)
+}
+
+func (w *Window) loadCurrentTabs() {
+	w.tabs.ids = w.tabs.ids[:0]
+	if session := w.state.Session(w.view.session); session != nil {
+		for _, entry := range session.Tabs {
+			w.tabs.ids = append(w.tabs.ids, entry.ID)
+		}
 	}
-	w.refreshBranch()
+	w.tabs.active = w.view.tab
+}
+
+func (w *Window) activateTabLocally(id string) {
+	if w.view.tab != id {
+		if w.tabHistory == nil {
+			w.tabHistory = make(map[string]string)
+		}
+		w.tabHistory[w.view.session] = w.view.tab
+		w.view.tab, w.view.pane, w.view.maximized = id, "", ""
+	}
+	w.view.update(w.state.Sessions)
+	w.loadCurrentTabs()
 	w.focusPending = true
+	w.tabScrollActive = true
 	w.syncPanes()
 	w.invalidate()
 }
 
-func (w *Window) closeTab(id string) {
-	w.tabs.close(id)
-	if w.tabs.active != w.view.session {
-		w.applyTab()
+func (w *Window) selectTab(id string) {
+	session := w.state.Session(w.view.session)
+	if session.Tab(id) == nil {
+		return
 	}
-	w.persistSidebar()
+	w.activateTabLocally(id)
+	if session.ActiveTab != id {
+		w.call(ipc.Control{Op: "selectTab", SessionID: session.ID, TabID: id}, nil)
+	}
+}
+
+func (w *Window) createTab(command model.Command) {
+	w.call(ipc.Control{Op: "createTab", SessionID: w.view.session, PaneID: w.recentTerminalPane(), Command: command}, func(r ipc.Result) {
+		w.customOpen, w.customTab, w.customCommand = false, false, ""
+		w.activateTabLocally(r.TabID)
+		w.setPane(r.PaneID)
+	})
+}
+
+func (w *Window) recentTerminalPane() string {
+	if w.view.pane != "" {
+		return w.view.pane
+	}
+	if session := w.state.Session(w.view.session); session != nil {
+		if tab := session.RecentTerminalTab(); tab != nil {
+			if id := w.lastPanes[session.ID]; session.TabForPane(id) == tab {
+				return id
+			}
+			if leaves := tab.Root.Leaves(); len(leaves) != 0 {
+				return leaves[0]
+			}
+		}
+	}
+	return ""
+}
+
+func (w *Window) openInspectionTab(kind model.TabKind, relative []byte) {
+	if current := w.currentTab(w.state.Session(w.view.session)); current != nil && current.HostID != "" && w.remoteToolsAvailable() {
+		if kind == model.FilesTab {
+			kind = model.SFTPTab
+		}
+		w.openRemoteTab(kind, relative)
+		return
+	}
+	if w.client == nil || w.view.session == "" || w.client.Welcome.Capabilities&ipc.TypedTabsV1 == 0 {
+		return
+	}
+	req := ipc.Control{Op: "openInspectionTab", TabKind: kind,
+		Inspect: ipc.InspectionRequest{Path: relative}}
+	if tab := w.currentTab(w.state.Session(w.view.session)); tab != nil && tab.IsTerminal() {
+		req.PaneID = w.recentTerminalPane()
+	}
+	w.requestInspection("tabs:open", req, func(reply inspectionReply) {
+		if reply.err != nil {
+			w.problem = reply.err.Error()
+			return
+		}
+		if reply.state != nil {
+			w.update(*reply.state)
+		}
+		w.activateTabLocally(reply.tabID)
+		if reply.data.Path != nil {
+			pref := w.inspectionPreference()
+			pref.File, pref.FileRoot = reply.data.Path.Relative, reply.data.Root.Path
+			w.saveInspectionPreference(pref)
+			if w.inspection.tab == reply.tabID && w.inspection.files.root.Path != "" {
+				w.reloadFiles(w.inspection.files.source)
+			}
+		}
+	})
+}
+
+func (w *Window) previousTab() {
+	w.selectTab(w.tabHistory[w.view.session])
+}
+
+func (w *Window) closeTab(id string) {
+	w.closeTabs([]string{id})
 }
 
 func (w *Window) closeOtherTabs(id string) {
-	for _, other := range slices.Clone(w.tabs.ids) {
+	var closing []string
+	for _, other := range w.tabs.ids {
 		if other != id {
-			w.tabs.close(other)
+			closing = append(closing, other)
 		}
 	}
-	w.tabs.open(id)
-	w.applyTab()
-	w.persistSidebar()
+	w.closeTabs(closing)
 }
 
 func (w *Window) closeTabsRight(id string) {
 	if i := slices.Index(w.tabs.ids, id); i >= 0 {
-		for j := len(w.tabs.ids) - 1; j > i; j-- {
-			w.tabs.close(w.tabs.ids[j])
-		}
-		if w.tabs.active != w.view.session {
-			w.applyTab()
-		}
-		w.persistSidebar()
+		w.closeTabs(w.tabs.ids[i+1:])
 	}
+}
+
+func (w *Window) closeTabs(ids []string) {
+	session := w.state.Session(w.view.session)
+	if session == nil || len(ids) == 0 {
+		return
+	}
+	if len(ids) == len(session.Tabs) {
+		w.closeSession, w.closeID = true, session.ID
+		return
+	}
+	for _, id := range ids {
+		if tab := session.Tab(id); tab != nil {
+			for _, pane := range tab.Panes {
+				if pane.Status == model.Running {
+					w.closeTabsPrompt, w.closeTabSession = true, session.ID
+					w.closeTabIDs = slices.Clone(ids)
+					return
+				}
+			}
+		}
+	}
+	w.call(ipc.Control{Op: "closeTabs", SessionID: session.ID, IDs: ids}, nil)
 }
 
 func (w *Window) tabNumber(n int) {
 	if n >= 0 && n < len(w.tabs.ids) {
-		w.showSession(w.tabs.ids[n])
+		w.selectTab(w.tabs.ids[n])
 	}
 }
 
@@ -126,7 +232,7 @@ func (w *Window) sessionExpanded(id string) bool {
 	if expanded, ok := w.expanded[id]; ok {
 		return expanded
 	}
-	return w.view.session == id
+	return false
 }
 
 func (w *Window) toggleSessionTree(id string) {

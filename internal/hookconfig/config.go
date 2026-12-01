@@ -26,7 +26,7 @@ func (c Config) Preview(undo bool) ([]Change, error) {
 	shell := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 	// Quote only the executable. The agent argument is a fixed literal.
 	commands := []string{shell(c.Executable) + " notify claude", shell(c.Executable) + " notify codex"}
-	events := [][]string{{"Notification", "Stop"}, {"PermissionRequest", "PostToolUse"}}
+	events := [][]string{{"Notification", "Stop", "PreToolUse", "PostToolUse", "PermissionRequest"}, {"PermissionRequest", "PostToolUse"}}
 	var changes []Change
 	for index, path := range paths {
 		old, mode, exists, err := read(path)

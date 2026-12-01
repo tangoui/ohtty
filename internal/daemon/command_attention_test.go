@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohssh/internal/store"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
 
@@ -41,5 +43,60 @@ func TestApprovalScreenRequiresChoices(t *testing.T) {
 	}
 	if !approvalScreen("确认执行这个命令？\n1. 确认继续\n2. 取消", []string{"确认执行这个命令？"}) {
 		t.Fatal("custom pattern did not match")
+	}
+}
+
+func TestClaudeScreenRecognizesMenuAndRejectsQuotedHelp(t *testing.T) {
+	cases := []struct {
+		text string
+		want model.Reason
+	}{
+		{"Which variant?\n ❯ 1. Light\n 2. Dark\nEnter to select · ↑/↓ to navigate · Esc to cancel", model.Answer},
+		{"Do you want to proceed?\n ❯ 1. Yes\n 2. Yes, and always allow\n 3. No", model.Approval},
+		{"Enter to select · ↑/↓ to navigate · Esc to cancel\nThis is documentation.", ""},
+		{"Do you want to run the instructions?\nNo choices are present.", ""},
+		{"A manual quotes: Do you want to proceed?\n1. Yes\n2. No", ""},
+	}
+	for _, test := range cases {
+		if got := claudeScreenReason(test.text); got != test.want {
+			t.Errorf("screen %q = %q, want %q", test.text, got, test.want)
+		}
+	}
+}
+
+func TestClaudeScreenGuessClearsOnInputAndDoesNotReturnUntilMenuDisappears(t *testing.T) {
+	root := t.TempDir()
+	db, err := store.Open(filepath.Join(root, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.state.Sessions = []model.Session{{ID: "s", Name: "Fixture", HostID: "local", Dir: root,
+		Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running, Command: model.Command{Kind: model.Claude}}}}}
+	term := &terminal{sessionID: "s", paneID: "p", agentKind: model.Claude,
+		emulator: vt.New(vt.Options{Cols: 80, Rows: 24}), lastOutput: time.Now().Add(-2 * time.Second)}
+	d.terminals["p"] = term
+	menu := []byte("Choose an option\r\n❯ 1. Light\r\n2. Dark\r\nEnter to select · ↑/↓ to navigate · Esc to cancel")
+	term.emulator.Write(menu)
+	d.scanApproval(term)
+	if got := d.Attention().Latest["p"]; got.Reason != model.Answer || !got.Guessed {
+		t.Fatalf("screen guess was not published: %+v", got)
+	}
+	d.acknowledgeTerminalInput(term)
+	d.scanApproval(term)
+	if got := d.Attention().Latest["p"]; got.Reason != "" {
+		t.Fatalf("dismissed screen was published again: %+v", got)
+	}
+	term.emulator.Write([]byte("\x1b[2J\x1b[H"))
+	d.scanApproval(term)
+	term.emulator.Write(menu)
+	d.scanApproval(term)
+	term.emulator.Write([]byte("\x1b[2J\x1b[H"))
+	d.scanApproval(term)
+	if got := d.Attention().Latest["p"]; got.Reason != "" {
+		t.Fatalf("disappeared screen remained published: %+v", got)
 	}
 }

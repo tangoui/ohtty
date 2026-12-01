@@ -30,7 +30,15 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	if terminal.agentKind == model.Shell && !terminal.command.started.IsZero() {
 		terminal.command.agent = report.Agent
 	}
-	if report.ClearApproval {
+	if report.ClearAnswer {
+		current := next.Attention.Latest[paneID]
+		if report.Agent != model.Claude || current.Source != "claude" || current.Reason != model.Answer ||
+			(current.ToolUseID != "" && report.ToolUseID != "" && current.ToolUseID != report.ToolUseID) {
+			return nil
+		}
+		next.Attention.Forget(paneID)
+		terminal.lastApproval = string(model.Answer)
+	} else if report.ClearApproval {
 		current := next.Attention.Latest[paneID]
 		if current.Source == "codex" && (current.Reason == model.Approval || current.Reason == model.Inferred) {
 			next.Attention.Forget(paneID)
@@ -41,12 +49,25 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		if report.Reason != model.Approval && report.Reason != model.Answer && report.Reason != model.Done {
 			return ipc.ErrProtocol
 		}
-		next.Attention.Publish(model.AttentionEvent{HostID: next.Session(sessionID).HostID, SessionID: sessionID, PaneID: paneID,
-			Reason: report.Reason, Source: string(report.Agent), Summary: model.SafeSummary(report.Summary), At: time.Now()}, d.isFocused(paneID))
+		current := next.Attention.Latest[paneID]
+		if current.Source == "claude" && current.Reason == model.Answer && current.ToolUseID != "" &&
+			report.Agent == model.Claude && report.Reason == model.Answer && report.ToolUseID == "" {
+			return nil
+		}
+		tabID := ""
+		if tab := next.Session(sessionID).TabForPane(paneID); tab != nil {
+			tabID = tab.ID
+		}
+		next.Attention.Publish(model.AttentionEvent{HostID: next.Session(sessionID).HostID, SessionID: sessionID, PaneID: paneID, TabID: tabID,
+			Reason: report.Reason, Source: string(report.Agent), Summary: model.SafeSummary(report.Summary), At: time.Now(),
+			ToolUseID: report.ToolUseID}, d.isFocused(paneID))
 	}
 	if err := d.saveAttention(next, true); err != nil {
 		return err
 	}
 	terminal.lastTurn = report.TurnID
+	if !report.ClearApproval && report.Reason == model.Done {
+		d.gitChangedLocked(sessionID)
+	}
 	return nil
 }

@@ -123,6 +123,10 @@ func (s *Stream) report(op string, g ipc.Grid) error {
 	return nil
 }
 
+func (s *Stream) Request(ctx context.Context, op string, g ipc.Grid) error {
+	return s.client.Call(ctx, ipc.Control{Op: op, StreamID: s.ID, Grid: g}, nil)
+}
+
 func (s *Stream) Resize(g ipc.Grid) error { return s.report("viewport", g) }
 func (s *Stream) Focus() error            { return s.report("focus", ipc.Grid{}) }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -14,12 +15,35 @@ func TestParseLaunchRole(t *testing.T) {
 		args       []string
 		daemon     bool
 	}{
-		{"ohssh", nil, false}, {"ohssh", []string{"daemon"}, true}, {"/tmp/ohssh.app/Contents/Helpers/daemon.app/Contents/MacOS/daemon", nil, true},
+		{"ohssh", nil, false}, {"ohssh", []string{"daemon"}, true},
+		{"/tmp/ohssh.app/Contents/MacOS/ohssh", nil, false},
+		{"/tmp/ohssh.app/Contents/Helpers/ohssh.app/Contents/MacOS/ohssh", nil, true},
+		{"/tmp/ohssh.app/Contents/Helpers/daemon.app/Contents/MacOS/daemon", nil, true},
 	} {
 		got, err := parseLaunch(tc.args, tc.executable)
 		if err != nil || got.daemon != tc.daemon {
 			t.Fatalf("%+v: %+v, %v", tc, got, err)
 		}
+	}
+}
+
+func TestSingleInstanceDuringHotReload(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		daemon  bool
+		devRole string
+		want    bool
+	}{
+		{"standalone window", false, "", true},
+		{"development host", false, "host", true},
+		{"hot worker window", false, "worker", !tangoDevBuild},
+		{"hot worker daemon", true, "worker", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldClaimSingleInstance(tc.daemon, tc.devRole); got != tc.want {
+				t.Fatalf("claim = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -48,9 +72,21 @@ func TestTrayQuitRequiresConfirmation(t *testing.T) {
 }
 
 func TestLoginItemTargetsHelper(t *testing.T) {
-	path := filepath.Join("/Applications", "ohssh.app", "Contents", "Helpers", "daemon.app")
+	path := filepath.Join("/Applications", "ohssh.app", "Contents", "Helpers", "ohssh.app")
 	item := loginItem(path)
-	if item.Exec != filepath.Join(path, "Contents", "MacOS", "daemon") || !reflect.DeepEqual(item.Args, []string{"daemon"}) {
+	if item.Exec != filepath.Join(path, "Contents", "MacOS", "ohssh") || item.ID != appID+".daemon" || !reflect.DeepEqual(item.Args, []string{"daemon"}) {
 		t.Fatalf("login target %+v", item)
+	}
+	item.Dir = t.TempDir()
+	registration := filepath.Join(item.Dir, item.ID+".plist")
+	for _, executable := range []string{filepath.Join(path, "Contents", "MacOS", "daemon"), item.Exec} {
+		plist := "<plist><dict><key>ProgramArguments</key><array><string>" + executable +
+			"</string><string>daemon</string><string>--tango-login</string></array></dict></plist>"
+		if err := os.WriteFile(registration, []byte(plist), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if loginTargetsHelper(item) != (executable == item.Exec) {
+			t.Fatalf("registered target = %q", executable)
+		}
 	}
 }

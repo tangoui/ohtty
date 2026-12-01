@@ -1,0 +1,301 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/client"
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+)
+
+func (d *Daemon) findRemoteHost(request ipc.Control) (*terminal, string, string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	session := d.state.Session(request.SessionID)
+	if session == nil {
+		return nil, "", ""
+	}
+	tab := session.Tab(request.TabID)
+	if tab == nil {
+		tab = session.Tab(session.ActiveTab)
+	}
+	if tab == nil || tab.HostID == "" {
+		return nil, "", ""
+	}
+	directory := tab.Directory
+	if tab.Kind == model.SSHTab {
+		pane := session.Pane(request.PaneID)
+		if pane != nil && session.TabForPane(pane.ID) == tab {
+			if live := d.terminals[pane.ID]; live != nil && live.host != nil {
+				return live, tab.HostID, pane.CurrentDir
+			}
+		}
+		if len(tab.Panes) != 0 {
+			directory = tab.Panes[0].CurrentDir
+		}
+	}
+	for _, candidate := range session.Tabs {
+		if candidate.HostID != tab.HostID || candidate.Kind != model.SSHTab {
+			continue
+		}
+		for _, pane := range candidate.Panes {
+			if live := d.terminals[pane.ID]; live != nil && live.host != nil && pane.Status == model.Running &&
+				live.host.client.Welcome.Capabilities&ipc.RemoteToolsV1 != 0 {
+				return live, tab.HostID, directory
+			}
+		}
+	}
+	return nil, tab.HostID, directory
+}
+
+func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, terminal *terminal, hostID, directory string) ipc.Result {
+	if terminal == nil {
+		return fail(errors.New("请先连接此主机的 SSH 终端"))
+	}
+	invoke := func(r ipc.Control) (ipc.Result, error) {
+		var res ipc.Result
+		peer, err := dialRemoteTool(ctx, terminal)
+		if err != nil {
+			return res, fmt.Errorf("connect to SSH tools: %w", err)
+		}
+		defer peer.Close()
+		if err := peer.Call(ctx, r, &res); err != nil {
+			return ipc.Result{}, fmt.Errorf("SSH %s: %w", r.Name, err)
+		}
+		return res, nil
+	}
+	runFile := func(op string, relative []byte) (*ipc.InspectionResult, error) {
+		result, err := invoke(ipc.Control{Op: "sshTool", Name: op, RemoteTool: ipc.RemoteTool{Directory: directory, Path: relative}})
+		if err != nil {
+			return nil, err
+		}
+		if result.Inspect == nil {
+			return nil, fmt.Errorf("missing SSH %s response: %w", op, ipc.ErrProtocol)
+		}
+		return result.Inspect, nil
+	}
+	switch request.Op {
+	case "openRemoteTab":
+		if request.TabKind != model.SFTPTab && request.TabKind != model.GitTab {
+			return fail(fmt.Errorf("unsupported remote tab kind %q", request.TabKind))
+		}
+		resolved, err := runFile("root", request.Inspect.Path)
+		if err != nil {
+			return fail(err)
+		}
+		if request.TabKind == model.GitTab {
+			repo, err := remoteRepository(ctx, terminal, resolved.Root.Path)
+			if err != nil {
+				return fail(err)
+			}
+			if !repo.exists {
+				return fail(errors.New("远程目录不在 Git 工作树内"))
+			}
+			resolved.Root.Path = repo.dir
+		}
+		return d.openRemoteInspectionTab(request, hostID, resolved.Root.Path)
+	case "remoteFileList", "remoteFileRead":
+		mode := "list"
+		if request.Op == "remoteFileRead" {
+			mode = "read"
+		}
+		result, err := runFile(mode, request.Inspect.Path)
+		if err != nil {
+			return fail(err)
+		}
+		return ipc.Result{Inspect: result}
+	case "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry":
+		request.RemoteTool.Directory = directory
+		reply, err := invoke(request)
+		if err != nil {
+			return fail(err)
+		}
+		return reply
+	case "gitStatus", "gitLog", "gitCommitFiles", "gitDiff":
+		repo, err := remoteRepository(ctx, terminal, directory)
+		if err != nil {
+			return fail(err)
+		}
+		result := &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: repo.dir}}
+		switch request.Op {
+		case "gitStatus":
+			status, readErr := repo.status(ctx)
+			result.Status, err = &status, readErr
+		case "gitLog":
+			result.Commits, err = repo.commits(ctx, request.Inspect.Limit)
+		case "gitCommitFiles":
+			result.Changes, err = repo.commitFiles(ctx, request.Inspect.Commit)
+		case "gitDiff":
+			repo.remotePreview = func(relative string) (gitDiffSide, error) {
+				answer, err := runFile("read", []byte(relative))
+				if err != nil {
+					return gitDiffSide{}, err
+				}
+				if answer.File == nil {
+					return gitDiffSide{}, ipc.ErrProtocol
+				}
+				file := answer.File
+				return gitDiffSide{data: file.Data, binary: file.Binary, truncated: file.Truncated}, nil
+			}
+			diff, readErr := repo.diff(ctx, nil, request.Inspect)
+			result.Diff, err = &diff, readErr
+		}
+		if err != nil {
+			return fail(err)
+		}
+		return ipc.Result{Inspect: result}
+	}
+	return fail(ipc.ErrProtocol)
+}
+
+func (d *Daemon) openRemoteInspectionTab(request ipc.Control, hostID, directory string) ipc.Result {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	session := next.Session(request.SessionID)
+	if session == nil {
+		return fail(errors.New("会话已关闭"))
+	}
+	id := ""
+	for _, tab := range session.Tabs {
+		if tab.Kind == request.TabKind && tab.HostID == hostID && tab.Directory == directory {
+			id = tab.ID
+			break
+		}
+	}
+	if id == "" {
+		id = rand.Text()
+		session.Tabs = append(session.Tabs, model.Tab{ID: id, Kind: request.TabKind, Directory: directory, HostID: hostID})
+	}
+	session.SelectTab(id)
+	if err := d.save(next); err != nil {
+		return fail(err)
+	}
+	return ipc.Result{SessionID: session.ID, TabID: id, State: new(d.state.Clone()), Inspect: &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: directory}}}
+}
+
+type remoteGitExit int
+
+func (exit remoteGitExit) Error() string {
+	return fmt.Sprintf("remote Git exited with status %d", int(exit))
+}
+
+func remoteRepository(ctx context.Context, term *terminal, directory string) (gitRepository, error) {
+	if !path.IsAbs(directory) && directory == "" {
+		directory = "."
+	}
+	runner := func(ctx context.Context, stdin []byte, limit int, args []string) ([]byte, error) {
+		var response ipc.Result
+		peer, err := dialRemoteTool(ctx, term)
+		if err != nil {
+			return nil, err
+		}
+		defer peer.Close()
+		err = peer.Call(ctx, ipc.Control{Op: "sshTool", Name: "git", RemoteTool: ipc.RemoteTool{Command: args, Input: stdin, Limit: limit}}, &response)
+		if err != nil {
+			return nil, err
+		}
+		if response.RemoteOutput == nil {
+			return nil, errors.New("SSH host returned no Git output")
+		}
+		out := response.RemoteOutput
+		if out.Truncated {
+			return out.Data, errGitOutputLimit
+		}
+		if out.Exit != 0 {
+			return out.Data, remoteGitExit(out.Exit)
+		}
+		return out.Data, nil
+	}
+	repo := gitRepository{dir: directory, remoteRun: runner}
+	data, err := repo.run(ctx, nil, 64<<10, "rev-parse", "--show-toplevel")
+	if gitExitCode(err) == 128 {
+		return repo, nil
+	}
+	if err != nil {
+		return repo, err
+	}
+	root := string(bytes.TrimSuffix(data, []byte{'\n'}))
+	if !strings.HasPrefix(root, "/") {
+		return repo, errors.New("invalid remote Git root")
+	}
+	repo.dir, repo.exists = root, true
+	return repo, nil
+}
+
+func (d *Daemon) sshForwardControl(request ipc.Control) ipc.Result {
+	terminal, hostID, _ := d.findRemoteHost(request)
+	if terminal == nil {
+		return fail(errors.New("请先连接此主机的 SSH 终端"))
+	}
+	if request.Op == "sshForwardStart" && request.ForwardRule.ID == "" {
+		request.ForwardRule.ID = rand.Text()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var result ipc.Result
+	peer, err := dialRemoteTool(ctx, terminal)
+	if err != nil {
+		return fail(err)
+	}
+	defer peer.Close()
+	if err := peer.Call(ctx, request, &result); err != nil {
+		return fail(err)
+	}
+	if request.ForwardRule.Saved {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		next := d.state.Clone()
+		for i := range next.SSHHosts {
+			host := &next.SSHHosts[i]
+			if host.ID == hostID {
+				host.ForwardRules = slices.DeleteFunc(host.ForwardRules, func(rule model.SSHForward) bool { return rule.ID == request.ForwardRule.ID })
+				if request.Op == "sshForwardStart" || request.Op == "sshForwardPause" {
+					for _, rule := range result.ForwardRules {
+						if rule.ID == request.ForwardRule.ID {
+							rule.Error = ""
+							host.ForwardRules = append(host.ForwardRules, rule)
+							break
+						}
+					}
+				}
+				if err := d.save(next); err != nil {
+					return fail(err)
+				}
+				result.State = new(d.state.Clone())
+			}
+		}
+	}
+	return result
+}
+
+func dialRemoteTool(ctx context.Context, term *terminal) (*client.Client, error) {
+	if term.host.client.Welcome.Capabilities&ipc.RemoteToolsV1 == 0 {
+		return nil, errors.New("此 SSH 终端使用旧版宿主，请打开新的 SSH 标签页以使用远程工具")
+	}
+	endpoint := term.host.endpoint
+	var credential hostCredential
+	if err := readHostJSON(hostCredentialPath(endpoint), &credential); err != nil {
+		return nil, err
+	}
+	if credential.Pane != term.paneID || credential.Session != term.sessionID || credential.Instance != term.instance || credential.Token == "" {
+		return nil, ipc.ErrProtocol
+	}
+	peer, err := client.Dial(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if err := peer.Call(ctx, ipc.Control{Op: "hostAuth", PaneID: term.paneID, SessionID: term.sessionID, HostToken: credential.Token}, nil); err != nil {
+		peer.Close()
+		return nil, err
+	}
+	return peer, nil
+}

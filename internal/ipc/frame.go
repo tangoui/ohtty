@@ -26,6 +26,9 @@ const (
 	StreamEnd
 	Input
 	Attention
+	InspectionData
+	GitUpdates
+	GitDiscoveryProgress
 )
 
 const (
@@ -112,8 +115,22 @@ type Welcome struct {
 
 const ReplayV1 uint64 = 1
 const AttentionV1 uint64 = 2
+const FilesV1 uint64 = 4
+const GitV1 uint64 = 8
+const SessionTabsV1 uint64 = 16
+const GroupsV1 uint64 = 32
+const FileActionsV1 uint64 = 64
+const FileWritesV1 uint64 = 128
+const FileSearchV1 uint64 = 256
+const TypedTabsV1 uint64 = 512
+const TerminalDisplayV1 uint64 = 1024
+const TerminalSSHV1 uint64 = 2048
+const GitDiscoveryV1 uint64 = 8192
+const RemoteToolsV1 uint64 = 16384
 
-func LocalHello() Hello { return Hello{Min: 1, Max: 1, Capabilities: ReplayV1 | AttentionV1} }
+func LocalHello() Hello {
+	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1}
+}
 
 func Negotiate(client, server Hello) (Welcome, error) {
 	high := min(client.Max, server.Max)

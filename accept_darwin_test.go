@@ -22,6 +22,12 @@ func TestE2ESessionWorkspace(t *testing.T) {
 	workspace(t, root, d, direct)
 }
 
+func ohsshWindow(app *automation.App) *automation.Window {
+	return app.WindowMatching("ohssh", func(info automation.WindowInfo) bool {
+		return info.Title == "ohssh" || strings.HasPrefix(info.Title, "ohssh · ")
+	})
+}
+
 func workspaceFixture(t *testing.T) (string, *daemon.Daemon, *client.Client) {
 	t.Helper()
 	if os.Getenv(automation.EnvE2E) == "" || testing.Short() {
@@ -65,35 +71,44 @@ func workspaceFixture(t *testing.T) (string, *daemon.Daemon, *client.Client) {
 }
 
 func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Client) {
+	dir := filepath.Join(root, "一期验收")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	settings := d.State().Settings
+	settings.DefaultDir = dir
+	if err := d.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
 	app := automation.Launch(t, ".", "--data-dir", root, "--appearance", "light")
-	win := app.Window("ohssh")
+	win := ohsshWindow(app)
 	button := func(name string) *automation.Locator {
 		return win.Locate(automation.Query{Role: "button", Name: name, States: []string{"!disabled"}})
 	}
 	create := func(name string) {
-		path := filepath.Join(root, name)
-		if err := os.Mkdir(path, 0700); err != nil {
-			t.Fatal(err)
-		}
 		button("＋ 新建会话").Click()
-		dir := win.Find(a11y.RoleTextbox, "工作目录")
-		dir.SetValue(path)
-		win.Find(a11y.RoleButton, "创建").Click()
-		win.Find(a11y.RoleButton, name).Wait()
+		win.FindRegexp(a11y.RoleButton, name).WaitState(a11y.Selected)
+		if win.Find(a11y.RoleDialog, "新建会话").Count() != 0 {
+			t.Fatal("quick create opened a dialog")
+		}
 	}
-	panes := func(n string) { win.FindContains(a11y.RoleNone, n+" 个分屏").Wait() }
-	create("一期验收")
-	panes("1")
-	button("左右分").Click()
-	panes("2")
+	panes := func(n int) { waitTerminalPanes(t, win, n) }
+	first := `^一期验收 · [^·]+$`
+	create(first)
+	panes(1)
+	win.Press("CmdOrCtrl+D")
+	panes(2)
 	win.Find(a11y.RoleTextbox, "Terminal").Last().Wait()
 	barControl := win.Find(a11y.RoleSeparator, "").Last()
 	bar := barControl.Bounds()
 	x, y := float32(bar.X+bar.W/2), float32(bar.Y+bar.H/2)
 	win.Drag(x, y, x+100, y)
+	for until := time.Now().Add(250 * time.Millisecond); d.State().Sessions[0].Root.Ratio == .5 && time.Now().Before(until); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if d.State().Sessions[0].Root.Ratio == .5 {
 		t.Log("Tango did not deliver the drag to the divider, trying the accessibility resize action")
-		barControl.SetValue("60")
+		win.Find(a11y.RoleSeparator, "").Last().SetValue("60")
 	}
 	deadline := time.Now().Add(4 * time.Second)
 	for {
@@ -106,26 +121,30 @@ func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Clien
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	button("上下分").Click()
-	panes("3")
-	win.Find(a11y.RoleButton, "最大化").Click()
-	win.Find(a11y.RoleButton, "还原").Wait()
-	if got := win.FindContains(a11y.RoleButton, "关闭分屏").Count(); got != 1 {
-		t.Fatalf("最大化后有 %d 个分屏", got)
+	win.Press("CmdOrCtrl+Shift+D")
+	panes(3)
+	win.Press("CmdOrCtrl+Shift+Enter")
+	panes(1)
+	if got := win.FindContains(a11y.RoleButton, "聚焦分屏").Count(); got != 0 {
+		t.Fatalf("最大化后仍有 %d 个标题", got)
 	}
-	win.Find(a11y.RoleButton, "还原").Click()
+	win.Press("CmdOrCtrl+Shift+Enter")
 	win.Press("CmdOrCtrl+1")
 	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "workspace-light.png"))
 	}
-	win.Locate(automation.Query{Role: "button", Name: "关闭分屏", Match: automation.MatchContains, States: []string{"!disabled"}}).First().Click()
-	panes("2")
-	create("第二会话")
-	panes("1")
-	win.Find(a11y.RoleButton, "一期验收").Click()
-	panes("2")
+	win.Press("CmdOrCtrl+W")
+	win.Find(a11y.RoleDialog, "关闭分屏？").Wait()
+	win.Find(a11y.RoleButton, "关闭分屏").Click()
+	panes(2)
+	create(`^一期验收 · .+ · #2$`)
+	panes(1)
+	win.FindRegexp(a11y.RoleButton, first).Click()
+	panes(2)
 	win.Press("CmdOrCtrl+Shift+N")
-	app.WindowMatching("second window", func(info automation.WindowInfo) bool { return info.Title == "ohssh" && info.ID != win.ID() })
+	app.WindowMatching("second window", func(info automation.WindowInfo) bool {
+		return strings.HasPrefix(info.Title, "ohssh") && info.ID != win.ID()
+	})
 	app.Quit()
 
 	var listed ipc.Result
@@ -135,15 +154,30 @@ func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Clien
 		t.Fatalf("窗口退出后无法读取会话 %+v, %v", listed, err)
 	}
 	second := automation.Launch(t, ".", "--data-dir", root, "--appearance", "dark")
-	dark := second.Window("ohssh")
-	dark.Find(a11y.RoleButton, "一期验收").Wait()
-	dark.FindContains(a11y.RoleNone, "2 个分屏").Wait()
+	dark := ohsshWindow(second)
+	dark.FindRegexp(a11y.RoleButton, first).Wait()
+	waitTerminalPanes(t, dark, 2)
 	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
-		dark.Press("CmdOrCtrl+1")
+		dark.FindRegexp(a11y.RoleButton, first).Click()
 		dark.Type("printf 'ohssh %s\\n' 'ready'")
 		dark.Press("Enter")
 		waitTerminalText(t, dark, "ohssh ready")
 		dark.SaveScreenshot(filepath.Join(evidence, "workspace-dark.png"))
+	}
+}
+
+func waitTerminalPanes(t *testing.T, window *automation.Window, count int) {
+	t.Helper()
+	deadline := time.Now().Add(6 * time.Second)
+	locator := window.Find(a11y.RoleTextbox, "Terminal")
+	for {
+		if got := locator.Count(); got == count {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("want %d terminal panes\n%s", count, window.Dump())
+		}
+		time.Sleep(30 * time.Millisecond)
 	}
 }
 
@@ -158,7 +192,7 @@ func TestE2EReopenReplaysTerminal(t *testing.T) {
 	}
 	launch := func() (*automation.App, *automation.Window) {
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", created.SessionID)
-		return app, app.Window("ohssh")
+		return app, ohsshWindow(app)
 	}
 	first, win := launch()
 	waitTerminalText(t, win, "保留的画面")
@@ -172,6 +206,52 @@ func TestE2EReopenReplaysTerminal(t *testing.T) {
 	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "reopened-terminal.png"))
 	}
+}
+
+func TestE2EAutomaticSessionTitleFollowsDirectory(t *testing.T) {
+	profile, _, remote := workspaceFixture(t)
+	first := filepath.Join(profile, "first")
+	second := filepath.Join(profile, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var result ipc.Result
+	if err := remote.Call(t.Context(), ipc.Control{Op: "create", Dir: first,
+		Command: model.Command{Kind: model.Shell}}, &result); err != nil {
+		t.Fatal(err)
+	}
+	app := automation.Launch(t, ".", "--data-dir", profile, "--session", result.SessionID)
+	win := ohsshWindow(app)
+	win.FindContains(a11y.RoleButton, "first · ").WaitState(a11y.Selected)
+	stream, err := remote.Attach(t.Context(), result.PaneID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	change := func(dir string) {
+		t.Helper()
+		quoted := "'" + strings.ReplaceAll(dir, "'", "'\\''") + "'"
+		if _, err := stream.Write([]byte("cd " + quoted + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		app.WindowMatching("current directory", func(info automation.WindowInfo) bool {
+			return info.ID == win.ID() && strings.HasSuffix(info.Title, "/"+filepath.Base(dir))
+		})
+	}
+	change(second)
+	win.FindContains(a11y.RoleButton, "second · ").WaitState(a11y.Selected)
+	win.FindContains(a11y.RoleTab, " · second").WaitState(a11y.Selected)
+	if err := remote.Call(t.Context(), ipc.Control{Op: "renameSession", SessionID: result.SessionID, Name: "自定义名称"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	change(first)
+	win.Find(a11y.RoleButton, "自定义名称").WaitState(a11y.Selected)
+	win.FindContains(a11y.RoleTab, " · first").WaitState(a11y.Selected)
+	app.WindowMatching("manual session name and current directory", func(info automation.WindowInfo) bool {
+		return info.ID == win.ID() && strings.Contains(info.Title, " · 自定义名称 · ") && strings.HasSuffix(info.Title, "/first")
+	})
 }
 
 func waitTerminalText(t *testing.T, win *automation.Window, text string) {

@@ -25,6 +25,7 @@ type payload struct {
 	ThreadID         string `json:"thread-id"`
 	TurnID           string `json:"turn-id"`
 	Tool             string `json:"tool_name"`
+	ToolUseID        string `json:"tool_use_id"`
 	ToolInput        struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
@@ -38,7 +39,19 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 	report := ipc.HookReport{Agent: model.CommandKind(agent), AgentID: model.SafeSummary(p.SessionID), TurnID: model.SafeSummary(p.TurnID)}
 	switch agent {
 	case "claude":
+		report.ToolUseID = model.SafeSummary(p.ToolUseID)
 		switch p.Event {
+		case "PreToolUse":
+			if p.Tool == "AskUserQuestion" {
+				report.Reason, report.Summary = model.Answer, p.Tool
+			}
+		case "PostToolUse":
+			report.ClearAnswer = p.Tool == "AskUserQuestion"
+		case "PermissionRequest":
+			report.Reason, report.Summary = model.Approval, p.Tool
+			if p.ToolInput.Command != "" {
+				report.Summary = p.ToolInput.Command
+			}
 		case "Notification":
 			switch p.NotificationType {
 			case "permission_prompt":
@@ -99,7 +112,7 @@ func Run(args []string, in io.Reader, env func(string) string) {
 		}
 	}
 	report, err := Decode(args[0], b)
-	if err != nil || (report.Reason == "" && !report.ClearApproval) {
+	if err != nil || (report.Reason == "" && !report.ClearApproval && !report.ClearAnswer) {
 		return
 	}
 	report.Instance = instance
@@ -108,9 +121,13 @@ func Run(args []string, in io.Reader, env func(string) string) {
 		return
 	}
 	remote, err := client.Dial(ctx, profile)
+	request := ipc.Control{Op: "notifyEvent", SessionID: session, PaneID: pane, Hook: report}
 	if err != nil {
+		queuePending(profile, request)
 		return
 	}
 	defer remote.Close()
-	_ = remote.Call(ctx, ipc.Control{Op: "notifyEvent", SessionID: session, PaneID: pane, Hook: report}, nil)
+	if err := remote.Call(ctx, request, nil); errors.Is(err, io.ErrClosedPipe) {
+		queuePending(profile, request)
+	}
 }

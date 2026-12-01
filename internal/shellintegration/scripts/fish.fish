@@ -2,6 +2,10 @@ function _ohssh_prompt --on-event fish_prompt
     set -l path (string escape --style=url -- "$PWD")
     set path (string replace -ai '%2F' '/' -- "$path")
     printf '\033]7;file://%s\007\033]133;A\007\033]133;B\007' "$path"
+    if set -q OHSSH_RECOVERY_COMMAND
+        commandline -r -- "$OHSSH_RECOVERY_COMMAND"
+        set -e OHSSH_RECOVERY_COMMAND
+    end
 end
 function _ohssh_preexec --on-event fish_preexec
     set -l line (string replace -a '\\' '\\\\' -- "$argv[1]")

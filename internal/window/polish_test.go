@@ -1,6 +1,7 @@
 package window
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -12,8 +13,94 @@ import (
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/input"
+	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/theme"
 )
+
+func TestSidebarDisplaysDistinctHomeSessionTitles(t *testing.T) {
+	home := t.TempDir()
+	w := Window{home: home}
+	w.state.Groups = []model.Group{{ID: "home", Name: "~", Auto: true}}
+	w.state.Sessions = []model.Session{
+		{ID: "first", GroupID: "home", Dir: home, Name: "~", NameMode: "auto"},
+		{ID: "second", GroupID: "home", Dir: home, Name: "~ 2", NameMode: "auto"},
+	}
+	d := ui.NewDriver(func(c *ui.Context) {
+		w.prepareSessionTitles()
+		w.sidebar(c)
+	}, ui.DriverOptions{Width: 250, Height: 510, Accessibility: true})
+	d.Settle()
+	for _, text := range []string{"主目录", "主目录 · Shell", "主目录 · Shell · #2"} {
+		if _, ok := d.FindText(text); !ok {
+			t.Errorf("sidebar did not paint %q", text)
+		}
+	}
+	for _, size := range []float32{28, 32} {
+		tile := geom.R(10, 10, size, size)
+		badge := avatarBadge(tile)
+		if badge.W != 8 || badge.H != 8 || badge.Y-tile.Y < 3 || tile.Right()-badge.Right() < 3 {
+			t.Errorf("status badge too close to %d-point tile edge: %v", int(size), badge)
+		}
+	}
+}
+
+func TestTabOverflowScrollsToLastTab(t *testing.T) {
+	var w Window
+	s := model.Session{ID: "session"}
+	for i := 1; i <= 40; i++ {
+		name := fmt.Sprintf("标签 %02d", i)
+		s.Tabs = append(s.Tabs, model.Tab{ID: name, Name: name})
+		w.tabs.ids = append(w.tabs.ids, name)
+	}
+	w.state.Sessions = []model.Session{s}
+	w.view.session = s.ID
+	d := ui.NewDriver(func(c *ui.Context) {
+		ui.Row(c, func() { w.tabOverflow(c) }, layout.H(workspaceTitleHeight), layout.Middle())
+	}, ui.DriverOptions{Width: 900, Height: 510, Accessibility: true})
+	d.Settle()
+	d.Key(input.KeyTab, 0)
+	d.Key(input.KeyDown, 0)
+	for range 39 {
+		d.Key(input.KeyDown, 0)
+	}
+	last, ok := d.Find("标签 40")
+	if !ok || last.Bottom() > 510 || last.H < 10 {
+		t.Fatalf("last tab is outside the popup viewport: %v", last)
+	}
+	d.Scroll(last.Center(), -2500)
+	first, ok := d.Find("标签 01")
+	if !ok || first.Bottom() > 510 || first.H < 10 {
+		t.Fatalf("first tab is outside the popup viewport after wheel scroll: %v", first)
+	}
+}
+
+func TestSmallSettingsWindowCanReachTheLastSessionMuteSwitch(t *testing.T) {
+	w := Window{settingsSection: "提醒"}
+	for i := 1; i <= 16; i++ {
+		name := fmt.Sprintf("会话 %02d", i)
+		w.state.Sessions = append(w.state.Sessions, model.Session{ID: name, Name: name})
+	}
+	d := ui.NewDriver(w.settingsWorkspace, ui.DriverOptions{Width: 900, Height: 510, Accessibility: true})
+	d.Settle()
+	search, ok := d.A11yFind(a11y.RoleTextbox, "搜索设置")
+	if !ok || search.Bounds.X+search.Bounds.W > 255 {
+		t.Fatalf("settings navigation is too wide: %+v", search)
+	}
+	if _, ok := d.A11yFind(a11y.RoleButton, "保存"); ok {
+		t.Fatal("settings still have a manual save button")
+	}
+	d.Scroll(geom.Pt(720, 380), 2500)
+	last, ok := d.A11yFind(a11y.RoleSwitch, "静音 · 会话 16")
+	if !ok || last.States.Has(a11y.Offscreen) || last.Bounds.Y+last.Bounds.H > 510 {
+		t.Fatalf("last session mute switch is not reachable: %+v", last)
+	}
+	d.Click(geom.Pt(last.Bounds.X+last.Bounds.W/2, last.Bounds.Y+last.Bounds.H/2))
+	if !w.notificationSettings.MutedSessions["会话 16"] {
+		t.Fatal("clicking the last mute switch did not apply the setting")
+	}
+}
 
 func TestStatusAppearance(t *testing.T) {
 	cases := []struct {
@@ -39,9 +126,29 @@ func TestStatusAppearance(t *testing.T) {
 	}
 }
 
+func TestAttentionUsesDistinctStatusIcons(t *testing.T) {
+	for _, item := range []struct {
+		pane     model.Pane
+		activity activityState
+		icon     string
+	}{
+		{model.Pane{}, activityAnswer, "lucide:circle-question-mark"},
+		{model.Pane{}, activityApproval, "lucide:shield-exclamation-point"},
+		{model.Pane{}, activityDone, "lucide:check"},
+		{model.Pane{Status: model.Exited, ExitCode: 1}, 0, "lucide:x"},
+		{model.Pane{}, activityInferred, "lucide:circle-dashed"},
+		{model.Pane{Status: model.Running}, 0, "lucide:loader-circle"},
+		{model.Pane{}, activityIdle, "lucide:circle"},
+	} {
+		if got := paneAppearance(item.pane, item.activity).glyph().Name; got != item.icon {
+			t.Errorf("status glyph = %q, want %q", got, item.icon)
+		}
+	}
+}
+
 func TestAttentionPreview(t *testing.T) {
 	w := &Window{home: "/Users/demo", connection: "运行中", client: &client.Client{}}
-	w.branch = "main"
+	w.branches = map[string]string{"work": "main"}
 	w.view = selection{session: "work", pane: "agent"}
 	w.activities = map[string]activityState{"agent": activityAnswer, "remote-agent": activityApproval}
 	w.state.Sessions = []model.Session{
@@ -59,7 +166,7 @@ func TestAttentionPreview(t *testing.T) {
 	}
 	d := ui.NewDriver(w.page, ui.DriverOptions{Width: 1140, Height: 720, Theme: theme.AntDesign(theme.Dark()), Accessibility: true})
 	d.Settle()
-	if _, ok := d.FindText("需要处理 · 2"); !ok {
+	if _, ok := d.A11yFind(a11y.RoleButton, "需要处理 · 2"); !ok {
 		t.Fatal("missing attention group")
 	}
 	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
@@ -71,6 +178,50 @@ func TestAttentionPreview(t *testing.T) {
 		if err := png.Encode(f, d.Frame()); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSidebarNamesDuplicateTabsAndIndentsEachLevel(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	pane := func(id string) model.Pane {
+		return model.Pane{ID: id, LastCommand: "zsh", CurrentDir: dir}
+	}
+	session := model.Session{ID: "session", Name: "Workspace", Dir: dir, Tabs: []model.Tab{
+		{ID: "one", Panes: []model.Pane{pane("p1"), pane("p2")}, Root: &model.Node{
+			First: &model.Node{PaneID: "p1"}, Second: &model.Node{PaneID: "p2"},
+		}},
+		{ID: "two", Panes: []model.Pane{pane("p3")}, Root: &model.Node{PaneID: "p3"}},
+		{ID: "three", Name: "zsh · project 2", Panes: []model.Pane{pane("p4")}, Root: &model.Node{PaneID: "p4"}},
+	}}
+	w := Window{
+		state:    model.State{Sessions: []model.Session{session}},
+		expanded: map[string]bool{session.ID: true},
+		view:     selection{session: session.ID, tab: "two", pane: "p3"},
+	}
+	d := ui.NewDriver(w.sidebar, ui.DriverOptions{Width: 250, Height: 460, Accessibility: true})
+	d.Settle()
+	row, ok := d.A11yFind(a11y.RoleButton, "Workspace")
+	if !ok {
+		t.Fatal("missing session row")
+	}
+	first, ok := d.A11yFind(a11y.RoleButton, "标签页 zsh · project")
+	if !ok {
+		t.Fatal("missing first tab")
+	}
+	for _, name := range []string{"标签页 zsh · project 3", "标签页 zsh · project 2"} {
+		other, ok := d.A11yFind(a11y.RoleButton, name)
+		if !ok || other.Bounds.X != first.Bounds.X {
+			t.Errorf("tab %q did not share the first tab's indent", name)
+		}
+	}
+	split, ok := d.A11yFind(a11y.RoleButton, "分屏 zsh · project 1")
+	if !ok || split.Bounds.X != first.Bounds.X+16 || first.Bounds.X <= row.Bounds.X {
+		t.Fatal("expected one indentation level for tabs and one more for splits")
+	}
+	name, hasName := d.FindText("Workspace")
+	count, hasCount := d.FindText("3")
+	if !hasName || !hasCount || name.X >= count.X {
+		t.Fatalf("session title and tab count are out of order: %v, %v", name, count)
 	}
 }
 
@@ -99,8 +250,8 @@ func TestSessionRowsShowMetadataAndSelectedState(t *testing.T) {
 	}
 	w.activities = map[string]activityState{"A": activityApproval}
 	d.Settle()
-	pending, ok := d.FindText("需要处理 · 1")
-	if !ok || pending.Y >= first.Bounds.Y {
+	pending, ok := d.A11yFind(a11y.RoleButton, "需要处理 · 1")
+	if !ok || pending.Bounds.Y >= first.Bounds.Y {
 		t.Fatalf("attention group not above host: %+v", pending)
 	}
 }
@@ -124,22 +275,39 @@ func TestWindowSettingsPersistAndClamp(t *testing.T) {
 	}
 }
 
-func TestGitBranchReadsWorktreeHead(t *testing.T) {
-	root := t.TempDir()
-	worktree := filepath.Join(root, "checkout")
-	gitDir := filepath.Join(root, "meta")
-	for _, dir := range []string{worktree, gitDir} {
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
+func TestPaneCaptionAndVisibleAttention(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	s := model.Session{Dir: dir, Root: &model.Node{First: &model.Node{PaneID: "one"}, Second: &model.Node{PaneID: "two"}},
+		Panes: []model.Pane{{ID: "one", LastCommand: "zsh"}, {ID: "two", LastCommand: "zsh", CurrentDir: dir}}}
+	titles := paneTitles(s, s.Root)
+	if titles["one"] != "zsh · project 1" || titles["two"] != "zsh · project 2" {
+		t.Fatalf("pane titles = %v", titles)
+	}
+	running := model.Pane{Status: model.Running}
+	if paneAppearance(running, 0).visiblePaneBadge() || !paneAppearance(running, activityApproval).visiblePaneBadge() ||
+		!paneAppearance(model.Pane{Status: model.Interrupted}, 0).visiblePaneBadge() {
+		t.Fatal("incorrect pane badge visibility")
+	}
+}
+func TestWorkspaceTypographyTokens(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		th := workspaceTheme(dark, nil)
+		tuneWindowTheme(th)
+		if th.FontSize != 14 || th.FontSizeSM != 12 || th.TextSecondary != th.TextTertiary {
+			t.Errorf("dark=%v: got text sizes %v/%v and secondary color %v", dark, th.FontSize, th.FontSizeSM, th.TextSecondary)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: ../meta\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/topic/ui\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got := readBranch(worktree); got != "topic/ui" {
-		t.Fatal(got)
+		if th.FontWeightStrong != 500 || th.Components.Button.FontWeight != 400 ||
+			th.Components.Tag.FontWeight != 500 || th.Components.Tree.NodeSelectedFontWeight != 400 {
+			t.Errorf("dark=%v: strong=%d button=%d badge=%d tree=%d", dark, th.FontWeightStrong, th.Components.Button.FontWeight, th.Components.Tag.FontWeight, th.Components.Tree.NodeSelectedFontWeight)
+		}
+		fg := th.Components.Terminal.Foreground
+		want := theme.Hex("#3f3f46")
+		if dark {
+			want = theme.Hex("#d4d4d8")
+		}
+		terminal := th.Components.Terminal
+		if fg != want || terminal.Cursor != fg || terminal.CursorText != terminal.Background {
+			t.Errorf("dark=%v: terminal foreground %v and cursor %v, want %v", dark, fg, terminal.Cursor, want)
+		}
 	}
 }

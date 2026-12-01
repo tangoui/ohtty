@@ -47,6 +47,10 @@ type terminal struct {
 	lastOutput               time.Time
 	events                   []vt.Event
 	onEvents                 func(*terminal, []vt.Event)
+	recordOutput             func([]byte)
+	host                     *remoteHost
+	ssh                      bool
+	fallbackOnExit           bool
 }
 
 func newTerminal(process Process, onEvent func(*terminal, []vt.Event)) *terminal {
@@ -55,11 +59,7 @@ func newTerminal(process Process, onEvent func(*terminal, []vt.Event)) *terminal
 		inputQueue: make(chan []byte, 128), reaped: make(chan struct{}),
 		onEvents: onEvent,
 	}
-	t.emulator = vt.New(vt.Options{
-		Cols: 80, Rows: 24, Scrollback: 2000,
-		Reply:   func(b []byte) { t.replies = append(t.replies, append([]byte(nil), b...)) },
-		OnEvent: func(event vt.Event) { t.events = append(t.events, event) },
-	})
+	t.emulator = vt.New(t.vtOptions())
 	go func() {
 		t.exitCode, _ = process.Wait()
 		close(t.reaped)
@@ -67,8 +67,23 @@ func newTerminal(process Process, onEvent func(*terminal, []vt.Event)) *terminal
 	return t
 }
 
+func (t *terminal) vtOptions() vt.Options {
+	return vt.Options{Cols: t.grid.Cols, Rows: t.grid.Rows, Scrollback: historyLines,
+		Reply: func(b []byte) {
+			if t.host == nil {
+				t.replies = append(t.replies, append([]byte(nil), b...))
+			}
+		},
+		OnEvent: func(event vt.Event) { t.events = append(t.events, event) },
+	}
+}
+
 func (t *terminal) run(finished func(int)) {
 	go t.write()
+	if t.host != nil {
+		t.runHosted(finished)
+		return
+	}
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := t.process.Read(buf)
@@ -105,6 +120,9 @@ func (t *terminal) output(b []byte) {
 		return
 	}
 	t.emulator.Write(b)
+	if t.recordOutput != nil {
+		t.recordOutput(b)
+	}
 	t.lastOutput = time.Now()
 	for _, reply := range t.replies {
 		select {
@@ -138,13 +156,7 @@ func (t *terminal) attach(peer *ipc.Peer, id uint64, replay bool) error {
 	}
 	var snapshot []byte
 	if replay {
-		for _, maxHistory := range []int{0, 500, -1} {
-			data, err := t.emulator.AppendState(nil, vt.StateOptions{MaxHistory: maxHistory})
-			if err == nil && len(data) <= ipc.MaxReplay {
-				snapshot = data
-				break
-			}
-		}
+		snapshot = boundedReplay(t.emulator)
 	}
 	grid := t.grid
 	grid.Cols, grid.Rows = t.emulator.Screen().Size()
@@ -161,6 +173,15 @@ func (t *terminal) attach(peer *ipc.Peer, id uint64, replay bool) error {
 		return io.ErrClosedPipe
 	}
 	t.streams[streamKey{peer, id}] = viewport{}
+	return nil
+}
+
+func boundedReplay(emulator *vt.Terminal) []byte {
+	for _, limit := range []int{0, 12000, 6000, 2000, 500, -1} {
+		if data, err := emulator.AppendState(nil, vt.StateOptions{MaxHistory: limit}); err == nil && len(data) <= ipc.MaxReplay {
+			return data
+		}
+	}
 	return nil
 }
 
@@ -230,6 +251,9 @@ func (t *terminal) resize(g ipc.Grid) error {
 	if err := t.process.Resize(g.Cols, g.Rows, g.Width, g.Height); err != nil {
 		return err
 	}
+	if t.host != nil {
+		return nil // The ordered resize frame also covers intervening output.
+	}
 	t.emulator.Resize(g.Cols, g.Rows)
 	t.emulator.SetPixelSize(g.Width, g.Height)
 	t.grid = g
@@ -273,6 +297,10 @@ func (t *terminal) retire() {
 	clear(t.streams)
 	t.stopLocked()
 	t.mu.Unlock()
+	if t.host != nil {
+		t.host.stop()
+		return
+	}
 	_ = t.process.Close()
 	go func() {
 		timer := time.NewTimer(400 * time.Millisecond)

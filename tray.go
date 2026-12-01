@@ -1,16 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
-	"image"
-	"image/color"
-	"image/png"
 	"log"
 	"net"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -37,7 +37,7 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		listener.Close()
 		return err
 	}
-	service, err := daemon.Open(db, nil)
+	service, err := daemon.OpenHosted(db, profile)
 	if err != nil {
 		listener.Close()
 		return err
@@ -55,11 +55,11 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 			app.Post(app.Quit)
 		}
 	}()
-	status, err := tray.New(app, tray.Options{Icon: trayPNG(), Template: true, Tooltip: appName})
+	status, err := tray.New(app, tray.Options{Icon: trayIcon, Template: true, Tooltip: appName})
 	if err != nil {
 		log.Printf("tray: %v", err)
 	}
-	bundle, _ := appctl.HelperBundlePath(helper)
+	bundle, _ := appctl.HelperBundlePath(helperApp)
 	login := loginItem(bundle)
 	// A test profile has its own IPC endpoint and never changes the
 	// production login item.
@@ -71,23 +71,18 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 			return nil
 		}
 		if enabled {
-			if ok, err := autostart.IsEnabled(login); err == nil && ok {
+			if loginTargetsHelper(login) {
 				return nil
 			}
 			return autostart.Enable(login)
 		}
 		return autostart.Disable(login)
 	}
-	go func() {
-		if err := applyLogin(service.State().Settings.StartAtLogin); err != nil {
-			log.Printf("登录时启动: %v", err)
-		}
-	}()
 	quit := func() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			if err := service.Shutdown(ctx); err != nil {
+			if err := service.ShutdownAll(ctx); err != nil {
 				log.Printf("exit: %v", err)
 			}
 			app.Post(app.Quit)
@@ -145,16 +140,9 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		check = m.Check("登录时启动", state.Settings.StartAtLogin, func() {
 			enabled := check.IsChecked()
 			go func() {
-				if err := applyLogin(enabled); err != nil {
-					log.Printf("登录时启动: %v", err)
-					check.SetChecked(!enabled)
-					app.Post(func() { _ = m.Update() })
-					return
-				}
 				settings := service.State().Settings
 				settings.StartAtLogin = enabled
 				if err := service.SetSettings(settings); err != nil {
-					_ = applyLogin(!enabled)
 					log.Printf("保存登录设置: %v", err)
 					check.SetChecked(!enabled)
 					app.Post(func() { _ = m.Update() })
@@ -176,12 +164,23 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 	}
 	updateMenu(service.State())
 	go func() {
+		lastLogin := service.State().Settings.StartAtLogin
+		if err := applyLogin(lastLogin); err != nil {
+			log.Printf("登录时启动: %v", err)
+		}
 		for {
 			select {
 			case <-service.Changes():
 				state := service.State()
+				if state.Settings.StartAtLogin != lastLogin {
+					lastLogin = state.Settings.StartAtLogin
+					if err := applyLogin(lastLogin); err != nil {
+						log.Printf("登录时启动: %v", err)
+					}
+				}
 				app.Post(func() { updateMenu(state) })
 			case <-service.Done():
+				app.Post(app.Quit)
 				return
 			}
 		}
@@ -190,7 +189,30 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 }
 
 func loginItem(bundle string) autostart.Options {
-	return autostart.Options{ID: appID + ".daemon", Name: appName, Exec: filepath.Join(bundle, "Contents", "MacOS", helper), Args: []string{helper}}
+	return autostart.Options{ID: appID + ".daemon", Name: appName, Exec: filepath.Join(bundle, "Contents", "MacOS", helperApp), Args: []string{helper}}
+}
+
+func loginTargetsHelper(item autostart.Options) bool {
+	dir := item.Dir
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		dir = filepath.Join(home, "Library", "LaunchAgents")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, item.ID+".plist"))
+	if err != nil {
+		return false
+	}
+	var plist struct {
+		Arguments []string `xml:"dict>array>string"`
+	}
+	if err := xml.Unmarshal(data, &plist); err != nil {
+		return false
+	}
+	want := append([]string{item.Exec}, item.Args...)
+	return slices.Equal(plist.Arguments, append(want, autostart.LoginArg))
 }
 
 func confirmQuit(dialog func() (int, error), quit func()) {
@@ -199,20 +221,5 @@ func confirmQuit(dialog func() (int, error), quit func()) {
 	}
 }
 
-func trayPNG() []byte {
-	icon := image.NewNRGBA(image.Rect(0, 0, 36, 36))
-	dark := color.NRGBA{A: 255}
-	for y := 6; y < 30; y++ {
-		for x := 3; x < 33; x++ {
-			border := x < 5 || x > 30 || y < 8 || y > 27
-			prompt := x >= 9 && x <= 16 && (y == 10+x-9 || y == 24-(x-9))
-			cursor := y >= 22 && y <= 23 && x >= 18 && x <= 26
-			if border || prompt || cursor {
-				icon.SetNRGBA(x, y, dark)
-			}
-		}
-	}
-	var b bytes.Buffer
-	_ = png.Encode(&b, icon)
-	return b.Bytes()
-}
+//go:embed tray-icon.png
+var trayIcon []byte

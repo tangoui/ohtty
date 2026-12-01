@@ -6,6 +6,6 @@
   "icon": "icon.png",
   "permissions": [],
   "macos": {
-    "helperApps": [{ "name": "daemon", "displayName": "ohssh" }]
+    "helperApps": [{ "name": "ohssh", "id": "com.ohssh.desktop.daemon", "displayName": "ohssh" }]
   }
 }

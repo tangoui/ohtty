@@ -41,6 +41,14 @@ func (t *commandTracker) observe(e vt.Event, at time.Time, settings model.Notifi
 }
 
 func commandAgent(line string) model.CommandKind {
+	name := commandProgram(line)
+	if name == "codex" || name == "claude" {
+		return model.CommandKind(name)
+	}
+	return ""
+}
+
+func commandProgram(line string) string {
 	fields := strings.Fields(line)
 	for _, field := range fields {
 		switch field {
@@ -52,10 +60,7 @@ func commandAgent(line string) model.CommandKind {
 		}
 		base := field[strings.LastIndex(field, "/")+1:]
 		base = strings.Trim(base, "\"';&|")
-		if base == "codex" || base == "claude" {
-			return model.CommandKind(base)
-		}
-		break
+		return model.SafeSummary(base)
 	}
 	return ""
 }

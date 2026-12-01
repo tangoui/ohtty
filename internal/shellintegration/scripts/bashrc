@@ -40,6 +40,16 @@ else
   PROMPT_COMMAND="_ohssh_prompt; ${PROMPT_COMMAND:+$PROMPT_COMMAND; }_ohssh_prompt_end"
 fi
 PS1="${PS1}"'\[\e]133;B\a\]'
+if [[ -n $OHSSH_RECOVERY_COMMAND ]]; then
+  _ohssh_recovery_line=$OHSSH_RECOVERY_COMMAND
+  unset OHSSH_RECOVERY_COMMAND
+  _ohssh_restore_line() {
+    READLINE_LINE=$_ohssh_recovery_line
+    READLINE_POINT=${#READLINE_LINE}
+    unset _ohssh_recovery_line
+  }
+  bind -x '"\e[99~": _ohssh_restore_line'
+fi
 if [[ -n $_ohssh_debug_trap ]]; then
   _ohssh_debug_trap=${_ohssh_debug_trap% DEBUG}
   eval "set -- ${_ohssh_debug_trap#trap -- }"

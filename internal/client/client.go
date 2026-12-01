@@ -21,10 +21,11 @@ type Client struct {
 	peer      *ipc.Peer
 	Welcome   ipc.Welcome
 	mu        sync.Mutex
-	pending   map[uint64]chan ipc.Result
+	pending   map[uint64]*pendingResult
 	streams   map[uint64]*Stream
 	state     chan model.State
 	attention chan model.Attention
+	git       chan map[string]uint64
 	next      atomic.Uint64
 }
 
@@ -41,24 +42,29 @@ func Dial(ctx context.Context, profile ipc.Profile) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{
-		peer: ipc.NewPeer(conn), Welcome: welcome, pending: make(map[uint64]chan ipc.Result),
+		peer: ipc.NewPeer(conn), Welcome: welcome, pending: make(map[uint64]*pendingResult),
 		streams: make(map[uint64]*Stream), state: make(chan model.State, 1),
-		attention: make(chan model.Attention, 1),
+		attention: make(chan model.Attention, 1), git: make(chan map[string]uint64, 1),
 	}
 	go c.read()
 	return c, nil
 }
 
-func (c *Client) Close()                            { c.peer.Close() }
-func (c *Client) Done() <-chan struct{}             { return c.peer.Done() }
-func (c *Client) Changes() <-chan model.State       { return c.state }
-func (c *Client) Attention() <-chan model.Attention { return c.attention }
+func (c *Client) Close()                               { c.peer.Close() }
+func (c *Client) Done() <-chan struct{}                { return c.peer.Done() }
+func (c *Client) Changes() <-chan model.State          { return c.state }
+func (c *Client) Attention() <-chan model.Attention    { return c.attention }
+func (c *Client) GitUpdates() <-chan map[string]uint64 { return c.git }
 
 func (c *Client) Call(ctx context.Context, request ipc.Control, result *ipc.Result) error {
-	return c.call(ctx, c.next.Add(1), request, result)
+	return c.call(ctx, c.next.Add(1), request, result, nil)
 }
 
-func (c *Client) call(ctx context.Context, id uint64, request ipc.Control, result *ipc.Result) error {
+func (c *Client) DiscoverGit(ctx context.Context, request ipc.Control, result *ipc.Result, progress func(ipc.GitRepositoryEntry)) error {
+	return c.call(ctx, c.next.Add(1), request, result, progress)
+}
+
+func (c *Client) call(ctx context.Context, id uint64, request ipc.Control, result *ipc.Result, progress func(ipc.GitRepositoryEntry)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -66,7 +72,7 @@ func (c *Client) call(ctx context.Context, id uint64, request ipc.Control, resul
 	if len(f.Payload)+64 > ipc.MaxFrame {
 		return ipc.ErrFrameSize
 	}
-	ready := make(chan ipc.Result, 1)
+	ready := &pendingResult{response: make(chan ipc.Result, 1), inspection: ipc.InspectionCapability(request.Op) != 0, progress: progress}
 	c.mu.Lock()
 	c.pending[id] = ready
 	c.mu.Unlock()
@@ -83,7 +89,7 @@ func (c *Client) call(ctx context.Context, id uint64, request ipc.Control, resul
 		return ctx.Err()
 	case <-c.Done():
 		return io.ErrClosedPipe
-	case frame := <-ready:
+	case frame := <-ready.response:
 		if frame.Code == "stale" {
 			return fmt.Errorf("%w: %s", ErrStale, frame.Error)
 		}
@@ -106,7 +112,7 @@ func (c *Client) Attach(ctx context.Context, paneID string, liveOnly bool) (*Str
 	c.mu.Lock()
 	c.streams[id] = s
 	c.mu.Unlock()
-	if err := c.call(ctx, id, ipc.Control{Op: "attach", PaneID: paneID, StreamID: id, LiveOnly: liveOnly}, nil); err != nil {
+	if err := c.call(ctx, id, ipc.Control{Op: "attach", PaneID: paneID, StreamID: id, LiveOnly: liveOnly}, nil, nil); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -121,16 +127,22 @@ func (c *Client) read() {
 			return
 		}
 		switch f.Kind {
-		case ipc.Response:
-			var result ipc.Result
-			if ipc.Decode(f.Payload, &result) != nil {
+		case ipc.Response, ipc.InspectionData:
+			c.mu.Lock()
+			pending := c.pending[f.ID]
+			c.mu.Unlock()
+			if pending != nil && !pending.accept(f) {
 				return
 			}
+		case ipc.GitDiscoveryProgress:
 			c.mu.Lock()
-			ch := c.pending[f.ID]
+			pending := c.pending[f.ID]
 			c.mu.Unlock()
-			if ch != nil {
-				ch <- result
+			if pending != nil && pending.progress != nil {
+				var entry ipc.GitRepositoryEntry
+				if ipc.Decode(f.Payload, &entry) == nil {
+					pending.progress(entry)
+				}
 			}
 		case ipc.State:
 			var state model.State
@@ -152,6 +164,19 @@ func (c *Client) read() {
 			default:
 			}
 			c.attention <- state
+		case ipc.GitUpdates:
+			if c.Welcome.Capabilities&ipc.GitV1 == 0 {
+				return
+			}
+			var versions map[string]uint64
+			if ipc.Decode(f.Payload, &versions) != nil {
+				return
+			}
+			select {
+			case <-c.git:
+			default:
+			}
+			c.git <- versions
 		case ipc.AttachStart, ipc.ReplayChunk, ipc.ReplayEnd, ipc.Output, ipc.GridResize, ipc.StreamEnd:
 			c.mu.Lock()
 			s := c.streams[f.Stream]

@@ -76,8 +76,15 @@ func editJSON(data []byte, events []string, command string, remove, aliases bool
 		}
 		data = addField(data, "hooks", []byte("{}"))
 	}
-	group, _ := json.Marshal(map[string][]map[string]string{"hooks": {{"type": "command", "command": command}}})
 	for _, event := range events {
+		var matcher string
+		if !aliases && (event == "PreToolUse" || event == "PostToolUse") {
+			matcher = "AskUserQuestion"
+		}
+		group, _ := json.Marshal(struct {
+			Matcher string              `json:"matcher,omitempty"`
+			Hooks   []map[string]string `json:"hooks"`
+		}{Matcher: matcher, Hooks: []map[string]string{{"type": "command", "command": command}}})
 		fields, _, _ := objectField(data, "hooks", false)
 		block := data[fields.first:fields.last]
 		hook, ok, err := objectField(block, event, aliases)
@@ -89,7 +96,7 @@ func editJSON(data []byte, events []string, command string, remove, aliases bool
 				block = addField(block, event, append(append([]byte{'['}, group...), ']'))
 			}
 		} else {
-			next, err := editGroups(block[hook.first:hook.last], group, command, remove)
+			next, err := editGroups(block[hook.first:hook.last], group, command, matcher, remove)
 			if err != nil {
 				return nil, err
 			}
@@ -108,7 +115,7 @@ func editJSON(data []byte, events []string, command string, remove, aliases bool
 	return formatted.Bytes(), nil
 }
 
-func editGroups(data, group []byte, command string, remove bool) ([]byte, error) {
+func editGroups(data, group []byte, command, matcher string, remove bool) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	token, err := dec.Token()
 	if err != nil || token != json.Delim('[') {
@@ -123,9 +130,11 @@ func editGroups(data, group []byte, command string, remove bool) ([]byte, error)
 		}
 		end := int(dec.InputOffset())
 		var entry struct {
-			Hooks []struct{ Type, Command string }
+			Matcher string
+			Hooks   []struct{ Type, Command string }
 		}
-		if json.Unmarshal(value, &entry) == nil && len(entry.Hooks) == 1 && entry.Hooks[0].Type == "command" && entry.Hooks[0].Command == command {
+		if json.Unmarshal(value, &entry) == nil && entry.Matcher == matcher && len(entry.Hooks) == 1 &&
+			entry.Hooks[0].Type == "command" && entry.Hooks[0].Command == command {
 			if !remove {
 				return data, nil
 			}

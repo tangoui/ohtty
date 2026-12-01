@@ -7,7 +7,7 @@ import (
 )
 
 type selection struct {
-	session, pane, maximized string
+	session, tab, pane, maximized string
 }
 
 func (v *selection) update(sessions []model.Session) {
@@ -20,9 +20,23 @@ func (v *selection) update(sessions []model.Session) {
 		index = 0
 		v.selectSession(sessions[index].ID)
 	}
-	ids := sessions[index].Root.Leaves()
-	if !slices.Contains(ids, v.pane) && len(ids) > 0 {
-		v.pane = ids[0]
+	session := &sessions[index]
+	root := session.Root
+	if len(session.Tabs) != 0 {
+		tab := session.Tab(v.tab)
+		if tab == nil {
+			tab = session.Tab(session.ActiveTab)
+		}
+		if tab != nil {
+			v.tab, root = tab.ID, tab.Root
+		}
+	}
+	ids := root.Leaves()
+	if !slices.Contains(ids, v.pane) {
+		v.pane = ""
+		if len(ids) > 0 {
+			v.pane = ids[0]
+		}
 	}
 	if !slices.Contains(ids, v.maximized) {
 		v.maximized = ""
@@ -39,7 +53,11 @@ func (v *selection) move(session *model.Session, delta int) {
 	if session == nil {
 		return
 	}
-	ids := session.Root.Leaves()
+	root := session.Root
+	if tab := session.Tab(v.tab); tab != nil {
+		root = tab.Root
+	}
+	ids := root.Leaves()
 	if len(ids) == 0 {
 		return
 	}

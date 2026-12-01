@@ -2,35 +2,35 @@ package window
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango/sys/dialog"
 	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/icon"
+	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 )
 
-func (w *Window) openCreate() {
-	if w.client == nil || w.busy {
-		return
-	}
-	w.openCreateAt(w.defaultDirectory())
-}
+func (w *Window) openCreate() { w.openCreateAt(w.defaultDirectory()) }
 
 func (w *Window) openCreateAt(dir string) {
-	if w.client == nil || w.busy {
-		return
-	}
-	w.dir = dir
-	w.newSession = true
-	w.kind = string(model.Shell)
-	w.custom, w.createError, w.createName = "", "", ""
+	w.createSession(dir, model.Command{Kind: model.Shell})
+}
+
+func (w *Window) createSession(dir string, command model.Command) {
+	w.call(ipc.Control{Op: "create", Dir: dir, Command: command}, func(result ipc.Result) {
+		w.customOpen, w.customCommand = false, ""
+		w.showSession(result.SessionID)
+		w.setPane(result.PaneID)
+	})
 }
 
 func (w *Window) defaultDirectory() string {
 	if s := w.state.Session(w.view.session); s != nil {
-		if p := s.Pane(w.view.pane); p != nil && filepath.IsAbs(p.CurrentDir) {
+		if p := s.Pane(w.view.pane); p != nil && !p.CurrentDirRemote && filepath.IsAbs(p.CurrentDir) {
 			return p.CurrentDir
 		}
 		return s.Dir
@@ -41,67 +41,87 @@ func (w *Window) defaultDirectory() string {
 	return w.home
 }
 
-func (w *Window) createModal(c *ui.Context) {
-	modal := ui.Modal(c, &w.newSession, "新建会话").Width(570).OkText("创建").CancelText("取消")
-	submitted := false
-	modal.Body(func() {
-		ui.Column(c, func() {
-			ui.Text(c, "工作目录").Strong()
-			ui.Row(c, func() {
-				directory := ui.Input(c, &w.dir).A11yLabel("工作目录").Layout(layout.Fill(), layout.MinW(0))
-				submitted = directory.Submitted() || submitted
-				if len(w.state.Settings.Recents) > 0 {
-					items := make([]ui.MenuItem, 0, len(w.state.Settings.Recents))
-					for _, path := range w.state.Settings.Recents {
-						items = append(items, ui.MenuItem{Key: path, Label: homePath(w.home, path)})
-					}
-					pick := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() { ui.Button(c, "最近目录").Small() }).Clicked()
-					if pick != "" {
-						w.dir = pick
-					}
-				}
-				if ui.Button(c, "选择目录").Clicked() {
-					w.manager.app.Post(func() {
-						paths, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: "选择工作目录", PickFolders: true, Directory: w.dir})
-						if err == nil && len(paths) > 0 {
-							w.dir = paths[0]
-							w.invalidate()
-						}
-					})
-				}
-			}, layout.Gap(8), layout.Middle())
-			ui.Text(c, "会话名称").Strong()
-			defaultName := model.DefaultSessionName(w.dir, model.Command{Kind: model.CommandKind(w.kind), Text: w.custom}, w.state.Sessions)
-			name := ui.Input(c, &w.createName).A11yLabel("会话名称").Placeholder(defaultName).Layout(layout.Fill())
-			submitted = name.Submitted() || submitted
-			ui.Text(c, "初始命令").Strong()
-			ui.Select(c, &w.kind, []ui.Option{
-				{Label: "登录 Shell", Value: string(model.Shell)}, {Label: "Claude Code", Value: string(model.Claude)},
-				{Label: "Codex", Value: string(model.Codex)}, {Label: "自定义", Value: string(model.Custom)},
-			}).A11yLabel("初始命令").Changed()
-			if model.CommandKind(w.kind) == model.Custom {
-				command := ui.Input(c, &w.custom).Placeholder("输入 shell 命令").A11yLabel("自定义命令").Layout(layout.Fill())
-				submitted = command.Submitted() || submitted
-			}
-			if w.createError != "" {
-				ui.Text(c, w.createError).Secondary()
-			}
-		}, layout.Gap(9))
-	})
-	if modal.Ok() || submitted {
-		command := model.Command{Kind: model.CommandKind(w.kind)}
-		if command.Kind == model.Custom {
-			command.Text = w.custom
-		}
-		if strings.TrimSpace(w.dir) == "" || !command.Valid() {
-			w.newSession = true
-			w.createError = "请选择工作目录并填写有效命令"
-			return
-		}
-		w.call(ipc.Control{Op: "create", Dir: w.dir, Name: w.createName, Command: command}, func(result ipc.Result) {
-			w.newSession = false
-			w.showSession(result.SessionID)
-			w.setPane(result.PaneID)
-		})
+func (w *Window) createMenuItems() []ui.MenuItem {
+	items := []ui.MenuItem{
+		{Key: "shell", Label: "新建 Shell"},
+		{Key: "claude", Label: "新建 Claude"},
+		{Key: "codex", Label: "新建 Codex"},
+		{Key: "directory", Label: "选择目录新建…"},
+		{Key: "custom", Label: "自定义命令…"},
+		{Key: "group", Label: "新建分组…"},
 	}
+	if w.supportsSSH() {
+		items = append(items, ui.MenuItem{Key: "remote", Label: "在主机上新建", Children: w.sshMenuItems("ssh-session:")})
+	}
+	for i, dir := range w.state.Settings.Recents {
+		items = append(items, ui.MenuItem{Key: "recent:" + strconv.Itoa(i), Label: homePath(w.home, dir)})
+	}
+	return items
+}
+
+func (w *Window) handleCreateMenu(choice string) {
+	if w.runSSHEntry(choice) {
+		return
+	}
+	switch choice {
+	case "shell", "claude", "codex":
+		w.createSession(w.defaultDirectory(), model.Command{Kind: model.CommandKind(choice)})
+	case "directory":
+		w.pickCreateDirectory()
+	case "custom":
+		w.customOpen, w.customFocus = true, true
+		w.customTab = false
+	case "group":
+		w.groupCreateOpen, w.groupCreateFor = true, ""
+	default:
+		if value, ok := strings.CutPrefix(choice, "recent:"); ok {
+			if i, err := strconv.Atoi(value); err == nil && i >= 0 && i < len(w.state.Settings.Recents) {
+				w.openCreateAt(w.state.Settings.Recents[i])
+			}
+		}
+	}
+}
+
+func (w *Window) pickCreateDirectory() {
+	if w.manager == nil {
+		return
+	}
+	w.manager.app.Post(func() {
+		paths, err := dialog.Open(w.manager.app, dialog.FileOptions{
+			Parent: w.surface, Title: "选择工作目录", PickFolders: true, Directory: w.defaultDirectory(),
+		})
+		if err == nil && len(paths) > 0 {
+			w.openCreateAt(paths[0])
+		}
+	})
+}
+
+func (w *Window) customCreate(c *ui.Context) {
+	if !w.customOpen {
+		return
+	}
+	ui.Row(c, func() {
+		field := ui.Input(c, &w.customCommand).A11yLabel("自定义命令").Placeholder("输入命令").Layout(layout.Fill(), layout.MinW(0))
+		if w.customFocus {
+			field.Focus()
+			w.customFocus = false
+		}
+		command := model.Command{Kind: model.Custom, Text: strings.TrimSpace(w.customCommand)}
+		submitted := field.Submitted()
+		if ui.Button(c, "创建").Small().Disabled(!command.Valid() || w.busy).Clicked() || submitted && command.Valid() {
+			if w.customTab {
+				w.createTab(command)
+			} else {
+				w.createSession(w.defaultDirectory(), command)
+			}
+		}
+		if ui.IconButton(c, icon.Close, "取消自定义命令").Size(22, 12).Clicked() {
+			w.customOpen = false
+		}
+		for _, key := range c.KeysFor(field.ID()) {
+			if key.Down && key.Key == input.KeyEscape {
+				w.customOpen = false
+			}
+		}
+	}, layout.PadVH(4, 10), layout.Gap(5), layout.Middle())
 }

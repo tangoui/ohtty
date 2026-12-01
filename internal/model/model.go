@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 type Direction string
@@ -49,14 +50,21 @@ func (c Command) Valid() bool {
 }
 
 type Pane struct {
-	ID          string      `json:"id"`
-	Command     Command     `json:"command"`
-	Status      Status      `json:"status"`
-	LastCommand string      `json:"lastCommand"`
-	ExitCode    int         `json:"exitCode,omitempty"`
-	Agent       CommandKind `json:"agent,omitempty"`
-	AgentID     string      `json:"agentId,omitempty"`
-	CurrentDir  string      `json:"currentDir,omitempty"`
+	ID               string      `json:"id"`
+	Name             string      `json:"name,omitempty"`
+	Command          Command     `json:"command"`
+	Status           Status      `json:"status"`
+	LastCommand      string      `json:"lastCommand"`
+	Foreground       string      `json:"foreground,omitempty"`
+	RecentProgram    string      `json:"recentProgram,omitempty"`
+	LastActivity     time.Time   `json:"lastActivity,omitzero"`
+	ExitCode         int         `json:"exitCode,omitempty"`
+	Agent            CommandKind `json:"agent,omitempty"`
+	AgentID          string      `json:"agentId,omitempty"`
+	CurrentDir       string      `json:"currentDir,omitempty"`
+	CurrentDirRemote bool        `json:"currentDirRemote,omitempty"`
+	InterruptedAt    time.Time   `json:"interruptedAt,omitzero"`
+	RecoveryPaused   bool        `json:"recoveryPaused,omitempty"`
 }
 
 type Node struct {
@@ -69,26 +77,38 @@ type Node struct {
 }
 
 type Session struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	HostID string `json:"hostId"`
-	Dir    string `json:"dir"`
-	Root   *Node  `json:"root"`
-	Panes  []Pane `json:"panes"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	HostID          string `json:"hostId"`
+	Dir             string `json:"dir"`
+	Root            *Node  `json:"root,omitempty"`
+	Panes           []Pane `json:"panes,omitempty"`
+	NameMode        string `json:"nameMode,omitempty"`
+	Tabs            []Tab  `json:"tabs,omitempty"`
+	ActiveTab       string `json:"activeTab,omitempty"`
+	LastTerminalTab string `json:"lastTerminalTab,omitempty"`
+	GroupID         string `json:"groupId,omitempty"`
+	FileRoot        string `json:"fileRoot,omitempty"`
 }
 
 type Settings struct {
-	StartAtLogin  bool                 `json:"startAtLogin"`
-	Notifications NotificationSettings `json:"notifications,omitzero"`
-	Recents       []string             `json:"recentDirectories,omitempty"`
-	DefaultDir    string               `json:"defaultDirectory,omitempty"`
+	DisableHistory  bool                 `json:"disableTerminalHistory,omitempty"`
+	RestoreCommands string               `json:"restoreCommands,omitempty"`
+	ExcludeRestore  []string             `json:"excludeRestore,omitempty"`
+	HistoryEpoch    uint64               `json:"terminalHistoryEpoch,omitempty"`
+	StartAtLogin    bool                 `json:"startAtLogin"`
+	Notifications   NotificationSettings `json:"notifications,omitzero"`
+	Recents         []string             `json:"recentDirectories,omitempty"`
+	DefaultDir      string               `json:"defaultDirectory,omitempty"`
 }
 
 type State struct {
+	SSHHosts      []SSHHost `json:"sshHosts,omitempty"`
 	SchemaVersion int       `json:"schemaVersion"`
 	Revision      uint64    `json:"revision"`
 	Settings      Settings  `json:"settings"`
 	Sessions      []Session `json:"sessions"`
+	Groups        []Group   `json:"groups,omitempty"`
 	Attention     Attention `json:"attention,omitzero"`
 }
 
@@ -97,24 +117,45 @@ func NewState() State {
 }
 
 func (s State) Clone() State {
+	s.SSHHosts = slices.Clone(s.SSHHosts)
+	for i := range s.SSHHosts {
+		s.SSHHosts[i].ForwardRules = slices.Clone(s.SSHHosts[i].ForwardRules)
+	}
 	s.Attention = s.Attention.Clone()
 	s.Settings.Notifications = s.Settings.Notifications.clone()
 	s.Settings.Recents = slices.Clone(s.Settings.Recents)
+	s.Settings.ExcludeRestore = slices.Clone(s.Settings.ExcludeRestore)
 	s.Sessions = slices.Clone(s.Sessions)
+	s.Groups = slices.Clone(s.Groups)
 	for i := range s.Sessions {
-		s.Sessions[i].Root = s.Sessions[i].Root.clone()
-		s.Sessions[i].Panes = slices.Clone(s.Sessions[i].Panes)
+		session := &s.Sessions[i]
+		if len(session.Tabs) == 0 {
+			session.Root = session.Root.clone()
+			session.Panes = slices.Clone(session.Panes)
+			continue
+		}
+		session.Tabs = slices.Clone(session.Tabs)
+		for j := range session.Tabs {
+			tab := &session.Tabs[j]
+			tab.Root = tab.Root.clone()
+			tab.Panes = slices.Clone(tab.Panes)
+		}
+		session.ProjectFirstTab()
 	}
 	return s
 }
 
 func (s *State) MarkInterrupted() bool {
 	changed := false
+	now := time.Now()
 	for i := range s.Sessions {
-		for j := range s.Sessions[i].Panes {
-			pane := &s.Sessions[i].Panes[j]
+		session := &s.Sessions[i]
+		for _, old := range session.AllPanes() {
+			pane := session.Pane(old.ID)
 			if pane.Status == Running {
 				pane.Status = Interrupted
+				pane.Foreground = ""
+				pane.InterruptedAt = now
 				changed = true
 			}
 		}
@@ -132,6 +173,16 @@ func (s *State) Session(id string) *Session {
 }
 
 func (s *Session) Pane(id string) *Pane {
+	if len(s.Tabs) != 0 {
+		if tab := s.TabForPane(id); tab != nil {
+			for i := range tab.Panes {
+				if tab.Panes[i].ID == id {
+					return &tab.Panes[i]
+				}
+			}
+		}
+		return nil
+	}
 	for i := range s.Panes {
 		if s.Panes[i].ID == id {
 			return &s.Panes[i]
@@ -142,7 +193,7 @@ func (s *Session) Pane(id string) *Pane {
 
 func (s Session) Status() Status {
 	status := Exited
-	for _, pane := range s.Panes {
+	for _, pane := range s.AllPanes() {
 		switch pane.Status {
 		case Running:
 			return Running
@@ -158,19 +209,54 @@ func (s State) Validate() error {
 		return fmt.Errorf("unsupported state schema %d", s.SchemaVersion)
 	}
 	ids := make(map[string]bool)
+	for _, host := range s.SSHHosts {
+		if !addID(ids, host.ID) || host.Validate() != nil || host.JumpID != "" && s.SSHHost(host.JumpID) == nil {
+			return errors.New("invalid SSH host profile")
+		}
+	}
+	for i, group := range s.Groups {
+		if !addID(ids, group.ID) || group.ID == Ungrouped || group.Order != i || strings.TrimSpace(group.Name) == "" {
+			return fmt.Errorf("invalid group %q", group.ID)
+		}
+	}
 	for _, session := range s.Sessions {
 		if !addID(ids, session.ID) || strings.TrimSpace(session.Name) == "" || session.HostID != "local" || !filepath.IsAbs(session.Dir) {
 			return fmt.Errorf("invalid session %q", session.ID)
 		}
-		leaves := make(map[string]bool)
-		if !session.Root.validate(ids, leaves, 0) || len(leaves) != len(session.Panes) {
+		if session.GroupID != "" && session.GroupID != Ungrouped && s.Group(session.GroupID) == nil {
+			return fmt.Errorf("unknown session group %q", session.GroupID)
+		}
+		tabs := session.Tabs
+		if len(tabs) == 0 {
+			tabs = []Tab{{Root: session.Root, Panes: session.Panes}}
+		} else if session.Tab(session.ActiveTab) == nil {
 			return fmt.Errorf("invalid layout for session %q", session.ID)
 		}
-		for _, pane := range session.Panes {
-			if !leaves[pane.ID] || !pane.Command.Valid() || (pane.Status != Running && pane.Status != Exited && pane.Status != Interrupted) {
-				return fmt.Errorf("invalid pane %q", pane.ID)
+		for _, tab := range tabs {
+			if len(session.Tabs) != 0 && !addID(ids, tab.ID) {
+				return fmt.Errorf("invalid tab %q", tab.ID)
 			}
-			delete(leaves, pane.ID)
+			if tab.HostID != "" && s.SSHHost(tab.HostID) == nil || tab.Kind == SSHTab && tab.HostID == "" || tab.Kind == SFTPTab && tab.HostID == "" {
+				return errors.New("SSH tab has no host")
+			}
+			if !tab.IsTerminal() {
+				local := tab.HostID == "" && (tab.Kind == FilesTab || tab.Kind == GitTab) && filepath.IsAbs(tab.Directory)
+				remote := tab.HostID != "" && (tab.Kind == SFTPTab || tab.Kind == GitTab) && strings.HasPrefix(tab.Directory, "/")
+				if !local && !remote || tab.Root != nil || len(tab.Panes) != 0 {
+					return fmt.Errorf("invalid inspection tab %q", tab.ID)
+				}
+				continue
+			}
+			leaves := make(map[string]bool)
+			if !tab.Root.validate(ids, leaves, 0) || len(leaves) != len(tab.Panes) {
+				return fmt.Errorf("invalid layout for session %q", session.ID)
+			}
+			for _, pane := range tab.Panes {
+				if !leaves[pane.ID] || !pane.Command.Valid() || (pane.Status != Running && pane.Status != Exited && pane.Status != Interrupted) {
+					return fmt.Errorf("invalid pane %q", pane.ID)
+				}
+				delete(leaves, pane.ID)
+			}
 		}
 	}
 	return nil
@@ -236,6 +322,17 @@ func (n *Node) find(id string) *Node {
 }
 
 func (s *Session) Split(targetID, branchID string, direction Direction, pane Pane) error {
+	if len(s.Tabs) != 0 {
+		tab := s.TabForPane(targetID)
+		if tab == nil {
+			return errors.New("pane no longer exists")
+		}
+		layout := Session{Root: tab.Root, Panes: tab.Panes}
+		err := layout.Split(targetID, branchID, direction, pane)
+		tab.Root, tab.Panes = layout.Root, layout.Panes
+		s.ProjectFirstTab()
+		return err
+	}
 	target := s.Root.find(targetID)
 	if target == nil || target.PaneID == "" {
 		return errors.New("pane no longer exists")
@@ -249,6 +346,23 @@ func (s *Session) Split(targetID, branchID string, direction Direction, pane Pan
 }
 
 func (s *Session) ClosePane(id string) (empty bool, err error) {
+	if len(s.Tabs) != 0 {
+		tab := s.TabForPane(id)
+		if tab == nil {
+			return false, errors.New("pane no longer exists")
+		}
+		layout := Session{Root: tab.Root, Panes: tab.Panes}
+		empty, err := layout.ClosePane(id)
+		if err != nil {
+			return false, err
+		}
+		tab.Root, tab.Panes = layout.Root, layout.Panes
+		if empty {
+			return s.CloseTab(tab.ID)
+		}
+		s.ProjectFirstTab()
+		return false, nil
+	}
 	index := slices.IndexFunc(s.Panes, func(p Pane) bool { return p.ID == id })
 	if index < 0 {
 		return false, errors.New("pane no longer exists")
@@ -277,6 +391,12 @@ func (n *Node) remove(id string) *Node {
 
 func (s *Session) ResizeSplit(id string, ratio float64) error {
 	n := s.Root.find(id)
+	for _, tab := range s.Tabs {
+		if node := tab.Root.find(id); node != nil {
+			n = node
+			break
+		}
+	}
 	if !validRatio(ratio) || n == nil || n.ID != id {
 		return errors.New("invalid split size")
 	}

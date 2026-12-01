@@ -20,16 +20,13 @@ import (
 )
 
 func (d *Daemon) create(r ipc.Control) (model.Session, *terminal, error) {
-	dir, err := filepath.Abs(r.Dir)
+	absolute, err := filepath.Abs(r.Dir)
 	if err != nil {
 		return model.Session{}, nil, err
 	}
-	info, err := os.Stat(dir)
+	dir, err := sessionDirectory(absolute)
 	if err != nil {
 		return model.Session{}, nil, err
-	}
-	if !info.IsDir() {
-		return model.Session{}, nil, errors.New("choose a working directory")
 	}
 	name := strings.TrimSpace(r.Name)
 	if name == "" {
@@ -46,7 +43,26 @@ func (d *Daemon) create(r ipc.Control) (model.Session, *terminal, error) {
 	}, terminal, nil
 }
 
+func sessionDirectory(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", errors.New("choose an absolute working directory")
+	}
+	dir := filepath.Clean(path)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("choose a working directory")
+	}
+	return dir, nil
+}
+
 func (d *Daemon) newPane(sessionID, dir string, command model.Command, id, agentID string) (model.Pane, *terminal, error) {
+	return d.startPane(sessionID, dir, command, id, agentID, "", false, "")
+}
+
+func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, agentID, sessionName string, restore bool, pending string) (model.Pane, *terminal, error) {
 	options, title, err := commandOptions(dir, command)
 	if err != nil {
 		return model.Pane{}, nil, err
@@ -65,6 +81,9 @@ func (d *Daemon) newPane(sessionID, dir string, command model.Command, id, agent
 		if err := shellintegration.Prepare(d.store.Directory(), &options); err != nil {
 			return model.Pane{}, nil, err
 		}
+		if pending != "" {
+			options.Env = append(options.Env, "OHSSH_RECOVERY_COMMAND="+pending)
+		}
 	}
 	if validAgentID(agentID) {
 		switch command.Kind {
@@ -73,6 +92,34 @@ func (d *Daemon) newPane(sessionID, dir string, command model.Command, id, agent
 		case model.Codex:
 			options.Args = append(options.Args, "resume", agentID)
 		}
+	} else if restore {
+		switch command.Kind {
+		case model.Claude:
+			options.Args = append(options.Args, "--continue")
+		case model.Codex:
+			options.Args = append(options.Args, "resume", "--last")
+		}
+	}
+	pane := model.Pane{ID: id, Command: command, Status: model.Running, LastCommand: title, AgentID: agentID, CurrentDir: dir, LastActivity: time.Now()}
+	if d.hosted {
+		if sessionName == "" {
+			if session := d.state.Session(sessionID); session != nil {
+				sessionName = session.Name
+			} else {
+				sessionName = filepath.Base(dir)
+			}
+		}
+		term, _, err := launchPTYHost(d.profile, id, sessionName, hostConfig{Session: sessionID, Instance: instance,
+			Token: rand.Text() + rand.Text(), Options: options, RestoreHistory: restore})
+		if err != nil {
+			return model.Pane{}, nil, err
+		}
+		term.agentKind = command.Kind
+		term.fallbackOnExit = restore && (command.Kind == model.Claude || command.Kind == model.Codex)
+		if command.Kind == model.Custom {
+			term.agentKind = commandAgent(command.Text)
+		}
+		return pane, term, nil
 	}
 	process, err := d.start(options)
 	if err != nil {
@@ -84,7 +131,7 @@ func (d *Daemon) newPane(sessionID, dir string, command model.Command, id, agent
 	if command.Kind == model.Custom {
 		term.agentKind = commandAgent(command.Text)
 	}
-	return model.Pane{ID: id, Command: command, Status: model.Running, LastCommand: title, AgentID: agentID, CurrentDir: dir}, term, nil
+	return pane, term, nil
 }
 
 func validAgentID(id string) bool {

@@ -13,7 +13,12 @@ import (
 	"time"
 )
 
-func socketPath(p Profile) string { return filepath.Join(p.Root, "d.sock") }
+func socketPath(p Profile) string {
+	if p.Socket != "" {
+		return filepath.Join(p.Root, p.Socket)
+	}
+	return filepath.Join(p.Root, "d.sock")
+}
 
 func Prepare(p Profile) error {
 	if err := os.Mkdir(p.Root, 0700); err != nil && !errors.Is(err, os.ErrExist) {

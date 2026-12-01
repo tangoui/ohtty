@@ -6,6 +6,8 @@ import (
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/icon"
+	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/paint"
 	"github.com/tangoui/tango/ui/theme"
@@ -66,7 +68,7 @@ func paneAppearance(p model.Pane, activity activityState) statusAppearance {
 
 func (w *Window) sessionAppearance(s model.Session) statusAppearance {
 	best := paneAppearance(model.Pane{}, 0)
-	for _, pane := range s.Panes {
+	for _, pane := range s.AllPanes() {
 		candidate := w.appearance(pane)
 		if candidate.priority > best.priority {
 			best = candidate
@@ -78,7 +80,7 @@ func (w *Window) sessionAppearance(s model.Session) statusAppearance {
 func (a statusAppearance) color(th *theme.Theme) theme.Color {
 	switch a.tag {
 	case "processing":
-		return th.Primary.Base
+		return th.TextSecondary
 	case "error":
 		return th.Error.Base
 	case "warning":
@@ -93,20 +95,57 @@ func (a statusAppearance) color(th *theme.Theme) theme.Color {
 }
 
 func (a statusAppearance) marker(c *ui.Context) {
+	if a.tag == "processing" {
+		return
+	}
 	color := a.color(c.Theme)
-	ui.Row(c, func() {}, layout.Size(8, 8), layout.Shrink(0)).A11yHidden().Paint(func(l *paint.List, r geom.Rect) {
-		if a.shape == markerRing {
-			l.Stroke(r, geom.Rad(4), 1, color)
-			return
-		}
-		radius := float32(4)
-		if a.shape == markerSquare {
-			radius = 2
-		}
-		l.Fill(r, geom.Rad(radius), color)
+	ui.Row(c, func() {}, layout.Size(12, 12), layout.Shrink(0)).A11yHidden().Paint(func(l *paint.List, r geom.Rect) {
+		a.drawMarker(l, r, color)
 	})
 }
 
+func (a statusAppearance) projectBadge() bool {
+	return a.waiting || a.attention || a.tag == "success" || a.shape == markerSquare || a.shape == markerRing
+}
+
+func (a statusAppearance) glyph() *icon.Icon {
+	switch {
+	case a.tag == "purple":
+		return lucide.CircleDashed
+	case a.tag == "warning":
+		return lucide.CircleQuestionMark
+	case a.waiting:
+		return lucide.ShieldAlert
+	case a.tag == "success":
+		return lucide.Check
+	case a.shape == markerSquare:
+		return lucide.X
+	case a.tag == "processing":
+		return lucide.LoaderCircle
+	default:
+		return lucide.Circle
+	}
+}
+
+func (a statusAppearance) drawMarker(l *paint.List, r geom.Rect, color theme.Color) {
+	icon.Draw(l, a.glyph(), r, color, 0)
+	if a.tag == "purple" {
+		inner := r.Inset(geom.All(r.W * .22))
+		icon.Draw(l, lucide.CircleQuestionMark, inner, color, 0)
+	}
+}
+
 func (a statusAppearance) badge(c *ui.Context) {
-	ui.Tag(c, a.label).Color(a.tag).Size(ui.Small).Variant("filled")
+	style := "secondary"
+	switch a.tag {
+	case "error":
+		style = "destructive"
+	case "", "warning", "purple":
+		style = "outline"
+	}
+	ui.Tag(c, a.label).Color(style).Size(ui.Small)
+}
+
+func (a statusAppearance) visiblePaneBadge() bool {
+	return a.attention || a.waiting || a.shape == markerSquare || a.shape == markerRing
 }

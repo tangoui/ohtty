@@ -124,3 +124,27 @@ func TestApplyRejectsStalePreview(t *testing.T) {
 		t.Fatalf("partial install: %v", err)
 	}
 }
+
+func TestClaudeQuestionHooksAddMatchedGroupsAndUndo(t *testing.T) {
+	original := []byte(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"existing"}]}]}}`)
+	events := []string{"PreToolUse", "PostToolUse", "PermissionRequest"}
+	added, err := editJSON(original, events, "ohssh notify claude", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Hooks map[string][]struct{ Matcher string }
+	}
+	if err := json.Unmarshal(added, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Hooks["PreToolUse"]) != 2 || result.Hooks["PreToolUse"][1].Matcher != "AskUserQuestion" ||
+		len(result.Hooks["PostToolUse"]) != 1 || result.Hooks["PostToolUse"][0].Matcher != "AskUserQuestion" ||
+		len(result.Hooks["PermissionRequest"]) != 1 || result.Hooks["PermissionRequest"][0].Matcher != "" {
+		t.Fatalf("unexpected hook groups: %+v", result.Hooks)
+	}
+	removed, err := editJSON(added, events, "ohssh notify claude", true, false)
+	if err != nil || strings.Contains(string(removed), "ohssh notify") || !strings.Contains(string(removed), "existing") {
+		t.Fatalf("unexpected undo: %s, %v", removed, err)
+	}
+}

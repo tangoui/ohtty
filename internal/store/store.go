@@ -23,6 +23,14 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Load() (model.State, error) {
+	return s.load(true)
+}
+
+func (s *Store) LoadForRecovery() (model.State, error) {
+	return s.load(false)
+}
+
+func (s *Store) load(interrupt bool) (model.State, error) {
 	state := model.NewState()
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -38,7 +46,15 @@ func (s *Store) Load() (model.State, error) {
 	if err := state.Validate(); err != nil {
 		return model.State{}, err
 	}
-	if state.MarkInterrupted() {
+	changed := interrupt && state.MarkInterrupted()
+	for i := range state.Sessions {
+		changed = state.Sessions[i].MigrateTabs() || changed
+		if state.Sessions[i].GroupID == "" {
+			state.AssignProjectGroup(&state.Sessions[i])
+			changed = true
+		}
+	}
+	if changed {
 		state.Revision++
 		if err := s.Save(state); err != nil {
 			return model.State{}, err

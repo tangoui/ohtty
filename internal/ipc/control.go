@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohssh/internal/ssh/auth"
 )
 
 type Grid struct {
@@ -25,35 +26,71 @@ type HookReport struct {
 	AgentID, TurnID, Instance, Summary string
 	Reason                             model.Reason
 	ClearApproval                      bool
+	ClearAnswer                        bool
+	ToolUseID                          string
 }
 
 type Control struct {
-	Op        string
-	SessionID string          `json:",omitempty"`
-	PaneID    string          `json:",omitempty"`
-	NodeID    string          `json:",omitempty"`
-	StreamID  uint64          `json:",omitempty"`
-	Revision  *uint64         `json:",omitempty"`
-	Name      string          `json:",omitempty"`
-	Dir       string          `json:",omitempty"`
-	Command   model.Command   `json:",omitzero"`
-	Direction model.Direction `json:",omitempty"`
-	Ratio     float64         `json:",omitempty"`
-	Grid      Grid            `json:",omitzero"`
-	LiveOnly  bool            `json:",omitempty"`
-	Settings  model.Settings  `json:",omitzero"`
-	Sequence  uint64          `json:",omitempty"`
-	Active    bool            `json:",omitempty"`
-	Hook      HookReport      `json:",omitzero"`
+	ForwardRule model.SSHForward `json:",omitzero"`
+	RemoteTool  RemoteTool       `json:",omitzero"`
+	SSHImport   []model.SSHHost  `json:",omitempty"`
+	SSHHost     model.SSHHost    `json:",omitzero"`
+	SSHTOTP     string           `json:",omitempty"`
+	SSHSecret   string           `json:",omitempty"`
+	SSHAnswers  []string         `json:",omitempty"`
+	Op          string
+	HostToken   string            `json:",omitempty"`
+	SessionID   string            `json:",omitempty"`
+	PaneID      string            `json:",omitempty"`
+	TabID       string            `json:",omitempty"`
+	TabKind     model.TabKind     `json:",omitempty"`
+	GroupID     string            `json:",omitempty"`
+	IDs         []string          `json:",omitempty"`
+	NodeID      string            `json:",omitempty"`
+	StreamID    uint64            `json:",omitempty"`
+	Revision    *uint64           `json:",omitempty"`
+	Name        string            `json:",omitempty"`
+	Dir         string            `json:",omitempty"`
+	Command     model.Command     `json:",omitzero"`
+	Direction   model.Direction   `json:",omitempty"`
+	Ratio       float64           `json:",omitempty"`
+	Grid        Grid              `json:",omitzero"`
+	LiveOnly    bool              `json:",omitempty"`
+	Settings    model.Settings    `json:",omitzero"`
+	Sequence    uint64            `json:",omitempty"`
+	Active      bool              `json:",omitempty"`
+	Hook        HookReport        `json:",omitzero"`
+	Inspect     InspectionRequest `json:",omitzero"`
 }
 
 type Result struct {
-	SessionID string           `json:",omitempty"`
-	PaneID    string           `json:",omitempty"`
-	State     *model.State     `json:",omitempty"`
-	Error     string           `json:",omitempty"`
-	Code      string           `json:",omitempty"`
-	Attention *model.Attention `json:",omitempty"`
+	RemoteOutput *RemoteOutput         `json:",omitempty"`
+	Transfers    []FileTransfer        `json:",omitempty"`
+	ForwardRules []model.SSHForward    `json:",omitempty"`
+	SSHKnown     []auth.KnownHostEntry `json:",omitempty"`
+	SSH          *model.SSHStatus      `json:",omitempty"`
+	SSHHosts     []model.SSHHost       `json:",omitempty"`
+	SSHWarnings  []string              `json:",omitempty"`
+	SessionID    string                `json:",omitempty"`
+	PaneID       string                `json:",omitempty"`
+	TabID        string                `json:",omitempty"`
+	State        *model.State          `json:",omitempty"`
+	Error        string                `json:",omitempty"`
+	Code         string                `json:",omitempty"`
+	Attention    *model.Attention      `json:",omitempty"`
+	Inspect      *InspectionResult     `json:",omitempty"`
+	Host         *HostState            `json:",omitempty"`
+}
+
+type HostState struct {
+	Instance     string
+	PID          int
+	HostPID      int
+	ProcessKey   string
+	CWD, Command string
+	Remote       bool
+	Exited       bool
+	ExitCode     int
 }
 
 func Decode(b []byte, dst any) error { return json.Unmarshal(b, dst) }

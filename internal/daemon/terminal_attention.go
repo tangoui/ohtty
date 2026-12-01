@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
@@ -20,19 +23,85 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 	}
 	now := time.Now()
 	for _, e := range events {
-		if e.Kind == vt.EventDirectory && e.Directory.Host == "" && filepath.IsAbs(e.Directory.Path) && e.Directory.Path != t.cwd {
-			next := d.state.Clone()
-			pane := next.Session(t.sessionID).Pane(t.paneID)
-			pane.CurrentDir = e.Directory.Path
-			if d.saveState(next) == nil {
-				t.cwd = e.Directory.Path
-			}
+		if e.Kind == vt.EventCommandEnd && e.HasExitCode {
+			d.gitChangedLocked(t.sessionID)
+		}
+		if e.Kind == vt.EventDirectory {
+			d.updateDirectoryLocked(t, e.Directory)
 		}
 		if result := t.command.observe(e, now, d.state.Settings.Notifications); result.Reason != "" {
 			result.SessionID, result.PaneID = t.sessionID, t.paneID
 			_ = d.publishAttentionLocked(result)
 		}
+		if e.Kind == vt.EventCommandStart {
+			d.updateForegroundLocked(t, commandProgram(t.command.line), model.DevelopmentCommand(t.command.line), now)
+		} else if e.Kind == vt.EventCommandEnd {
+			d.updateForegroundLocked(t, "", "", now)
+		}
 	}
+}
+
+func (d *Daemon) updateForegroundLocked(t *terminal, program, development string, at time.Time) {
+	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	if pane == nil || pane.Foreground == program && program == "" {
+		return
+	}
+	pane.Foreground = program
+	pane.LastActivity = at
+	if program != "" {
+		switch {
+		case development != "":
+			pane.RecentProgram = development
+		case program == "cd" || program == "pwd" || program == "pushd" || program == "popd":
+			// Navigation changes the directory label, not the program label.
+		default:
+			pane.RecentProgram = program
+		}
+	}
+	frame := ipc.Marshal(ipc.State, 0, 0, d.eventSeq.Add(1), d.state)
+	for peer := range d.peers {
+		peer.Send(frame)
+	}
+}
+
+var localDirectoryHost, _ = os.Hostname()
+
+func (d *Daemon) updateDirectoryLocked(t *terminal, directory vt.Directory) {
+	dir, remote := terminalDirectory(directory)
+	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	if t.ssh && strings.HasPrefix(directory.Path, "/") {
+		dir, remote = directory.Path, true
+	} else if remote {
+		dir = pane.CurrentDir
+	} else if dir == "" {
+		return
+	}
+	if pane.CurrentDir == dir && pane.CurrentDirRemote == remote {
+		return
+	}
+	next := d.state.Clone()
+	pane = next.Session(t.sessionID).Pane(t.paneID)
+	pane.CurrentDir, pane.CurrentDirRemote = dir, remote
+	if d.saveState(next) == nil && !remote {
+		t.cwd = dir
+	}
+}
+
+func terminalDirectory(directory vt.Directory) (string, bool) {
+	dir := directory.Path
+	if runtime.GOOS == "windows" && len(dir) >= 3 && dir[0] == '/' && dir[2] == ':' {
+		dir = filepath.FromSlash(dir[1:])
+	}
+	host := strings.TrimSuffix(directory.Host, ".")
+	remote := host != "" && !strings.EqualFold(host, "localhost") &&
+		!strings.EqualFold(host, strings.TrimSuffix(localDirectoryHost, "."))
+	if remote {
+		return "", true
+	}
+	if !filepath.IsAbs(dir) {
+		return "", false
+	}
+	return dir, false
 }
 
 func (d *Daemon) scanApproval(t *terminal) {
@@ -41,12 +110,22 @@ func (d *Daemon) scanApproval(t *terminal) {
 	if d.terminals[t.paneID] != t {
 		return
 	}
-	if t.agentKind != model.Codex && t.command.agent != model.Codex {
+	agent := t.agentKind
+	if t.command.agent == model.Claude || t.command.agent == model.Codex {
+		agent = t.command.agent
+	}
+	if agent != model.Claude && agent != model.Codex {
 		return
 	}
 	settings := d.state.Settings.Notifications
+	idle := settings.Idle()
+	if agent == model.Claude {
+		idle = 1500 * time.Millisecond
+	}
+	latest := d.state.Attention.Latest[t.paneID]
 	t.mu.Lock()
-	if t.retired || t.stopped || time.Since(t.lastOutput) < settings.Idle() {
+	quiet := time.Since(t.lastOutput) >= idle && !t.lastOutput.IsZero()
+	if t.retired || t.stopped || !quiet && !latest.Guessed && latest.Reason != model.Inferred {
 		t.mu.Unlock()
 		return
 	}
@@ -67,21 +146,80 @@ func (d *Daemon) scanApproval(t *terminal) {
 	}
 	t.mu.Unlock()
 	current := text.String()
-	latest := d.state.Attention.Latest[t.paneID]
-	if !approvalScreen(current, settings.ApprovalPatterns) {
+	var reason model.Reason
+	var key string
+	if agent == model.Claude {
+		reason = claudeScreenReason(current)
+		key = string(reason) // Ignore redraws of a highlighted choice in the same menu.
+	} else if approvalScreen(current, settings.ApprovalPatterns) {
+		reason, key = model.Inferred, current
+	}
+	if reason == "" {
 		t.lastApproval = ""
-		if latest.Reason == model.Inferred {
+		if latest.Guessed || latest.Reason == model.Inferred {
 			next := d.state.Clone()
 			next.Attention.Forget(t.paneID)
 			_ = d.saveAttention(next, true)
 		}
 		return
 	}
-	if t.lastApproval == current || latest.Reason == model.Approval {
+	if !quiet || t.lastApproval == key ||
+		(!latest.Guessed && (latest.Reason == model.Approval || latest.Reason == model.Answer)) {
 		return
 	}
-	t.lastApproval = current
-	_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: t.sessionID, PaneID: t.paneID, Reason: model.Inferred, Source: "codex", Summary: "Codex 画面似乎停在审批提示"})
+	t.lastApproval = key
+	_ = d.publishAttentionLocked(model.AttentionEvent{
+		SessionID: t.sessionID, PaneID: t.paneID, Reason: reason, Source: string(agent),
+		Summary: reason.Label(), Guessed: true,
+	})
+}
+
+func claudeScreenReason(screen string) model.Reason {
+	lines := strings.Split(screen, "\n")
+	for i, raw := range lines {
+		line := strings.ToLower(strings.TrimSpace(raw))
+		if strings.HasPrefix(line, "enter to select") && strings.Contains(line, "navigate") &&
+			(strings.Contains(line, "↑/↓") || strings.Contains(line, "↑↓")) &&
+			strings.Contains(line, "esc to cancel") {
+			for _, choice := range lines[max(0, i-14):i] {
+				if strings.HasPrefix(strings.TrimSpace(choice), "❯") {
+					return model.Answer
+				}
+			}
+		}
+		if strings.HasPrefix(line, "do you want to ") && strings.HasSuffix(line, "?") {
+			yes, no := false, false
+			for _, choice := range lines[i+1 : min(i+12, len(lines))] {
+				option := strings.ToLower(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(choice), "❯> ")))
+				yes = yes || strings.HasPrefix(option, "1. yes")
+				no = no || strings.Contains(option, ". no")
+			}
+			if yes && no {
+				return model.Approval
+			}
+		}
+	}
+	return ""
+}
+
+func (d *Daemon) acknowledgeTerminalInput(t *terminal) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.terminals[t.paneID] != t {
+		return
+	}
+	current := d.state.Attention.Latest[t.paneID]
+	guessed := current.Source == "claude" && current.Guessed
+	if !guessed && !current.Unread {
+		return
+	}
+	next := d.state.Clone()
+	if guessed {
+		next.Attention.Forget(t.paneID)
+		_ = d.saveAttention(next, true)
+	} else if next.Attention.Read(t.paneID, 0) {
+		_ = d.saveAttention(next, true)
+	}
 }
 
 func (d *Daemon) watchApproval(t *terminal) {

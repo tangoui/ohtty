@@ -32,3 +32,15 @@ _ohssh_precmd() {
 add-zsh-hook preexec _ohssh_preexec
 precmd_functions=(_ohssh_precmd "${precmd_functions[@]}")
 PS1="${PS1}"$'%{\e]133;B\a%}'
+if [[ -n $OHSSH_RECOVERY_COMMAND ]]; then
+  _ohssh_recovery_line=$OHSSH_RECOVERY_COMMAND
+  unset OHSSH_RECOVERY_COMMAND
+  _ohssh_restore_line() {
+    [[ -z $_ohssh_recovery_line ]] && return
+    BUFFER=$_ohssh_recovery_line
+    CURSOR=${#BUFFER}
+    unset _ohssh_recovery_line
+  }
+  autoload -Uz add-zle-hook-widget
+  add-zle-hook-widget line-init _ohssh_restore_line
+fi

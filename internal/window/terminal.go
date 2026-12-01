@@ -2,24 +2,34 @@ package window
 
 import (
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/terminal"
 )
 
 type paneView struct {
-	term   *terminal.Terminal
-	source *paneSource
+	term            *terminal.Terminal
+	source          *paneSource
+	find, findFocus bool
+	query           string
 }
 
 func (w *Window) syncPanes() {
 	session := w.state.Session(w.view.session)
+	tab := w.currentTab(session)
 	for id, view := range w.terms {
-		if session == nil || session.Pane(id) == nil || session.Pane(id).Status == model.Interrupted {
+		pane := (*model.Pane)(nil)
+		if session != nil && (tab == nil || session.TabForPane(id) == tab) {
+			pane = session.Pane(id)
+		}
+		if pane == nil || pane.Status == model.Interrupted {
 			w.removePane(id)
 		} else {
 			view.source.setClient(w.client)
@@ -28,7 +38,11 @@ func (w *Window) syncPanes() {
 	if session == nil || w.client == nil {
 		return
 	}
-	for _, pane := range session.Panes {
+	panes := session.Panes
+	if tab != nil {
+		panes = tab.Panes
+	}
+	for _, pane := range panes {
 		if pane.Status == model.Interrupted || w.terms[pane.ID] != nil {
 			continue
 		}
@@ -71,7 +85,7 @@ func (w *Window) removePane(id string) {
 }
 
 func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
-	widget := terminal.View(c, view.term).Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
+	widget := terminal.View(c, view.term).FontSize(float32(w.terminalFontSize())).Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
 	if w.focusPending && w.view.pane == id {
 		c.SetFocus(widget.Box().ID())
 		w.focusPending = false
@@ -80,9 +94,63 @@ func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 	// navigation its focus must not replace the requested pane.
 	focused := !w.focusPending && c.Focused() == widget.Box().ID()
 	if focused {
+		w.terminalFocus = id
+	} else if w.terminalFocus == id {
+		w.terminalFocus = ""
+	}
+	if focused && w.view.pane != id {
 		w.view.pane = id
+		w.rememberPane(id)
+		c.Invalidate()
 	}
 	view.source.setFocused(focused && w.inputFocused)
+	w.terminalContextMenu(c, id, widget)
+	if view.find {
+		w.terminalFindBar(c, id, view, widget)
+	}
+}
+
+func (w *Window) terminalFindBar(c *ui.Context, id string, view *paneView, widget *terminal.ViewW) {
+	ui.Row(c, func() {
+		field := ui.Input(c, &view.query).Size(ui.Small).Prefix(lucide.Search).Placeholder("查找终端输出").
+			A11yLabel("查找终端输出").Layout(layout.Fill(), layout.MinW(70), layout.MaxW(240))
+		if view.findFocus {
+			field.Focus()
+			view.findFocus = false
+		}
+		if field.Changed() {
+			if view.query == "" {
+				widget.ClearSearch()
+			} else {
+				widget.Search(view.query, false)
+			}
+		}
+		count, at := widget.SearchInfo()
+		submitted := field.Submitted()
+		previous := submitted && c.PointerMods().Has(input.ModShift)
+		next := submitted && !previous
+		closeFind := field.Focused() && c.Escape()
+		ui.Disabled(c, count == 0, func() {
+			previous = ui.IconButton(c, lucide.ChevronUp, "上一处匹配").Size(24, 15).Clicked() || previous
+			next = ui.IconButton(c, lucide.ChevronDown, "下一处匹配").Size(24, 15).Clicked() || next
+		})
+		if previous {
+			count, at = widget.SearchStep(-1)
+		}
+		if next {
+			count, at = widget.SearchStep(1)
+		}
+		if view.query != "" {
+			ui.Text(c, fmt.Sprintf("%d / %d", at, count)).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
+		}
+		if ui.IconButton(c, lucide.X, "关闭终端查找").Size(24, 15).Clicked() || closeFind {
+			widget.ClearSearch()
+			view.find = false
+			view.query = ""
+			w.setPane(id)
+			c.Invalidate()
+		}
+	}, layout.PadVH(4, 0), layout.Middle(), layout.Gap(4))
 }
 
 type terminalConn struct {

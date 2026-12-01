@@ -30,8 +30,8 @@ func TestE2ENotificationPaneTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", root, "--session", created.SessionID, "--pane", right.PaneID)
-	win := app.Window("ohssh")
-	win.FindContains(a11y.RoleNone, "2 个分屏").Wait()
+	win := ohsshWindow(app)
+	waitTerminalPanes(t, win, 2)
 	target := win.Find(a11y.RoleTextbox, "Terminal").Last()
 	target.WaitState(a11y.Focused)
 	win.Type("printf 'T12 %s\\n' 'focused pane'")
@@ -101,12 +101,24 @@ func TestE2EAttentionHooksAndCommands(t *testing.T) {
 		}
 	}
 	claudeStream, codexStream, shellStream := attach(claude.PaneID), attach(codex.PaneID), attach(shell.PaneID)
-	runHook(claudeStream, "claude", map[string]string{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "允许运行 pwd？"})
+	runHook(claudeStream, "claude", map[string]string{"hook_event_name": "PermissionRequest", "tool_name": "Bash"})
 	first := wait(claude.PaneID, model.Approval)
-	runHook(claudeStream, "claude", map[string]string{"hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "选择哪种方案？"})
+	askUser := func(event, id string) {
+		runHook(claudeStream, "claude", map[string]string{"hook_event_name": event, "tool_name": "AskUserQuestion", "tool_use_id": id})
+	}
+	askUser("PreToolUse", "question-one")
 	if second := wait(claude.PaneID, model.Answer); second.Sequence <= first.Sequence {
 		t.Fatalf("nonmonotonic %d", second.Sequence)
 	}
+	askUser("PostToolUse", "question-one")
+	for deadline := time.Now().Add(4 * time.Second); d.Attention().Latest[claude.PaneID].Reason != ""; {
+		if time.Now().After(deadline) {
+			t.Fatal("AskUserQuestion PostToolUse did not clear the answer state")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	askUser("PreToolUse", "question-two")
+	wait(claude.PaneID, model.Answer)
 	runHook(codexStream, "codex", map[string]any{"type": "agent-turn-complete", "thread-id": "bad fixture id", "turn-id": "3", "last-assistant-message": "完成"})
 	wait(codex.PaneID, model.Done)
 	send(shellStream, "sleep 11")
@@ -120,22 +132,27 @@ func TestE2EAttentionHooksAndCommands(t *testing.T) {
 	wait(shell.PaneID, model.Failure)
 	for _, appearance := range []string{"light", "dark"} {
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", claude.SessionID, "--pane", claude.PaneID, "--appearance", appearance)
-		win := app.Window("ohssh")
+		win := ohsshWindow(app)
 		win.FindContains(a11y.RoleNone, "需要处理 · 3").Wait()
-		win.FindContains(a11y.RoleText, "等回答").Wait()
-		win.Find(a11y.RoleButton, "Claude 示例").Wait()
+		if node := win.Find(a11y.RoleButton, "Claude 示例").Wait(); !strings.Contains(node.Description, "等回答") {
+			t.Fatalf("single-pane session has wrong attention state: %s", node.Description)
+		}
 		win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
-			win.SaveScreenshot(filepath.Join(evidence, "phase2-attention-"+appearance+".png"))
+			win.SaveScreenshot(filepath.Join(evidence, "claude-question-"+appearance+".png"))
 		}
-		win.Find(a11y.RoleButton, "＋ 新建会话").Click()
-		dialog := win.Find(a11y.RoleDialog, "新建会话").Wait()
-		input := win.Find(a11y.RoleTextbox, "工作目录").Bounds()
-		if input.W < dialog.Bounds.W*.55 {
-			t.Fatalf("directory field too narrow: %.1f", input.W)
-		}
+		win.Press("CmdOrCtrl+K")
+		win.Find(a11y.RoleCombobox, "搜索会话").WaitState(a11y.Focused)
 		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
-			win.SaveScreenshot(filepath.Join(evidence, "phase2-create-"+appearance+".png"))
+			win.SaveScreenshot(filepath.Join(evidence, "session-search-"+appearance+".png"))
+		}
+		win.Press("Escape")
+		win.Find(a11y.RoleDialog, "命令面板").WaitGone()
+		win.Find(a11y.RoleButton, "新建会话选项").Click()
+		win.Find(a11y.RoleMenuItem, "自定义命令…").Click()
+		win.Find(a11y.RoleTextbox, "自定义命令").WaitState(a11y.Focused)
+		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+			win.SaveScreenshot(filepath.Join(evidence, "phase3-custom-create-"+appearance+".png"))
 		}
 		win.Press("Escape")
 		app.Quit()

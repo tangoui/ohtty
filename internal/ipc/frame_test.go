@@ -36,7 +36,7 @@ func TestNegotiateVersionAndReplay(t *testing.T) {
 		t.Fatalf("%+v %v", welcome, err)
 	}
 	welcome, err = Negotiate(Hello{Min: 1, Max: 1}, LocalHello())
-	if err != nil || welcome.Capabilities != 0 {
+	if !errors.Is(err, ErrVersion) {
 		t.Fatalf("%+v %v", welcome, err)
 	}
 	if _, err := Negotiate(Hello{Min: 3, Max: 4}, LocalHello()); !errors.Is(err, ErrVersion) {

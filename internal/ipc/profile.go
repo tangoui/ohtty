@@ -8,8 +8,15 @@ import (
 )
 
 type Profile struct {
-	Root  string
-	Scope string
+	Root   string
+	Scope  string
+	Socket string
+}
+
+func HostProfile(profile Profile, pane string) Profile {
+	sum := sha256.Sum256([]byte(profile.Root + "\x00" + pane))
+	id := hex.EncodeToString(sum[:8])
+	return Profile{Root: profile.Root, Scope: "pty-" + id, Socket: "p-" + id + ".sock"}
 }
 
 func NewProfile(root string) (Profile, error) {

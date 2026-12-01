@@ -18,14 +18,28 @@ type paneSource struct {
 	cancel context.CancelFunc
 	paneID string
 
-	mu       sync.Mutex
-	client   *client.Client
-	active   *client.Stream
-	changed  chan struct{}
-	liveOnly bool
-	focused  bool
-	grid     ipc.Grid
+	mu               sync.Mutex
+	client           *client.Client
+	active           paneStream
+	changed          chan struct{}
+	liveOnly         bool
+	focused          bool
+	grid             ipc.Grid
+	sentGrid         ipc.Grid
+	resizeTimer      *time.Timer
+	resizeGeneration uint64
 }
+
+type paneStream interface {
+	Next(context.Context) (ipc.Frame, error)
+	Close() error
+	Write([]byte) (int, error)
+	Resize(ipc.Grid) error
+	Focus() error
+	ReportAttentionFocus(bool)
+}
+
+const terminalResizeQuietPeriod = 80 * time.Millisecond
 
 func newPaneSource(ctx context.Context, id string) *paneSource {
 	ctx, cancel := context.WithCancel(ctx)
@@ -42,6 +56,8 @@ func (s *paneSource) setClient(c *client.Client) {
 	s.liveOnly = false
 	old := s.active
 	s.active = nil
+	s.stopResizeLocked()
+	s.sentGrid = ipc.Grid{}
 	s.wakeLocked()
 	s.mu.Unlock()
 	if old != nil {
@@ -59,6 +75,8 @@ func (s *paneSource) retryLive() {
 	s.liveOnly = true
 	old := s.active
 	s.active = nil
+	s.stopResizeLocked()
+	s.sentGrid = ipc.Grid{}
 	s.wakeLocked()
 	s.mu.Unlock()
 	if old != nil {
@@ -73,11 +91,50 @@ func (s *paneSource) Resize(cols, rows, width, height int) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.grid = g
-	if s.active != nil {
-		return s.active.Resize(g)
+	if s.grid == g || s.ctx.Err() != nil {
+		return nil
 	}
+	s.grid = g
+	if s.active == nil {
+		return nil
+	}
+	s.stopResizeLocked()
+	if s.sentGrid == g {
+		return nil
+	}
+	generation := s.resizeGeneration
+	s.resizeTimer = time.AfterFunc(terminalResizeQuietPeriod, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.resizeGeneration == generation {
+			s.resizeTimer = nil
+			s.sendResizeLocked()
+		}
+	})
 	return nil
+}
+
+func (s *paneSource) stopResizeLocked() {
+	s.resizeGeneration++
+	if s.resizeTimer != nil {
+		s.resizeTimer.Stop()
+		s.resizeTimer = nil
+	}
+}
+
+func (s *paneSource) sendResizeLocked() {
+	if s.active != nil && s.ctx.Err() == nil && s.grid.Valid() && s.sentGrid != s.grid {
+		if s.active.Resize(s.grid) == nil {
+			s.sentGrid = s.grid
+		}
+	}
+}
+
+func (s *paneSource) flushResize() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopResizeLocked()
+	s.sendResizeLocked()
 }
 
 func (s *paneSource) setFocused(focused bool) {
@@ -133,6 +190,8 @@ func (s *paneSource) next() (ipc.Frame, error) {
 		matches := s.active == stream
 		if matches && (err != nil || f.Kind == ipc.StreamEnd) {
 			s.active = nil
+			s.stopResizeLocked()
+			s.sentGrid = ipc.Grid{}
 			if errors.Is(err, ipc.ErrProtocol) {
 				s.liveOnly = true
 			}
@@ -192,9 +251,7 @@ func (s *paneSource) attach(remote *client.Client, live bool, changed <-chan str
 		return
 	}
 	s.active = stream
-	if s.grid.Valid() {
-		_ = stream.Resize(s.grid)
-	}
+	s.sendResizeLocked()
 	if s.focused {
 		_ = stream.Focus()
 		stream.ReportAttentionFocus(true)

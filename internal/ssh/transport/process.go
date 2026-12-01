@@ -1,0 +1,204 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/model"
+	"golang.org/x/crypto/ssh"
+)
+
+// Process adapts an authenticated remote shell to the terminal host's process interface.
+type Process struct {
+	target     *ssh.Client
+	tools      *remoteTools
+	ctx        context.Context
+	cancel     context.CancelFunc
+	reader     *io.PipeReader
+	writer     *io.PipeWriter
+	done       chan struct{}
+	retry      chan bool
+	mu         sync.Mutex
+	status     model.SSHStatus
+	answer     chan []string
+	cols, rows int
+	session    *ssh.Session
+	input      io.WriteCloser
+	code       int
+	generation uint64
+}
+
+type Options struct {
+	Chain          []model.SSHHost
+	KnownHosts     string
+	LockKnownHosts func() (func(), error)
+	Secret         func(string) (string, error)
+	ShellRC        string
+	Directory      string
+}
+
+func Start(options Options) *Process {
+	ctx, cancel := context.WithCancel(context.Background())
+	reader, writer := io.Pipe()
+	p := &Process{tools: newRemoteTools(), ctx: ctx, cancel: cancel, reader: reader, writer: writer, done: make(chan struct{}), retry: make(chan bool, 1), cols: 80, rows: 24}
+	go p.run(options)
+	return p
+}
+
+func (p *Process) Read(data []byte) (int, error) { return p.reader.Read(data) }
+func (p *Process) Write(data []byte) (int, error) {
+	p.mu.Lock()
+	input := p.input
+	p.mu.Unlock()
+	if input == nil {
+		return len(data), nil
+	}
+	_, _ = input.Write(data)
+	return len(data), nil
+}
+func (p *Process) Close() error           { p.cancel(); return p.reader.Close() }
+func (p *Process) Signal(os.Signal) error { return p.Close() }
+func (p *Process) Wait() (int, error)     { <-p.done; return p.code, nil }
+func (p *Process) Resize(cols, rows, _, _ int) error {
+	p.mu.Lock()
+	p.cols, p.rows = cols, rows
+	session := p.session
+	p.mu.Unlock()
+	if session != nil {
+		_ = session.WindowChange(rows, cols)
+	}
+	return nil
+}
+
+func (p *Process) Status() model.SSHStatus {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.status
+}
+
+func (p *Process) SetAnswer(id uint64, values []string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.answer == nil || id != p.status.PromptID || len(values) != len(p.status.Questions) {
+		return errors.New("此认证请求已结束")
+	}
+	for _, answer := range values {
+		if len(answer) > 8192 {
+			return errors.New("认证输入过长")
+		}
+	}
+	select {
+	case p.answer <- values:
+		return nil
+	default:
+		return errors.New("此认证请求已提交")
+	}
+}
+
+func (p *Process) Retry(legacy bool) {
+	select {
+	case p.retry <- legacy:
+	default:
+	}
+}
+
+func (p *Process) stage(stage, message string) {
+	p.mu.Lock()
+	p.status = model.SSHStatus{Stage: stage, Message: message}
+	p.mu.Unlock()
+}
+
+func (p *Process) prompt(ctx context.Context, stage, message string, questions []string) ([]string, error) {
+	if len(questions) == 0 {
+		return nil, nil
+	}
+	if len(questions) > 16 {
+		return nil, errors.New("认证提示数量超出限制")
+	}
+	p.mu.Lock()
+	p.generation++
+	answers := make(chan []string, 1)
+	p.answer = answers
+	p.status = model.SSHStatus{Stage: stage, Message: message, PromptID: p.generation, Questions: questions}
+	p.mu.Unlock()
+	defer func() { p.mu.Lock(); p.answer = nil; p.status.PromptID = 0; p.status.Questions = nil; p.mu.Unlock() }()
+	select {
+	case result := <-answers:
+		return result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (p *Process) run(options Options) {
+	defer close(p.done)
+	defer p.writer.Close()
+	reconnect := false
+	var forwardRules []model.SSHForward
+	if len(options.Chain) != 0 {
+		forwardRules = options.Chain[len(options.Chain)-1].ForwardRules
+	}
+	var retryUntil time.Time
+	for p.ctx.Err() == nil {
+		ctx, cancel := context.WithTimeout(p.ctx, 125*time.Second)
+		connection, err := p.connect(ctx, options)
+		cancel()
+		if err != nil {
+			if reconnect && errors.Is(err, errNetwork) && time.Now().Before(retryUntil) {
+				p.stage("reconnecting", "正在等待 SSH 主机重新上线")
+				if sleep(p.ctx, time.Second) {
+					continue
+				}
+				return
+			}
+			p.stage("failed", err.Error())
+			select {
+			case <-p.ctx.Done():
+				return
+			case legacy := <-p.retry:
+				if legacy && len(options.Chain) > 0 {
+					options.Chain[len(options.Chain)-1].Legacy = true
+				}
+				continue
+			}
+		}
+		if reconnect {
+			_, _ = io.WriteString(p.writer, "\r\n─── SSH 已重连，已打开新 Shell ───\r\n")
+		}
+		p.mu.Lock()
+		p.target = connection.target
+		p.mu.Unlock()
+		p.restoreForwards(forwardRules)
+		code, lost := p.shell(connection, options)
+		p.mu.Lock()
+		p.target = nil
+		p.mu.Unlock()
+		connection.Close()
+		forwardRules = p.stopForwards()
+		if !lost || p.ctx.Err() != nil {
+			p.code = code
+			return
+		}
+		p.stage("reconnecting", "原 SSH 通道已关闭，正在重新连接")
+		if !sleep(p.ctx, time.Second) {
+			return
+		}
+		retryUntil = time.Now().Add(25 * time.Second)
+		reconnect = true
+	}
+}
+
+func sleep(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

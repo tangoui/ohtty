@@ -10,24 +10,26 @@ A terminal for running many coding agents at once, written in Go with [Tango](ht
 
 ## Features
 
-- **Sessions that keep running.** A background helper (an embedded `daemon.app`, no Dock icon) owns every terminal. Close the window, quit with ⌘Q, or reopen later: the screen is restored exactly, including scrollback, colors and full-screen programs.
-- **Tree sidebar + session tabs.** The sidebar lists every session, grouped by host, with collapsible groups and sessions you can expand to see each split. Tabs at the top hold the sessions open in this window; closing a tab does not end the session.
-- **Free splits.** Split left/right or top/bottom, drag dividers, maximize a pane, jump with the keyboard.
+- **Sessions that never get interrupted.** Every split runs in its own small `pty-host` process. Closing the window, quitting with ⌘Q, or updating ohssh keeps your shells and agents running with the same process IDs. After a reboot, each split replays its saved history and reopens in the same directory, and Claude Code / Codex resume the same conversation. Saving terminal history can be turned off or cleared in Settings.
+- **Sidebar, session tabs and free splits.** Sessions are grouped by project and host in a tree, compact list or card view. Each session holds its own tabs (terminal, files, Git, SSH, remote files); tabs split left/right or top/bottom with draggable dividers.
 - **Agent and command notifications.**
   - Claude Code: waiting for approval, waiting for an answer, turn finished.
   - Codex: approval requests and turn finished, with a screen-based fallback marked as a guess when no hook is available.
-  - Shell commands (zsh, bash, fish): long-running or failed commands, using shell integration that never edits your rc files.
+  - Shell commands (zsh, bash, fish, locally and over SSH): long-running or failed commands, using shell integration that never edits your rc files.
   - A "needs attention" group, colored session and pane states, a menu-bar count, and system notifications that jump to the right split when clicked and are withdrawn once you have looked.
+- **Files.** Browse with syntax highlighting, Markdown and image previews, search by file name or content, and use the context menu to create, rename, duplicate, copy/paste or move to the Trash. The file view can follow the focused terminal.
+- **Git.** Worktree and staged changes, diffs, commits and history, refreshed when a command or agent turn completes. Read-only by design.
+- **SSH.** Host profiles (import from `~/.ssh/config`), keys, passwords and MFA with secrets kept in the system keychain, host-key verification, SFTP upload/download with a transfer queue, read-only remote Git, and local, remote and SOCKS5 port forwarding.
 - **Safe hook installation.** Hooks for Claude Code and Codex are only written after you review the exact diff. Existing entries are kept in place, a backup is made first, and everything can be undone. A health check spots hooks that point to a missing app or were rewritten by another tool.
 
-Planned: read-only file and Git views (with diffs), SSH sessions with a remote daemon so agents keep running and notifying across disconnects, and real-desktop testing on Linux and Windows.
+Planned: a remote daemon so agents on servers keep running and notifying across long disconnects, and real-desktop testing on Linux and Windows.
 
 ## Build
 
 Requirements: Go 1.27 and the Tango CLI from the same Tango commit as `go.mod` (the embedded helper app needs it; Tango v0.4.0 is too old).
 
 ```sh
-go install github.com/tangoui/tango/cmd/tan@v0.4.1-0.20261130141900-f1794d35d1be
+go install github.com/tangoui/tango/cmd/tan@v0.4.1-0.20261201004012-570bf98593db
 tan build
 ```
 

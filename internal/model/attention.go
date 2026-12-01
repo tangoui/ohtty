@@ -95,8 +95,11 @@ func (s NotificationSettings) clone() NotificationSettings {
 type AttentionEvent struct {
 	Sequence                  uint64
 	HostID, SessionID, PaneID string
+	TabID                     string `json:",omitempty"`
 	Reason                    Reason
 	Source, Summary           string
+	ToolUseID                 string `json:",omitempty"`
+	Guessed                   bool   `json:",omitempty"`
 	At                        time.Time
 	Duration                  time.Duration `json:",omitempty"`
 	ExitCode                  int

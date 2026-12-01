@@ -1,57 +1,169 @@
 package window
 
 import (
-	"io"
+	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/tangoui/ohssh/internal/model"
 )
 
 func (w *Window) sessionLocation(s model.Session) string {
-	location := hostLabel(s.HostID) + " · " + homePath(w.home, s.Dir)
+	location := hostLabel(s.HostID) + " · " + homePath(w.home, w.sessionDirectory(s))
 	if branch := w.sessionBranch(s); branch != "" {
 		location += " · ⎇ " + branch
 	}
 	return location
 }
 
-func (w *Window) sessionBranch(s model.Session) string {
-	if s.ID == w.view.session && w.branch != "" {
-		return w.branch
+func (w *Window) sessionDirectory(s model.Session) string {
+	pane := w.sessionPane(s)
+	if pane != nil && !pane.CurrentDirRemote && filepath.IsAbs(pane.CurrentDir) {
+		return pane.CurrentDir
 	}
-	return w.branches[s.Dir]
+	return s.Dir
 }
 
-func (w *Window) readSidebarBranches(sessions []model.Session) {
-	if w.ctx == nil {
+func (w *Window) sessionPane(s model.Session) *model.Pane {
+	id := w.lastPanes[s.ID]
+	if s.ID == w.view.session {
+		id = w.view.pane
+	}
+	pane := s.Pane(id)
+	if pane == nil && len(s.Panes) > 0 {
+		pane = &s.Panes[0]
+	}
+	return pane
+}
+
+func automaticSessionName(s model.Session) bool {
+	switch s.NameMode {
+	case "auto":
+		return true
+	case "manual":
+		return false
+	}
+	// Older state has no naming provenance. Recognize prior default
+	// names and keep labels that differ from the default.
+	return originalNameOrdinal(s) != 0
+}
+
+func originalNameOrdinal(s model.Session) int {
+	command := model.Command{Kind: model.Shell}
+	if len(s.Panes) > 0 {
+		command = s.Panes[0].Command
+	}
+	base := model.DefaultSessionName(s.Dir, command, nil)
+	if s.Name == base {
+		return 1
+	}
+	suffix, ok := strings.CutPrefix(s.Name, base+" ")
+	number, err := strconv.Atoi(suffix)
+	if ok && err == nil && number >= 2 && strconv.Itoa(number) == suffix {
+		return number
+	}
+	return 0
+}
+
+func (w *Window) prepareSessionTitles() {
+	if w.sessionTitles != nil && w.sessionTitleSelection == w.view {
 		return
 	}
-	for _, s := range sessions {
-		if s.HostID != "" && s.HostID != "local" {
-			continue
-		}
-		dir := s.Dir
-		if _, known := w.branches[dir]; known || w.branchPending[dir] {
-			continue
-		}
-		if w.branchPending == nil {
-			w.branchPending = make(map[string]bool)
-		}
-		w.branchPending[dir] = true
-		go func() {
-			branch := readBranch(dir)
-			w.post(func() {
-				if w.branches == nil {
-					w.branches = make(map[string]string)
-				}
-				w.branches[dir] = branch
-				delete(w.branchPending, dir)
-			})
-		}()
+	w.readSidebarProjects()
+	type entry struct {
+		id, base, directory string
+		ordinal             int
 	}
+	names := make(map[string]string, len(w.state.Sessions))
+	taken := make(map[string]bool, len(w.state.Sessions))
+	var automatic []entry
+	locations := make(map[string]map[string]bool)
+	for _, s := range w.state.Sessions {
+		if !automaticSessionName(s) {
+			names[s.ID], taken[s.Name] = s.Name, true
+			continue
+		}
+		base, dir := w.automaticSidebarTitle(s)
+		automatic = append(automatic, entry{s.ID, base, dir, originalNameOrdinal(s)})
+		if locations[base] == nil {
+			locations[base] = make(map[string]bool)
+		}
+		locations[base][dir] = true
+	}
+	// Prefer stored creation ordinals. Use stable IDs for collisions that
+	// arise later from a directory or foreground program change.
+	slices.SortFunc(automatic, func(a, b entry) int {
+		if result := cmp.Compare(a.ordinal, b.ordinal); result != 0 {
+			return result
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	for _, s := range automatic {
+		base := s.base
+		if dirs := locations[base]; len(dirs) > 1 {
+			base += " · " + sidebarPathSuffix(s.directory, dirs)
+		}
+		title := base
+		for i := 2; taken[title]; i++ {
+			title = fmt.Sprintf("%s · #%d", base, i)
+		}
+		names[s.id], taken[title] = title, true
+	}
+	w.sessionTitles = names
+	w.sessionTitleSelection = w.view
+}
+
+func sidebarPathSuffix(dir string, locations map[string]bool) string {
+	path := filepath.ToSlash(dir)
+	parts := strings.Split(path, "/")
+	for count := 1; count <= len(parts); count++ {
+		suffix := strings.Join(parts[len(parts)-count:], "/")
+		unique := true
+		for other := range locations {
+			otherPath := filepath.ToSlash(other)
+			if other != dir && (otherPath == suffix || strings.HasSuffix(otherPath, "/"+suffix)) {
+				unique = false
+				break
+			}
+		}
+		if unique {
+			return suffix
+		}
+	}
+	return path
+}
+
+func (w *Window) sessionTitle(s model.Session) string {
+	if name := w.sessionTitles[s.ID]; name != "" {
+		return name
+	}
+	return s.Name
+}
+
+func (w *Window) rememberPane(id string) {
+	if w.lastPanes == nil {
+		w.lastPanes = make(map[string]string)
+	}
+	w.lastPanes[w.view.session] = id
+}
+
+func (w *Window) sessionBranch(s model.Session) string {
+	if branch := w.sidebarProjects[w.sidebarProject(s)]; branch != "" {
+		return branch
+	}
+	if branch := w.branches[s.ID]; branch != "" {
+		return branch
+	}
+	for _, tab := range s.Tabs {
+		if summary := w.gitSummaries[tab.ID]; tab.Kind == model.GitTab && summary.branch != "" {
+			return summary.branch
+		}
+	}
+	return ""
 }
 
 func homePath(home, path string) string {
@@ -68,54 +180,10 @@ func homePath(home, path string) string {
 	return "~" + string(filepath.Separator) + rel
 }
 
-func readBranch(dir string) string {
-	for dir != "" {
-		git := filepath.Join(dir, ".git")
-		info, err := os.Stat(git)
-		if err == nil {
-			if !info.IsDir() {
-				data := readGitLine(git)
-				relative, ok := strings.CutPrefix(data, "gitdir: ")
-				if !ok {
-					return ""
-				}
-				git = relative
-				if !filepath.IsAbs(git) {
-					git = filepath.Join(dir, git)
-				}
-			}
-			branch, ok := strings.CutPrefix(readGitLine(filepath.Join(git, "HEAD")), "ref: refs/heads/")
-			if !ok || strings.IndexFunc(branch, unicode.IsControl) >= 0 {
-				return ""
-			}
-			return branch
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
+func homePathForPane(dir string) string {
+	home, _ := os.UserHomeDir()
+	if home != "" && filepath.Clean(home) == filepath.Clean(dir) {
+		return "~"
 	}
-	return ""
-}
-
-func readGitLine(path string) string {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
-		return ""
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	info, err = file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
-		return ""
-	}
-	b, err := io.ReadAll(io.LimitReader(file, 4096))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
+	return filepath.Base(dir)
 }

@@ -1,0 +1,235 @@
+package window
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/input"
+	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/paint"
+	"github.com/tangoui/tango/ui/text"
+)
+
+type sidebarDragState struct {
+	id, kind string
+	start    geom.Point
+	moving   bool
+}
+
+type sidebarDropTarget struct {
+	id, group, kind string
+	rect            geom.Rect
+}
+
+func (w *Window) groupMenu(group model.Group) []ui.MenuItem {
+	i := slices.IndexFunc(w.state.Groups, func(g model.Group) bool { return g.ID == group.ID })
+	return []ui.MenuItem{
+		{Key: "rename", Label: "重命名分组", Icon: lucide.Pencil},
+		{Key: "create", Label: "在此分组新建会话", Icon: lucide.Plus},
+		{Key: "fold", Label: "折叠 / 展开", Icon: lucide.FoldVertical},
+		{Divider: true},
+		{Key: "up", Label: "上移", Icon: lucide.ArrowUp, Disabled: i <= 0},
+		{Key: "down", Label: "下移", Icon: lucide.ArrowDown, Disabled: i < 0 || i+1 >= len(w.state.Groups)},
+		{Key: "delete", Label: "删除分组", Icon: lucide.Trash2, Danger: true},
+	}
+}
+
+func (w *Window) createInGroup(group model.Group) {
+	dir := group.Key
+	if !filepath.IsAbs(dir) {
+		dir = w.defaultDirectory()
+	}
+	w.call(ipc.Control{Op: "create", GroupID: group.ID, Dir: dir, Command: model.Command{Kind: model.Shell}}, func(r ipc.Result) {
+		w.showSession(r.SessionID)
+		w.showPane(r.PaneID)
+	})
+}
+
+func (w *Window) groupAction(group model.Group, key string) {
+	req := ipc.Control{GroupID: group.ID}
+	switch key {
+	case "rename":
+		w.groupRenameID, w.groupName, w.groupNameFocus = group.ID, group.Name, true
+	case "create":
+		w.createInGroup(group)
+	case "fold":
+		req.Op = "toggleGroup"
+		w.call(req, nil)
+	case "up", "down":
+		i := slices.IndexFunc(w.state.Groups, func(g model.Group) bool { return g.ID == group.ID })
+		if key == "up" {
+			i--
+		} else {
+			i++
+		}
+		if i >= 0 && i < len(w.state.Groups) {
+			req.Op, req.NodeID = "moveGroup", w.state.Groups[i].ID
+			w.call(req, nil)
+		}
+	case "delete":
+		w.groupDeleteID, w.groupDeleteOpen = group.ID, true
+	}
+}
+
+func (w *Window) sidebarGroup(c *ui.Context, group model.Group, total, unread int, prefs sidebarPreferences) {
+	id := group.ID
+	title := group.Name
+	glyph := lucide.Folder
+	if group.Auto {
+		glyph = lucide.FolderGit2
+	}
+	if group.Auto && title == "~" {
+		title = "主目录"
+		glyph = lucide.House
+	}
+	height := float32(26)
+	if prefs.Compact {
+		height = 23
+	}
+	ui.Key(c, id, func() {
+		var header *ui.Box
+		header = ui.Row(c, func() {
+			if w.groupRenameID == id {
+				field := ui.Input(c, &w.groupName).A11yLabel("分组名称").Layout(layout.Grow(1), layout.MinW(0))
+				if w.groupNameFocus {
+					field.Focus()
+					w.groupNameFocus = false
+				}
+				if field.Submitted() && strings.TrimSpace(w.groupName) != "" {
+					w.call(ipc.Control{Op: "renameGroup", GroupID: id, Name: w.groupName}, func(ipc.Result) { w.groupRenameID = "" })
+				}
+				for _, key := range c.KeysFor(field.ID()) {
+					if key.Down && key.Key == input.KeyEscape {
+						w.groupRenameID = ""
+					}
+				}
+			} else {
+				if id != model.Ungrouped {
+					disclosure := lucide.ChevronDown
+					if group.Collapsed {
+						disclosure = lucide.ChevronRight
+					}
+					ui.Icon(c, disclosure).Size(10).Color(c.Theme.TextSecondary)
+				}
+				ui.Icon(c, glyph).Size(13).Color(c.Theme.TextSecondary)
+				ui.Text(c, title).Size(11).Weight(text.Semibold).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+				ui.Text(c, fmt.Sprint(total)).Size(10).Secondary()
+				if unread != 0 {
+					ui.Text(c, fmt.Sprintf("• %d", unread)).Size(10).Color(c.Theme.Error.Base)
+				}
+			}
+			toolButton(c, lucide.Plus, "在 "+title+" 新建会话", w.client == nil, func() { w.createInGroup(group) })
+		}, layout.H(height), layout.PadVH(0, 5), layout.Gap(5), layout.Middle()).Semantics(a11y.RoleButton, "分组 "+title)
+		header.A11y(func(n *a11y.Node) {
+			n.Description = fmt.Sprintf("%d 个会话，%d 个待处理", total, unread)
+		})
+		if id != model.Ungrouped {
+			header.A11yState(a11y.Expandable)
+			if !group.Collapsed {
+				header.A11yState(a11y.Expanded)
+			}
+		}
+		interaction := header.Focusable(input.CursorPointer)
+		if interaction.Hovered {
+			header.Bg(c.Theme.ItemHoverBg).Radius(c.Theme.RadiusSM)
+		}
+		w.trackSidebarDrag(c, header, interaction, sidebarDropTarget{id: id, group: id, kind: "group"})
+		if interaction.Clicked && !w.sidebarDrag.moving && id != model.Ungrouped {
+			w.groupAction(group, "fold")
+		}
+		if id != model.Ungrouped && w.client != nil {
+			if at, ok := c.ContextMenuFor(header.ID()); ok {
+				ui.ContextMenuAt(c, header.ID(), at, w.groupMenu(group), func(key string) { w.groupAction(group, key) })
+			}
+		}
+	})
+}
+
+func (w *Window) trackSidebarDrag(c *ui.Context, row *ui.Box, interaction ui.Interaction, target sidebarDropTarget) {
+	target.rect = row.Rect()
+	w.sidebarTargets = append(w.sidebarTargets, target)
+	pointer, _ := c.Pointer()
+	if target.group != "attention" && target.id != model.Ungrouped {
+		for _, event := range c.PointerEvents() {
+			if event.Kind == input.Press && event.Button == input.ButtonLeft && target.rect.Contains(event.Pos) {
+				// The group title and row content can take the hit on
+				// behalf of the accessible row.
+				w.sidebarDrag = sidebarDragState{id: target.id, kind: target.kind, start: event.Pos}
+			}
+		}
+	}
+	drag := &w.sidebarDrag
+	if drag.id == target.id && drag.kind == target.kind {
+		dy := pointer.Y - drag.start.Y
+		if dy > ui.DragSlop || dy < -ui.DragSlop {
+			drag.moving = true
+		}
+	}
+	if drag.moving && target.group != "attention" && target.rect.Contains(pointer) {
+		if drag.kind == "group" && target.kind == "group" || drag.kind == "session" {
+			row.PaintOver(func(list *paint.List, rect geom.Rect) {
+				list.Fill(geom.R(rect.X+7, rect.Y, rect.W-14, 2), geom.Rad(1), c.Theme.Primary.Base)
+			})
+		}
+	}
+}
+
+func (w *Window) finishSidebarDrag(c *ui.Context) {
+	for _, event := range c.PointerEvents() {
+		if event.Kind == input.Cancel {
+			w.sidebarDrag = sidebarDragState{}
+			return
+		}
+		if event.Kind != input.Release || event.Button != input.ButtonLeft {
+			continue
+		}
+		drag := w.sidebarDrag
+		w.sidebarDrag = sidebarDragState{}
+		dy := event.Pos.Y - drag.start.Y
+		if drag.id == "" || !drag.moving && dy <= ui.DragSlop && dy >= -ui.DragSlop {
+			return
+		}
+		for _, target := range w.sidebarTargets {
+			if !target.rect.Contains(event.Pos) || target.group == "attention" || target.id == drag.id {
+				continue
+			}
+			switch drag.kind {
+			case "group":
+				if target.kind == "group" && target.id != model.Ungrouped {
+					w.call(ipc.Control{Op: "moveGroup", GroupID: drag.id, NodeID: target.id}, nil)
+				}
+			case "session":
+				before := ""
+				if target.kind == "session" {
+					before = target.id
+				}
+				w.call(ipc.Control{Op: "moveSession", SessionID: drag.id, GroupID: target.group, NodeID: before}, nil)
+			}
+			return
+		}
+	}
+}
+
+func (w *Window) groupDialogs(c *ui.Context) {
+	create := ui.Modal(c, &w.groupCreateOpen, "新建分组").OkText("创建").CancelText("取消")
+	create.Body(func() { ui.Input(c, &w.groupCreateName).A11yLabel("新分组名称") })
+	if create.Ok() && strings.TrimSpace(w.groupCreateName) != "" {
+		w.call(ipc.Control{Op: "createGroup", SessionID: w.groupCreateFor, Name: w.groupCreateName}, func(ipc.Result) {
+			w.groupCreateOpen, w.groupCreateFor, w.groupCreateName = false, "", ""
+		})
+	}
+	remove := ui.Modal(c, &w.groupDeleteOpen, "删除分组？").OkText("删除").CancelText("取消")
+	remove.Body(func() { ui.Text(c, "分组中的会话将移到未分组。") })
+	if remove.Ok() {
+		w.call(ipc.Control{Op: "deleteGroup", GroupID: w.groupDeleteID}, nil)
+		w.groupDeleteOpen = false
+	}
+}

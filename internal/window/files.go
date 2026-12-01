@@ -1,0 +1,645 @@
+package window
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/editor"
+	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/input"
+	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/paint"
+	"github.com/tangoui/tango/ui/text"
+	"github.com/tangoui/tango/ui/theme"
+	_ "golang.org/x/image/webp"
+)
+
+type fileInspection struct {
+	source             fileRootSource
+	root               ipc.InspectionRoot
+	directories        map[string]*ipc.Directory
+	directoryErrors    map[string]string
+	tree               []ui.TreeNode
+	fileRows           []fileTreeRow
+	treeVersion        int
+	height             float32
+	treeHeight         float32
+	treeFocus          string
+	treeScrollOffset   float64
+	treeScrollbarUntil time.Time
+	expanded, selected []string
+	preview            *ipc.FilePreview
+	text               *editor.State
+	image              image.Image
+	imageScale         float32
+	imageFitScale      float32
+	error              string
+	edit               fileInlineEdit
+	trash              string
+	trashOpen          bool
+	markdown           bool
+	search             fileSearchView
+	previewLine        int
+}
+
+type fileRootSource struct {
+	session, pane, directory string
+	follow, remote, ignore   bool
+	pinned                   bool
+	showHidden               bool
+}
+
+func (f *fileInspection) closePreview() {
+	if f.text != nil {
+		f.text.Close()
+		f.text = nil
+	}
+	f.preview, f.image, f.error = nil, nil, ""
+	f.markdown = false
+	f.previewLine = 0
+	f.imageScale, f.imageFitScale = 0, 0
+}
+
+func (w *Window) syncFiles(session *model.Session, tab *model.Tab, pref inspectionPreference) {
+	f := &w.inspection.files
+	source := fileRootSource{session: session.ID, directory: tab.Directory, ignore: pref.RespectIgnore, showHidden: pref.ShowHidden}
+	if f.source != source {
+		if f.source.session == source.session && (f.source.directory != source.directory ||
+			f.source.follow != source.follow || f.source.pinned != source.pinned || f.source.remote != source.remote) {
+			pref.File, pref.FileRoot = nil, ""
+			w.saveInspectionPreference(pref)
+		}
+		w.reloadFiles(source)
+	}
+}
+
+func (w *Window) reloadFiles(source fileRootSource) {
+	v := &w.inspection
+	v.cancelCalls("files:")
+	f := &v.files
+	f.closePreview()
+	f.source, f.root = source, ipc.InspectionRoot{}
+	f.directories = make(map[string]*ipc.Directory)
+	f.directoryErrors = make(map[string]string)
+	f.tree, f.expanded, f.selected = nil, nil, nil
+	f.fileRows = nil
+	f.treeFocus = ""
+	f.edit, f.trash, f.trashOpen = fileInlineEdit{}, "", false
+	f.search = fileSearchView{}
+	f.treeVersion++
+	w.loadDirectory(".")
+}
+
+func (w *Window) loadDirectory(relative string) {
+	v := &w.inspection
+	f := &v.files
+	key := "files:dir:" + relative
+	if f.directories[relative] != nil || f.directoryErrors[relative] != "" || v.requests[key] != nil {
+		return
+	}
+	req := ipc.InspectionRequest{Path: []byte(relative), Root: f.root.Path, UseSessionDir: !f.source.follow, UsePinnedRoot: f.source.pinned, RespectIgnore: f.source.ignore, HideDotfiles: !f.source.showHidden}
+	w.requestInspection(key, ipc.Control{Op: "listDir", PaneID: f.source.pane, Inspect: req}, func(reply inspectionReply) {
+		if reply.err != nil {
+			f.directoryErrors[relative] = reply.err.Error()
+			return
+		}
+		f.root = reply.data.Root
+		f.directories[relative] = reply.data.Directory
+		f.tree = f.treeNodes(".")
+		f.fileRows = nil
+		f.treeVersion++
+		if relative == "." {
+			pref := w.inspectionPreference()
+			if len(pref.File) > 0 && pref.FileRoot == f.root.Path {
+				file := string(pref.File)
+				f.selected = []string{file}
+				for parent := path.Dir(file); parent != "."; parent = path.Dir(parent) {
+					if !slices.Contains(f.expanded, parent) {
+						f.expanded = append(f.expanded, parent)
+					}
+					w.loadDirectory(parent)
+				}
+				w.loadFile(file)
+			}
+		}
+	})
+}
+
+func (f *fileInspection) treeNodes(parent string) []ui.TreeNode {
+	dir := f.directories[parent]
+	if dir == nil {
+		return nil
+	}
+	nodes := make([]ui.TreeNode, 0, len(dir.Entries))
+	for _, entry := range dir.Entries {
+		name := string(entry.Name)
+		if !f.source.showHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		key := path.Join(parent, name)
+		node := ui.TreeNode{Key: key, Title: inspectLabel(name), IsLeaf: !entry.Dir}
+		if entry.Dir {
+			node.Children = f.treeNodes(key)
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes
+}
+
+func (w *Window) loadFile(name string) {
+	f := &w.inspection.files
+	f.closePreview()
+	if name == "" {
+		w.inspection.cancelCalls("files:preview")
+		return
+	}
+	req := ipc.InspectionRequest{Path: []byte(name), Root: f.root.Path, UseSessionDir: !f.source.follow, UsePinnedRoot: f.source.pinned}
+	w.requestInspection("files:preview", ipc.Control{Op: "readFile", PaneID: f.source.pane, Inspect: req}, func(reply inspectionReply) {
+		if reply.err != nil {
+			f.error = reply.err.Error()
+			return
+		}
+		f.preview, f.image = reply.data.File, reply.image
+	})
+}
+
+func decodeFileImage(file *ipc.FilePreview) image.Image {
+	if !file.Binary || !strings.HasPrefix(file.MIME, "image/") || len(file.Data) == 0 {
+		return nil
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(file.Data))
+	const maxPixels = 16 << 20
+	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > maxPixels/config.Height {
+		return nil
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(file.Data))
+	if err != nil {
+		return nil
+	}
+	return decoded
+}
+
+func inspectLabel(raw string) string {
+	var label strings.Builder
+	for len(raw) > 0 {
+		r, size := utf8.DecodeRuneInString(raw)
+		switch {
+		case r == utf8.RuneError && size == 1:
+			quoted := strconv.Quote(raw[:1])
+			label.WriteString(quoted[1 : len(quoted)-1])
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\\':
+			quoted := strconv.QuoteRuneToASCII(r)
+			label.WriteString(quoted[1 : len(quoted)-1])
+		default:
+			label.WriteString(raw[:size])
+		}
+		raw = raw[size:]
+	}
+	return label.String()
+}
+
+func (w *Window) filePage(c *ui.Context, session *model.Session) {
+	f := &w.inspection.files
+	pref := w.inspectionPreference()
+	ui.Row(c, func() {
+		root := f.root.Path
+		if root == "" {
+			root = f.source.directory
+		}
+		ui.Text(c, "文件 / "+inspectLabel(homePath(w.home, root))).Size(c.Theme.FontSizeSM).Secondary().
+			NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		ui.Text(c, "固定根目录").Size(c.Theme.FontSizeSM).Secondary().NoWrap()
+		ignoreChanged := fileToolbarSwitch(c, "遵守 .gitignore", &pref.RespectIgnore)
+		hiddenChanged := fileToolbarSwitch(c, "显示隐藏文件", &pref.ShowHidden)
+		if ignoreChanged || hiddenChanged {
+			w.saveInspectionPreference(pref)
+			w.syncFiles(session, w.currentTab(session), pref)
+		}
+		toolButton(c, lucide.RefreshCw, "刷新文件", false, func() { w.reloadFiles(f.source) })
+	}, layout.PadVH(4, 10), layout.Gap(8), layout.Middle()).Bg(c.Theme.BgContainer)
+	switch f.root.Fallback {
+	case "remote":
+		ui.Text(c, "分屏报告了远端目录，当前显示会话目录").Secondary().Layout(layout.PadVH(3, 10))
+	case "unavailable":
+		ui.Text(c, "终端目录无法打开，当前显示会话目录").Secondary().Layout(layout.PadVH(3, 10))
+	}
+	w.inspectionSplit(c, func() { w.fileTree(c) }, func() { w.filePreview(c) })
+	w.confirmFileTrash(c)
+}
+
+func fileToolbarSwitch(c *ui.Context, label string, value *bool) (changed bool) {
+	ui.Row(c, func() {
+		ui.Text(c, label).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
+		changed = ui.Switch(c, value).Small().A11yLabel(label).Changed()
+	}, layout.Gap(4), layout.Middle(), layout.Shrink(0))
+	return changed
+}
+
+func (w *Window) inspectionSplit(c *ui.Context, left, right func()) {
+	pref := w.inspectionPreference()
+	side := pref.FilesWidth
+	git := w.inspection.page == gitPage
+	if git {
+		side = pref.GitWidth
+	}
+	splitTheme := *c.ThemeFor(theme.CompSplitter)
+	splitTheme.Components.Splitter.BarColor = c.Theme.BorderSecondary
+	splitTheme.Components.Splitter.BarHoverColor = c.Theme.TextTertiary
+	splitTheme.Components.Splitter.BarActiveColor = c.Theme.TextSecondary
+	ui.ConfigProvider(c).Theme(&splitTheme).Body(func() {
+		ui.Splitter(c).Lazy().Style(layout.Fill(), layout.MinH(0), layout.MinW(0)).Body(func() {
+			panel := ui.SplitterPanel(c).Min(200).MaxPercent(.60)
+			if side > 0 {
+				panel.Size(side)
+			} else {
+				panel.DefaultPercent(.34)
+			}
+			panel.OnResize(func(width float32) {
+				updated := w.inspectionPreference()
+				if git {
+					updated.GitWidth = width
+				} else {
+					updated.FilesWidth = width
+				}
+				w.saveInspectionPreference(updated)
+			}).Body(left)
+			ui.SplitterPanel(c).Min(250).Body(right)
+		})
+	})
+}
+
+func (w *Window) fileTree(c *ui.Context) {
+	f := &w.inspection.files
+	tree := ui.Column(c, func() {
+		if message := f.directoryErrors["."]; message != "" {
+			inspectionEmpty(c, message)
+			return
+		}
+		if f.directories["."] == nil {
+			inspectionEmpty(c, "正在读取目录…")
+			return
+		}
+		if f.directories["."].Limited {
+			ui.Text(c, "目录所含项目超出显示上限").Secondary()
+		}
+		for _, key := range f.expanded {
+			if message := f.directoryErrors[key]; message != "" {
+				ui.Text(c, inspectLabel(key)+" · "+message).Secondary().Ellipsis()
+				break
+			}
+			if dir := f.directories[key]; dir != nil && dir.Limited {
+				ui.Text(c, inspectLabel(key)+" · 目录所含项目超出显示上限").Secondary().Ellipsis()
+				break
+			}
+		}
+		invalidate := c.Invalidator()
+		height := max(f.height, 1)
+		ui.Column(c, func() {
+			w.fileTreeRows(c, height)
+		}, layout.Fill(), layout.MinH(0), layout.MinW(0)).PaintOver(func(_ *paint.List, rect geom.Rect) {
+			resized := rect.H != f.height
+			f.height = rect.H
+			// Tango builds virtual rows using the preceding scroll viewport.
+			// Rebuild once more after the new height has been laid out.
+			if resized || f.treeHeight != height {
+				f.treeHeight = height
+				invalidate()
+			}
+		})
+	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(8)).Bg(c.Theme.BgContainer)
+	if point, ok := c.ContextMenuFor(tree.ID()); ok && f.root.Path != "" {
+		w.fileContextMenu(c, tree.ID(), point, ".", true)
+	}
+}
+
+func (w *Window) fileTreeRows(c *ui.Context, height float32) {
+	f := &w.inspection.files
+	rows := f.visibleFileRows()
+	if len(rows) == 0 {
+		inspectionEmpty(c, "空目录")
+		return
+	}
+	ui.Column(c, func() {
+		barTheme := *c.ThemeFor(theme.CompScrollbar)
+		if now := c.Now(); now.Before(f.treeScrollbarUntil) {
+			remaining := f.treeScrollbarUntil.Sub(now)
+			alpha := min(1, float64(remaining)/float64(160*time.Millisecond))
+			if remaining < 160*time.Millisecond {
+				c.WakeAt(now.Add(16 * time.Millisecond))
+			} else {
+				c.WakeAt(f.treeScrollbarUntil.Add(-160 * time.Millisecond))
+			}
+			barTheme.Components.Scrollbar.Thumb = theme.Fade(c.Theme.TextTertiary, .42*alpha)
+			barTheme.Components.Scrollbar.ThumbHover = theme.Fade(c.Theme.TextTertiary, .60*alpha)
+		} else {
+			barTheme.Components.Scrollbar.Thumb = theme.Color{}
+			barTheme.Components.Scrollbar.ThumbHover = theme.Color{}
+		}
+		barTheme.Components.Scrollbar.Thickness = 3
+		barTheme.Components.Scrollbar.TrackInset = 2
+		ui.ConfigProvider(c).Theme(&barTheme).Body(func() {
+			list := ui.VirtualList(c, len(rows), 28, func(i int) { w.fileTreeRow(c, rows, i) },
+				layout.Fill(), layout.MinW(0)).Height(height)
+			if f.treeFocus != "" {
+				if i := slices.IndexFunc(rows, func(row fileTreeRow) bool { return row.node.Key == f.treeFocus }); i >= 0 {
+					list.ScrollIntoView(i)
+				}
+			}
+			if offset := list.Offset(); offset != f.treeScrollOffset {
+				f.treeScrollOffset = offset
+				f.treeScrollbarUntil = c.Now().Add(700 * time.Millisecond)
+				c.Invalidate()
+			}
+		})
+	}, layout.Fill(), layout.MinW(0), layout.MinH(0)).Semantics(a11y.RoleTree, "文件树")
+}
+
+type fileTreeRow struct {
+	node  ui.TreeNode
+	depth int
+}
+
+const fileEditPlaceholder = "\x00file-edit"
+
+func (f *fileInspection) visibleFileRows() []fileTreeRow {
+	if f.fileRows != nil {
+		return f.fileRows
+	}
+	var rows []fileTreeRow
+	addEditor := func(depth int) {
+		rows = append(rows, fileTreeRow{ui.TreeNode{Key: fileEditPlaceholder}, depth})
+	}
+	creating := f.edit.newEntry()
+	if creating && f.edit.target == "." {
+		addEditor(0)
+	}
+	var visit func([]ui.TreeNode, int)
+	visit = func(nodes []ui.TreeNode, depth int) {
+		for _, node := range nodes {
+			rows = append(rows, fileTreeRow{node, depth})
+			if creating && f.edit.target == node.Key {
+				addEditor(depth + 1)
+			}
+			if slices.Contains(f.expanded, node.Key) {
+				visit(node.Children, depth+1)
+			}
+		}
+	}
+	visit(f.tree, 0)
+	f.fileRows = rows
+	return rows
+}
+
+func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
+	f := &w.inspection.files
+	entry := rows[i]
+	key := entry.node.Key
+	if key == fileEditPlaceholder || (f.edit.op == "renameFile" && f.edit.target == key) {
+		if f.treeFocus == key {
+			f.treeFocus = ""
+		}
+		w.fileNameEditor(c, entry.depth)
+		return
+	}
+	expanded := slices.Contains(f.expanded, key)
+	ui.Key(c, key, func() {
+		row := ui.Row(c, func() {
+			if entry.node.IsLeaf {
+				ui.Row(c, func() {}, layout.W(12), layout.Shrink(0))
+				ui.Icon(c, lucide.FileText).Size(14).Color(c.Theme.TextSecondary)
+			} else {
+				chevron := lucide.ChevronRight
+				if expanded {
+					chevron = lucide.ChevronDown
+				}
+				ui.Icon(c, chevron).Size(12).Color(c.Theme.TextSecondary)
+				ui.Icon(c, lucide.Folder).Size(14).Color(c.Theme.TextSecondary)
+			}
+			ui.Text(c, entry.node.Title).NoWrap().Ellipsis().Layout(layout.MinW(0))
+		}, layout.Fill(), layout.MinW(0), layout.Gap(5), layout.Middle(),
+			layout.Padding(geom.Insets{Left: float32(entry.depth*14 + 4), Right: 4})).
+			Radius(c.Theme.RadiusSM).Semantics(a11y.RoleTreeItem, entry.node.Title).A11yState(a11y.Selectable)
+		selected := slices.Contains(f.selected, key)
+		if !entry.node.IsLeaf {
+			row.A11yState(a11y.Expandable)
+			if expanded {
+				row.A11yState(a11y.Expanded)
+			}
+		}
+		row.A11y(func(node *a11y.Node) {
+			node.Level = entry.depth + 1
+			if !entry.node.IsLeaf {
+				node.Actions |= a11y.Expand | a11y.Collapse
+			}
+		})
+		ia := row.Focusable(input.CursorPointer)
+		if f.treeFocus == key {
+			c.SetFocus(row.ID())
+			f.treeFocus = ""
+		}
+		if selected {
+			row.Bg(c.Theme.ItemSelectedBg).A11yState(a11y.Selected)
+		} else if pointer, inside := c.Pointer(); inside && ia.Hovered && row.Rect().Contains(pointer) {
+			row.Bg(c.Theme.ItemHoverBg)
+		}
+		if ia.FocusVisible && selected {
+			row.Border(1, c.Theme.FocusRing)
+		}
+		keys := c.KeysFor(row.ID())
+		if point, ok := itemContextPoint(c, row, keys); ok {
+			f.selected = []string{key}
+			c.SetFocus(row.ID())
+			w.fileContextMenu(c, row.ID(), point, key, !entry.node.IsLeaf)
+			return
+		}
+		if action, _, ok := c.A11yAction(row.ID()); ok && !entry.node.IsLeaf {
+			if action == a11y.Expand || action == a11y.Collapse {
+				w.setFileExpanded(c, key, action == a11y.Expand)
+				return
+			}
+		}
+		for _, event := range keys {
+			if !event.Down {
+				continue
+			}
+			if w.fileTreeShortcut(event, key, !entry.node.IsLeaf) {
+				return
+			}
+			switch event.Key {
+			case input.KeySpace:
+				if !entry.node.IsLeaf {
+					w.setFileExpanded(c, key, !expanded)
+					return
+				}
+			case input.KeyRight, input.KeyLeft:
+				if !entry.node.IsLeaf {
+					w.setFileExpanded(c, key, event.Key == input.KeyRight)
+				}
+			case input.KeyUp, input.KeyDown:
+				direction := 1
+				if event.Key == input.KeyUp {
+					direction = -1
+				}
+				f.treeFocus = rows[max(0, min(len(rows)-1, i+direction))].node.Key
+				c.Invalidator()()
+			}
+		}
+		if !ia.Clicked || ia.Clicks > 1 && !firstClickInFrame(c, row.Rect()) {
+			return
+		}
+		f.selected = []string{key}
+		if !entry.node.IsLeaf {
+			w.setFileExpanded(c, key, !expanded)
+			return
+		}
+		w.previewFileItem(key)
+		c.Invalidator()()
+	})
+}
+
+func firstClickInFrame(c *ui.Context, bounds geom.Rect) bool {
+	for _, event := range c.PointerEvents() {
+		if event.Kind == input.Release && event.Button == input.ButtonLeft &&
+			event.Clicks == 1 && bounds.Contains(event.Pos) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *Window) setFileExpanded(c *ui.Context, key string, expand bool) {
+	f := &w.inspection.files
+	if i := slices.Index(f.expanded, key); expand && i < 0 {
+		f.fileRows = nil
+		f.expanded = append(f.expanded, key)
+		w.loadDirectory(key)
+	} else if !expand && i >= 0 {
+		f.fileRows = nil
+		f.expanded = slices.Delete(f.expanded, i, i+1)
+	}
+	c.Invalidator()()
+}
+
+func (w *Window) filePreview(c *ui.Context) {
+	f := &w.inspection.files
+	ui.Column(c, func() {
+		switch {
+		case f.search.open:
+			w.fileSearchPanel(c)
+		case f.error != "":
+			inspectionEmpty(c, f.error)
+		case f.preview == nil && w.inspection.requests["files:preview"] != nil:
+			inspectionEmpty(c, "正在读取文件…")
+		case f.preview == nil:
+			inspectionEmpty(c, "选择文件以预览")
+		default:
+			file := f.preview
+			pref := w.inspectionPreference()
+			ui.Text(c, inspectLabel(string(pref.File))).Weight(text.Medium).Ellipsis()
+			if file.Truncated {
+				ui.Text(c, "预览已截断到 2 MiB").Secondary()
+			}
+			switch {
+			case file.Special != "":
+				inspectionEmpty(c, specialFileLabel(file.Special))
+			case file.Size == 0:
+				inspectionEmpty(c, "空文件")
+			case f.image != nil:
+				w.imagePreview(c, inspectLabel(string(pref.File)))
+			case f.markdown && !file.Binary:
+				ui.Markdown(c, string(file.Data), layout.Fill(), layout.MinH(0)).Virtual()
+			case file.Binary:
+				inspectionEmpty(c, fmt.Sprintf("%s · %d 字节", file.MIME, file.Size))
+			default:
+				th := inspectionEditorTheme(c)
+				if f.text == nil {
+					f.text = editor.NewState(string(file.Data), string(pref.File), th)
+					f.text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
+					if f.previewLine > 0 {
+						f.text.RevealLine(f.previewLine-1, editor.RevealCenter)
+					}
+				}
+				f.text.Theme = th
+				editor.View(c, f.text).ReadOnly(true).Layout(layout.Fill(), layout.MinH(0)).
+					Box().Semantics(a11y.RoleTextbox, "文件预览")
+			}
+		}
+	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer)
+}
+
+func (w *Window) imagePreview(c *ui.Context, name string) {
+	f := &w.inspection.files
+	ui.Row(c, func() {
+		ui.Row(c, func() {}, layout.Grow(1))
+		if ui.Button(c, "适应").Small().Text().Clicked() {
+			f.imageScale = 0
+		}
+		if ui.Button(c, "100%").Small().Text().Clicked() {
+			f.imageScale = 1
+		}
+	}, layout.Middle(), layout.Gap(6))
+	img := f.image
+	bounds := img.Bounds()
+	viewport := ui.Column(c, func() {}, layout.Fill(), layout.MinW(0), layout.MinH(0)).
+		Clip().Radius(c.Theme.RadiusSM).Bg(c.Theme.FillQuaternary).Semantics(a11y.RoleImage, name)
+	viewport.PaintOver(func(list *paint.List, rect geom.Rect) {
+		if rect.W <= 0 || rect.H <= 0 {
+			return
+		}
+		f.imageFitScale = min(rect.W/float32(bounds.Dx()), rect.H/float32(bounds.Dy()))
+		scale := f.imageScale
+		if scale == 0 {
+			scale = f.imageFitScale
+		}
+		width, height := float32(bounds.Dx())*scale, float32(bounds.Dy())*scale
+		dst := geom.Rect{X: rect.X + (rect.W-width)/2, Y: rect.Y + (rect.H-height)/2, W: width, H: height}
+		list.Clip(rect, geom.Rad(c.Theme.RadiusSM))
+		list.DrawImage(img, dst, geom.Radii{})
+		list.Pop()
+	})
+}
+
+func (w *Window) zoomFileImage(factor float32) {
+	f := &w.inspection.files
+	if w.settingsOpen || w.inspection.page != filesPage || f.image == nil {
+		return
+	}
+	scale := f.imageScale
+	if scale == 0 {
+		scale = f.imageFitScale
+		if scale == 0 {
+			scale = 1
+		}
+	}
+	f.imageScale = max(.05, min(8, scale*factor))
+}
+
+func specialFileLabel(kind string) string {
+	switch kind {
+	case "directory":
+		return "目录"
+	case "pipe":
+		return "命名管道"
+	case "socket":
+		return "套接字"
+	case "device":
+		return "设备文件"
+	}
+	return "特殊文件"
+}

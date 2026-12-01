@@ -18,6 +18,7 @@ import (
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango"
 	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/text"
 	"github.com/tangoui/tango/ui/theme"
 	"github.com/tangoui/tango/uihost"
 )
@@ -31,13 +32,24 @@ type Manager struct {
 	sidebarWidth      float32
 	sidebar           windowSettings
 	requestPermission func()
+	saveSidebarTimer  *time.Timer
+	sidebarWriteID    uint64
+	copiedFile        fileClipboard
 }
 
 func (m *Manager) OnRequestPermission(fn func()) { m.requestPermission = fn }
 
 func NewManager(app *tango.App, profile ipc.Profile, launch func() error) *Manager {
 	settings := readWindowSettings(profile)
-	return &Manager{app: app, profile: profile, launch: launch, sidebarWidth: float32(settings.SidebarWidth), sidebar: settings}
+	manager := &Manager{app: app, profile: profile, launch: launch, sidebarWidth: float32(settings.SidebarWidth), sidebar: settings}
+	if app != nil {
+		app.OnLifecycle(func(state tango.Lifecycle) {
+			if state == tango.Terminating {
+				manager.flushSidebar()
+			}
+		})
+	}
+	return manager
 }
 
 func (m *Manager) Open(session string, newWindow bool, appearance string) {
@@ -77,28 +89,34 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 		w.slot++
 	}
 	saved, found := m.sidebar.Workspaces[w.slot]
-	w.tabs = sessionTabs{ids: slices.Clone(saved.Tabs), active: saved.Active}
+	w.view.session = saved.Active
 	w.tabsInitialized = found || w.slot > 0
 	w.expanded = maps.Clone(saved.Expanded)
+	w.inspection.prefs = maps.Clone(saved.Inspection)
 	w.targetPane = pane
 	w.settingsOpen = settings
-	options := ui.RunnerOptions{}
-	switch appearance {
-	case "light":
-		options.Theme = theme.AntDesign()
-	case "dark":
-		options.Theme = theme.AntDesign(theme.Dark())
+	themeMode := uihost.ThemeSystem
+	if appearance == "" {
+		appearance = m.sidebar.Appearance
 	}
+	w.appearanceSetting = appearance
+	w.settingsSection = "通用"
 	runner, surface, err := uihost.Open(m.app, uihost.Options{Surface: tango.SurfaceOptions{
 		Title: "ohssh", Width: 1140, Height: 720, MinWidth: 900, MinHeight: 510, Resizable: true, Centered: true,
 		Appearance: windowAppearance(),
-	}}, w.page, options)
+	}, Theme: themeMode, Flavor: workspaceTheme, Customize: tuneWindowTheme}, w.page, ui.RunnerOptions{})
 	if err != nil {
 		cancel()
 		log.Printf("打开窗口 %v", err)
 		return
 	}
 	w.runner, w.surface = runner, surface
+	if appearance != "" {
+		uihost.FollowSystemTheme(w.runner, false)
+		th := workspaceTheme(appearance == "dark", nil)
+		tuneWindowTheme(th)
+		w.runner.SetTheme(th)
+	}
 	m.windows = append(m.windows, w)
 	m.active = w
 	surface.OnFocused(func() {
@@ -116,6 +134,8 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 	})
 	surface.OnClosed(func() {
 		w.cancel()
+		m.flushSidebar()
+		w.inspection.reset()
 		w.dropPanes()
 		for i, existing := range m.windows {
 			if existing == w {
@@ -134,60 +154,153 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 	go w.connect()
 }
 
+func tuneWindowTheme(th *theme.Theme) {
+	th.TextSecondary = th.TextTertiary // shadcn muted-foreground
+	th.FontWeightStrong = int(text.Medium)
+	th.ButtonFontWeight = int(text.Regular)
+	th.Components.Button.FontWeight = int(text.Regular)
+	th.Components.Tree.NodeSelectedFontWeight = int(text.Regular)
+	th.Components.Modal.TitleFontWeight = int(text.Medium)
+	th.Components.Tabs.ItemColor = th.TextSecondary
+	splitter := &th.Components.Splitter
+	splitter.BarLineSize, splitter.SplitTriggerSize = 1, 6
+	splitter.HandleColor = theme.Color{}
+	splitter.BarColor = theme.Color{}
+	splitter.PreviewSize = 1
+	terminal := &th.Components.Terminal
+	terminal.Background = workspaceCard(th)
+	terminal.Foreground = theme.Hex("#3f3f46")
+	if th.Dark {
+		terminal.Foreground = theme.Hex("#d4d4d8")
+	}
+	terminal.Cursor, terminal.CursorText = terminal.Foreground, terminal.Background
+	terminal.Selection = th.ItemSelectedBg
+	if runtime.GOOS == "darwin" {
+		if th.Dark {
+			th.BgLayout = theme.Hex("#1a1a1d")
+		} else {
+			th.BgLayout = theme.Hex("#f3f5f7")
+		}
+	}
+}
+
+func workspaceTheme(dark bool, _ *theme.Color) *theme.Theme {
+	if dark {
+		return theme.Shadcn(theme.Dark())
+	}
+	return theme.Shadcn()
+}
+
 type Window struct {
-	manager                        *Manager
-	runner                         *ui.Runner
-	surface                        *tango.Surface
-	ctx                            context.Context
-	cancel                         context.CancelFunc
-	client                         *client.Client
-	known                          bool
-	state                          model.State
-	target                         string
-	view                           selection
-	search                         string
-	searchFocus                    bool
-	focusPending                   bool
-	inputFocused                   bool
-	terms                          map[string]*paneView
-	connection, problem            string
-	reconnect                      chan struct{}
-	busy                           bool
-	newSession                     bool
-	dir, kind, custom, createError string
-	home, branchDir, branch        string
-	sidebarWidth                   float32
-	sidebarCollapsed               bool
-	collapsedGroups                map[string]bool
-	activities                     map[string]activityState
-	attention                      model.Attention
-	targetPane                     string
-	settingsOpen                   bool
-	notificationSettings           model.NotificationSettings
-	defaultDir                     string
-	hookChanges                    []hookconfig.Change
-	hookDiff                       string
-	settingsError                  string
-	hookPreview                    bool
-	hookRisk                       bool
-	renameID, renameName           string
-	renameFocus                    bool
-	createName                     string
-	closeSession                   bool
-	closeID                        string
-	slot                           int
-	tabs                           sessionTabs
-	tabsInitialized                bool
-	expanded                       map[string]bool
-	locateSession                  string
-	branches                       map[string]string
-	branchPending                  map[string]bool
-	tabDrag                        tabDrag
-	tabScrollActive                bool
+	forward                            forwardView
+	sshForm                            sshEditor
+	sshPanes                           map[string]*sshPaneView
+	sftpAfterConnect                   string
+	manager                            *Manager
+	runner                             *ui.Runner
+	surface                            *tango.Surface
+	ctx                                context.Context
+	cancel                             context.CancelFunc
+	client                             *client.Client
+	known                              bool
+	state                              model.State
+	target                             string
+	view                               selection
+	focusPending                       bool
+	inputFocused                       bool
+	terms                              map[string]*paneView
+	terminalFocus, terminalMenuRequest string
+	closePaneID                        string
+	closePaneOpen                      bool
+	renamePaneID, renamePaneName       string
+	renamePaneFocus                    bool
+	connection, problem                string
+	reconnect                          chan struct{}
+	busy                               bool
+	customOpen, customFocus            bool
+	customCommand                      string
+	home                               string
+	sidebarWidth                       float32
+	sidebarCollapsed                   bool
+	sidebarPrefs                       sidebarPreferences
+	sidebarRendered                    sidebarPreferences
+	sidebarRenderedAnchor              sidebarPreferences
+	sidebarTop                         sidebarAnchor
+	sidebarRestore                     int
+	collapsedGroups                    map[string]bool
+	activities                         map[string]activityState
+	attention                          model.Attention
+	targetPane                         string
+	settingsOpen                       bool
+	notificationSettings               model.NotificationSettings
+	saveTerminalHistory                bool
+	restoreCommands                    string
+	restoreExclusions                  string
+	clearTerminalHistory               bool
+	terminalHistoryMessage             string
+	defaultDir                         string
+	startAtLogin                       bool
+	hookChanges                        []hookconfig.Change
+	hookDiff                           string
+	settingsError                      string
+	hookPreview                        bool
+	hookRisk                           bool
+	renameID, renameName               string
+	renameFocus                        bool
+	dirEditID, dirEditValue            string
+	dirEditFocus                       bool
+	closeSession                       bool
+	closeID                            string
+	slot                               int
+	tabs                               sessionTabs
+	tabsInitialized                    bool
+	expanded                           map[string]bool
+	locateSession                      string
+	branches                           map[string]string
+	sidebarProjects                    map[string]string
+	gitSummaries                       map[string]gitTabSummary
+	tabDrag                            tabDrag
+	tabScrollActive                    bool
+	inspection                         inspectionView
+	settingsSection                    string
+	settingsSearch                     string
+	settingsSearchFocus                bool
+	appearanceSetting                  string
+	confirmDaemonQuit                  bool
+	sessionTitles                      map[string]string
+	sessionTitleSelection              selection
+	tabHistory                         map[string]string
+	renameTabID                        string
+	renameTabName                      string
+	renameTabFocus                     bool
+	closeTabIDs                        []string
+	closeTabSession                    string
+	closeTabsPrompt                    bool
+	customTab                          bool
+	sidebarDrag                        sidebarDragState
+	sidebarTargets                     []sidebarDropTarget
+	groupRenameID                      string
+	groupName                          string
+	groupNameFocus                     bool
+	groupCreateOpen                    bool
+	groupCreateName                    string
+	groupCreateFor                     string
+	groupDeleteOpen                    bool
+	groupDeleteID                      string
+	paletteOpen                        bool
+	paletteAttention                   bool
+	lastPanes                          map[string]string
+	windowTitle                        string
+	settingsNavWidth                   float32
+	settingsLastEdit                   model.Settings
+	settingsPending                    *model.Settings
+	settingsSaveTimer                  *time.Timer
+	settingsSaving                     bool
 }
 
 func windowAppearance() tango.Appearance {
 	if runtime.GOOS == "darwin" {
+		// Tango's macOS GPU canvases require an opaque window.
 		return tango.Appearance{TitleBar: tango.TitleBarHidden}
 	}
 	return tango.Appearance{}
@@ -203,6 +316,9 @@ func (w *Window) showPane(pane string) {
 		return
 	}
 	if session.Pane(pane) != nil {
+		if tab := session.TabForPane(pane); tab != nil {
+			w.selectTab(tab.ID)
+		}
 		w.setPane(pane)
 	}
 	w.targetPane = ""
@@ -245,6 +361,11 @@ func (w *Window) connect() {
 					}
 					stop()
 				}
+				if remote.Welcome.Capabilities&ipc.GitV1 != 0 {
+					watchCtx, stop := context.WithTimeout(w.ctx, time.Second)
+					_ = remote.Call(watchCtx, ipc.Control{Op: "gitWatch"}, nil)
+					stop()
+				}
 				backoff = 100 * time.Millisecond
 				autoLaunch = false
 				w.post(func() {
@@ -276,6 +397,12 @@ func (w *Window) connect() {
 						w.post(func() {
 							if w.client == remote {
 								w.update(state)
+							}
+						})
+					case versions := <-remote.GitUpdates():
+						w.post(func() {
+							if w.client == remote {
+								w.updateGitVersions(versions)
 							}
 						})
 					case <-remote.Done():
@@ -332,38 +459,39 @@ func (w *Window) update(state model.State) {
 	}
 	previous := w.view.pane
 	w.state, w.known = state, true
+	w.sessionTitles = nil
 	w.updateAttention(state.Attention)
-	previousTab, previousCount := w.tabs.active, len(w.tabs.ids)
-	w.tabs.reconcile(state.Sessions)
+	previousSession, previousTab := w.view.session, w.view.tab
 	initialize := !w.tabsInitialized && len(state.Sessions) > 0
 	if initialize {
 		w.tabsInitialized = true
 		if w.target == "" {
-			w.tabs.open(state.Sessions[0].ID)
+			w.view.selectSession(state.Sessions[0].ID)
 		}
 	}
 	if w.target != "" {
 		if w.state.Session(w.target) != nil {
-			w.tabs.open(w.target)
+			w.view.selectSession(w.target)
 			w.target = ""
 		}
 	}
-	w.view.selectSession(w.tabs.active)
-	if w.tabs.active != "" {
+	if w.view.session == "" && len(w.state.Sessions) > 0 {
+		w.view.selectSession(w.state.Sessions[0].ID)
+	}
+	if w.view.session != "" {
 		w.view.update(w.state.Sessions)
 	}
+	w.loadCurrentTabs()
 	if w.targetPane != "" {
 		w.showPane(w.targetPane)
 	}
 	if w.view.pane != previous {
 		w.focusPending = true
 	}
-	if initialize || previousTab != w.tabs.active || previousCount != len(w.tabs.ids) {
+	if initialize || previousSession != w.view.session || previousTab != w.view.tab {
 		w.tabScrollActive = true
 		w.persistSidebar()
 	}
-	w.refreshBranch()
-	w.readSidebarBranches(state.Sessions)
 	w.syncPanes()
 }
 
@@ -379,37 +507,15 @@ func (w *Window) showSession(id string) {
 		return
 	}
 	w.target = ""
-	w.tabs.open(id)
 	w.tabsInitialized = true
 	w.tabScrollActive = true
 	w.view.selectSession(id)
 	w.view.update(w.state.Sessions)
-	w.refreshBranch()
+	w.loadCurrentTabs()
 	w.focusPending = true
 	w.syncPanes()
 	w.invalidate()
 	w.persistSidebar()
-}
-
-func (w *Window) refreshBranch() {
-	session := w.state.Session(w.view.session)
-	if session == nil {
-		w.branchDir, w.branch = "", ""
-		return
-	}
-	dir := session.Dir
-	if dir == w.branchDir || w.ctx == nil {
-		return
-	}
-	w.branchDir, w.branch = dir, ""
-	go func() {
-		branch := readBranch(dir)
-		w.post(func() {
-			if w.branchDir == dir {
-				w.branch = branch
-			}
-		})
-	}()
 }
 
 func (w *Window) call(request ipc.Control, done func(ipc.Result)) {
@@ -430,10 +536,6 @@ func (w *Window) call(request ipc.Control, done func(ipc.Result)) {
 			w.busy = false
 			if err != nil {
 				w.problem = err.Error()
-				if request.Op == "create" {
-					w.newSession = true
-					w.createError = err.Error()
-				}
 				return
 			}
 			if w.client != remote {
@@ -460,6 +562,7 @@ func (w *Window) split(direction model.Direction) {
 
 func (w *Window) setPane(pane string) {
 	w.view.pane = pane
+	w.rememberPane(pane)
 	if w.view.maximized != "" {
 		w.view.maximized = pane
 	}
@@ -469,7 +572,11 @@ func (w *Window) setPane(pane string) {
 
 func (w *Window) number(n int) {
 	if s := w.state.Session(w.view.session); s != nil {
-		leaves := s.Root.Leaves()
+		root := s.Root
+		if tab := w.currentTab(s); tab != nil {
+			root = tab.Root
+		}
+		leaves := root.Leaves()
 		if n < len(leaves) {
 			w.setPane(leaves[n])
 		}
@@ -490,16 +597,29 @@ func (w *Window) shortcuts() {
 		}
 	}
 	bind("CmdOrCtrl+N", w.openCreate)
+	bind("CmdOrCtrl+T", func() { w.createTab(model.Command{Kind: model.Shell}) })
+	bind("CmdOrCtrl+Shift+E", func() { w.openInspectionTab(model.FilesTab, nil) })
+	bind("CmdOrCtrl+Shift+G", func() { w.openInspectionTab(model.GitTab, nil) })
+	bind("Ctrl+Tab", w.previousTab)
 	if runtime.GOOS == "darwin" {
 		bind("Cmd+Q", w.manager.app.Quit)
 	}
 	bind("CmdOrCtrl+Shift+N", func() { w.manager.Open(w.view.session, true, "") })
 	bind("CmdOrCtrl+B", w.toggleSidebar)
 	bind("CmdOrCtrl+K", func() {
-		if w.sidebarCollapsed {
-			w.toggleSidebar()
+		w.paletteAttention = false
+		w.paletteOpen = !w.paletteOpen
+	})
+	bind("CmdOrCtrl+,", func() { w.openSettingsSection("通用") })
+	bind("CmdOrCtrl+=", func() { w.zoomFileImage(1.25) })
+	bind("CmdOrCtrl+Shift+=", func() { w.zoomFileImage(1.25) })
+	bind("CmdOrCtrl+Minus", func() { w.zoomFileImage(.8) })
+	bind("CmdOrCtrl+F", func() {
+		if w.settingsOpen {
+			w.settingsSearchFocus = true
+		} else if pane := w.terms[w.view.pane]; !w.paletteOpen && w.inspection.page == terminalPage && pane != nil {
+			pane.find, pane.findFocus = true, true
 		}
-		w.searchFocus = true
 	})
 	bind("CmdOrCtrl+D", func() { w.split(model.Across) })
 	bind("CmdOrCtrl+Shift+D", func() { w.split(model.Down) })
@@ -514,4 +634,16 @@ func (w *Window) shortcuts() {
 	bind("CmdOrCtrl+Shift+]", func() { w.cycleTab(1) })
 	bind("CmdOrCtrl+W", w.closeCurrentPane)
 	bind("CmdOrCtrl+Shift+W", func() { w.closeTab(w.tabs.active) })
+	if _, err := uihost.ShortcutWithContext(w.surface, "Shift+F10", uihost.ShortcutContextOptions{}, func(key uihost.ShortcutContext) bool {
+		if w.settingsOpen || w.paletteOpen || w.inspection.page != terminalPage || w.terminalFocus == "" {
+			return false
+		}
+		if key.Event.Down && !key.Event.Repeat {
+			w.terminalMenuRequest = w.terminalFocus
+			w.invalidate()
+		}
+		return true
+	}); err != nil {
+		log.Printf("terminal menu shortcut: %v", err)
+	}
 }

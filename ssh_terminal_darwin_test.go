@@ -1,0 +1,527 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/client"
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/net/proxy"
+)
+
+func TestPodmanSSHHostedTerminal(t *testing.T) {
+	if os.Getenv("OHSSH_PODMAN_SSH") == "" {
+		t.Skip("set OHSSH_PODMAN_SSH=1")
+	}
+	podman := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "podman", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("fixture Podman command failed: %v\n%s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	image := os.Getenv("OHSSH_PODMAN_IMAGE")
+	if image == "" {
+		image = "localhost/ohssh-phase4-sshd:fixture"
+	}
+	id := podman("run", "-d", "-p", "127.0.0.1::22", image, "/bin/sh", "-c",
+		"set -e; id ohsshqa >/dev/null 2>&1 || adduser -D -s /bin/bash ohsshqa; echo 'ohsshqa:fixture-password' | chpasswd; mkdir -p /run/sshd; ssh-keygen -A; exec /usr/sbin/sshd -D -e -o PasswordAuthentication=yes -o PermitRootLogin=no -o AllowTcpForwarding=yes -o PermitOpen=any")
+	t.Cleanup(func() {
+		if t.Failed() {
+			if logs, err := exec.Command("podman", "logs", id).CombinedOutput(); err == nil {
+				t.Log(string(logs))
+			}
+		}
+		_ = exec.Command("podman", "rm", "-f", id).Run()
+	})
+	addr := podman("port", id, "22/tcp")
+	portText := strings.TrimPrefix(addr, "127.0.0.1:")
+	var port int
+	if _, err := fmt.Sscanf(portText, "%d", &port); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		connection, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+		if err == nil {
+			_ = connection.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+			var banner [4]byte
+			n, _ := connection.Read(banner[:])
+			connection.Close()
+			if n > 0 && strings.Contains(string(banner[:n]), "SSH") {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Podman sshd did not start")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	root, err := os.MkdirTemp("", "oh-ssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	binary := filepath.Join(root, "ohssh")
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("fixture build: %v %s", err, output)
+	}
+	profile, _ := ipc.NewProfile(root)
+	launch := func() (*exec.Cmd, *client.Client, <-chan struct{}) {
+		t.Helper()
+		cmd := exec.Command(binary, "daemon", "--data-dir", root)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stopped := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(stopped) }()
+		t.Cleanup(func() {
+			select {
+			case <-stopped:
+			default:
+				_ = cmd.Process.Kill()
+				<-stopped
+			}
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		for ctx.Err() == nil {
+			remote, err := client.Dial(ctx, profile)
+			if err == nil {
+				t.Cleanup(remote.Close)
+				return cmd, remote, stopped
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		t.Fatal("fixture daemon was not ready")
+		return nil, nil, nil
+	}
+	daemon, remote, stopped := launch()
+	call := func(r ipc.Control) ipc.Result {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		var result ipc.Result
+		connection := remote
+		if ipc.InspectionCapability(r.Op) != 0 {
+			var err error
+			connection, err = client.Dial(ctx, profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer connection.Close()
+		}
+		if err := connection.Call(ctx, r, &result); err != nil {
+			t.Fatalf("%s: %v", r.Op, err)
+		}
+		return result
+	}
+	name := "fixture"
+	settings := call(ipc.Control{Op: "list"}).State.Settings
+	settings.Notifications.Disabled = true
+	settings.Notifications.CompletionSeconds = 1
+	call(ipc.Control{Op: "settings", Settings: settings})
+	call(ipc.Control{Op: "saveSSHHost", SSHHost: model.SSHHost{ID: name, Name: name, Host: "127.0.0.1", Port: port, User: "ohsshqa", Auth: "password", IntegrateShell: true}})
+	created := call(ipc.Control{Op: "createSSHTab", Name: name})
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var fixture ipc.Control
+		fixture.Op = "shutdownAll"
+		_ = remote.Call(ctx, fixture, nil)
+	}()
+	waitStage := func(stage string) model.SSHStatus {
+		t.Helper()
+		for deadline := time.Now().Add(9 * time.Second); time.Now().Before(deadline); {
+			status := call(ipc.Control{Op: "sshStatus", SessionID: created.SessionID, PaneID: created.PaneID}).SSH
+			if status.Stage == stage && (stage != "auth" || status.PromptID != 0) {
+				return *status
+			}
+			if status.Stage == "failed" {
+				t.Fatalf("fixture stage: %s", status.Message)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		t.Fatalf("SSH stage %q did not arrive", stage)
+		return model.SSHStatus{}
+	}
+	reply := func(stage, answer string) {
+		state := waitStage(stage)
+		call(ipc.Control{Op: "sshAnswer", SessionID: created.SessionID, PaneID: created.PaneID, Sequence: state.PromptID, SSHAnswers: []string{answer}})
+	}
+	reply("trust", "yes")
+	reply("auth", "fixture-password")
+	waitStage("ready")
+	attach := func() *client.Stream {
+		t.Helper()
+		stream, err := remote.Attach(t.Context(), created.PaneID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream
+	}
+	stream := attach()
+	if _, err := stream.Write([]byte("OHSSH_TOKEN=fixture-continuity; printf 'REMOTE_%s\\n' START; printf 'FIXTURE_PID=%s\\n' \"$$\"; printf 'PID_%s\\n' READY\ncd /tmp\nsleep 3\n")); err != nil {
+		t.Fatal(err)
+	}
+	first := requirePTYText(t, stream, "REMOTE_START", "FIXTURE_PID=", "PID_READY")
+	pid := regexp.MustCompile("FIXTURE_PID=[0-9]+").FindString(first)
+	if pid == "" {
+		t.Fatal("the initial remote shell did not report its PID")
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		state := call(ipc.Control{Op: "list"}).State
+		pane := state.Session(created.SessionID).Pane(created.PaneID)
+		if pane.CurrentDir == "/tmp" && pane.CurrentDirRemote {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("remote OSC 7 directory was %q", pane.CurrentDir)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	for deadline := time.Now().Add(6 * time.Second); ; {
+		state := call(ipc.Control{Op: "list"}).State
+		event := state.Attention.Latest[created.PaneID]
+		if event.Reason == model.Done && event.TabID == created.TabID && strings.Contains(event.Summary, "sleep 3") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("remote OSC 133 completion did not reach the SSH tab: %+v", event)
+		}
+		time.Sleep(45 * time.Millisecond)
+	}
+	if err := daemon.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-stopped
+	_, remote, _ = launch()
+	waitStage("ready")
+	stream = attach()
+	if _, err := stream.Write([]byte("printf 'PRESERVED=%s\\n' \"$OHSSH_TOKEN\"; printf 'AFTER_%s=%s\\n' FIXTURE_PID \"$$\"\n")); err != nil {
+		t.Fatal(err)
+	}
+	requirePTYText(t, stream, "PRESERVED=fixture-continuity", "AFTER_"+pid)
+
+	split := call(ipc.Control{Op: "split", SessionID: created.SessionID, PaneID: created.PaneID, Direction: model.Across})
+	if tab := split.State.Session(created.SessionID).TabForPane(split.PaneID); tab == nil || tab.Kind != model.SSHTab || len(tab.Panes) != 2 {
+		t.Fatal("expected a second pane in the same SSH tab")
+	}
+	call(ipc.Control{Op: "closePane", SessionID: created.SessionID, PaneID: split.PaneID})
+
+	podman("pause", id)
+	t.Cleanup(func() { _ = exec.Command("podman", "unpause", id).Run() })
+	waitStage("reconnecting")
+	podman("unpause", id)
+	waitStage("ready")
+	stream = attach()
+	if _, err := stream.Write([]byte("printf 'AFTER_%s=%s\\n' PAUSE \"$$\"\n")); err != nil {
+		t.Fatal(err)
+	}
+	requirePTYText(t, stream, "AFTER_PAUSE="+strings.TrimPrefix(pid, "FIXTURE_PID="))
+
+	podman("restart", id)
+	reply("auth", "fixture-password")
+	waitStage("ready")
+	stream = attach()
+	if _, err := stream.Write([]byte("printf 'RESTARTED_%s=%s\\n' TOKEN \"$OHSSH_TOKEN\"\n")); err != nil {
+		t.Fatal(err)
+	}
+	requirePTYText(t, stream, "已打开新 Shell", "RESTARTED_TOKEN=")
+
+	if os.Getenv("OHSSH_PODMAN_TOOLS") != "" {
+		podman("exec", "--user", "ohsshqa", id, "/bin/sh", "-c",
+			"set -e; mkdir -p /home/ohsshqa/tools-fixture; cd /home/ohsshqa/tools-fixture; git init -b main; printf 'old\\n' > sample.txt; git add sample.txt; git -c user.name=Fixture -c user.email=fixture@example.invalid commit -m fixture; printf 'new\\n' > sample.txt")
+		remoteToolFixture(t, call, created, root, func(remotePort int) string {
+			return podman("exec", "--user", "ohsshqa", id, "nc", "-w", "2", "127.0.0.1", fmt.Sprint(remotePort))
+		}, func(paused bool) {
+			if paused {
+				podman("pause", id)
+			} else {
+				podman("unpause", id)
+			}
+		})
+	}
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBlock, err := ssh.MarshalPrivateKey(privateKey, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, "fixture-key")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(pemBlock), 0600); err != nil {
+		t.Fatal(err)
+	}
+	public, err := ssh.NewPublicKey(publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	podman("exec", id, "/bin/sh", "-c",
+		"set -e; d=/home/ohsshqa/.ssh; mkdir -p \"$d\"; chmod 700 \"$d\"; printf '%s' \"$1\" > \"$d/authorized_keys\"; chmod 600 \"$d/authorized_keys\"; chown -R ohsshqa \"$d\"",
+		"fixture", string(ssh.MarshalAuthorizedKey(public)))
+	keyHost := model.SSHHost{ID: "key-fixture", Name: "key-fixture", Host: "127.0.0.1", Port: port,
+		User: "ohsshqa", Auth: "key", IdentityFile: keyPath}
+	call(ipc.Control{Op: "saveSSHHost", SSHHost: keyHost})
+	original := created
+	created = call(ipc.Control{Op: "createSSHTab", Name: keyHost.ID, SessionID: original.SessionID})
+	waitStage("ready")
+	call(ipc.Control{Op: "closePane", SessionID: created.SessionID, PaneID: created.PaneID})
+
+	podman("exec", id, "/bin/sh", "-c", "rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub; ssh-keygen -A")
+	podman("restart", id)
+	created = original
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		status := call(ipc.Control{Op: "sshStatus", SessionID: created.SessionID, PaneID: created.PaneID}).SSH
+		if status.Stage == "failed" {
+			if !strings.Contains(status.Message, "主机指纹不匹配") || status.PromptID != 0 {
+				t.Fatalf("unexpected changed key result: %+v", status)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("changed server key did not block the connection")
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	state, err := os.ReadFile(filepath.Join(root, "state.json"))
+	if err != nil || strings.Contains(string(state), "fixture-password") {
+		t.Fatal("password was recorded in state")
+	}
+}
+
+func remoteToolFixture(t *testing.T, call func(ipc.Control) ipc.Result, created ipc.Result, local string, readRemote func(int) string, pause func(bool)) {
+	t.Helper()
+	do := func(op, tabID string) ipc.Control {
+		return ipc.Control{Op: op, SessionID: created.SessionID, TabID: tabID, PaneID: created.PaneID}
+	}
+	open := do("openRemoteTab", created.TabID)
+	open.TabKind = model.SFTPTab
+	files := call(open)
+	if files.TabID == "" || files.Inspect.Root.Path == "" {
+		t.Fatal("SFTP tab did not open")
+	}
+	open = do("openRemoteTab", files.TabID)
+	open.TabKind = model.SFTPTab
+	if !strings.HasSuffix(files.Inspect.Root.Path, "/ohsshqa") {
+		t.Fatalf("fixture shell did not open in its home: %q", files.Inspect.Root.Path)
+	}
+	open.Inspect.Path = []byte("tools-fixture")
+	files = call(open)
+	list := call(do("remoteFileList", files.TabID))
+	if list.Inspect.Directory == nil || !slices.ContainsFunc(list.Inspect.Directory.Entries, func(e ipc.DirectoryEntry) bool {
+		return string(e.Name) == "sample.txt"
+	}) {
+		t.Fatalf("SFTP listing missing fixture: %+v", list.Inspect)
+	}
+	request := do("remoteFileRead", files.TabID)
+	request.Inspect.Path = []byte("sample.txt")
+	if data := call(request).Inspect.File.Data; string(data) != "new\n" {
+		t.Fatalf("SFTP preview: %q", data)
+	}
+	uploadPath := filepath.Join(local, "upload.txt")
+	if err := os.WriteFile(uploadPath, []byte("fixture upload\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runTransfer := func(direction, name, target string) {
+		t.Helper()
+		request := do("remoteTransferStart", files.TabID)
+		request.RemoteTool = ipc.RemoteTool{Direction: direction, Path: []byte(name), LocalPath: target}
+		started := call(request)
+		var id string
+		for _, job := range started.Transfers {
+			if job.LocalPath == target {
+				id = job.ID
+			}
+		}
+		if id == "" {
+			t.Fatal("transfer was not registered")
+		}
+		for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); {
+			for _, job := range call(do("remoteTransferList", files.TabID)).Transfers {
+				if job.ID != id {
+					continue
+				}
+				if job.State == "complete" && job.Bytes == job.Total {
+					return
+				}
+				if job.State == "failed" {
+					t.Fatalf("transfer failed: %s", job.Error)
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatal("transfer timed out")
+	}
+	runTransfer("upload", "copy.txt", uploadPath)
+	downloadPath := filepath.Join(local, "download.txt")
+	runTransfer("download", "copy.txt", downloadPath)
+	data, err := os.ReadFile(downloadPath)
+	if err != nil || string(data) != "fixture upload\n" {
+		t.Fatalf("SFTP transfer content %q, %v", data, err)
+	}
+	if !t.Run("cancel-and-retry", func(t *testing.T) {
+		next := filepath.Join(local, "cancelled-download.txt")
+		request := do("remoteTransferStart", files.TabID)
+		request.RemoteTool = ipc.RemoteTool{Direction: "download", Path: []byte("copy.txt"), LocalPath: next}
+		pause(true)
+		resumed := false
+		defer func() {
+			if !resumed {
+				pause(false)
+			}
+		}()
+		var id string
+		for _, job := range call(request).Transfers {
+			if job.LocalPath == next {
+				id = job.ID
+			}
+		}
+		if id == "" {
+			t.Fatal("missing queued transfer")
+		}
+		cancel := do("remoteTransferCancel", files.TabID)
+		cancel.Name = id
+		call(cancel)
+		pause(false)
+		resumed = true
+		waitForJob := func(state string, old bool) {
+			t.Helper()
+			for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+				for _, job := range call(do("remoteTransferList", files.TabID)).Transfers {
+					if job.LocalPath == next && (job.ID == id) == old && job.State == state {
+						return
+					}
+				}
+			}
+			t.Fatalf("transfer never reached %q", state)
+		}
+		waitForJob("cancelled", true)
+		if _, err := os.Stat(next); !os.IsNotExist(err) {
+			t.Fatalf("cancelled target was published: %v", err)
+		}
+		request = do("remoteTransferRetry", files.TabID)
+		request.Name = id
+		call(request)
+		waitForJob("complete", false)
+		if contents, err := os.ReadFile(next); err != nil || string(contents) != "fixture upload\n" {
+			t.Fatalf("retried target = %q, %v", contents, err)
+		}
+	}) {
+		t.FailNow()
+	}
+
+	open = do("openRemoteTab", files.TabID)
+	open.TabKind = model.GitTab
+	gitTab := call(open)
+	if status := call(do("gitStatus", gitTab.TabID)).Inspect.Status; status.Branch != "main" || len(status.Changes) != 2 {
+		t.Fatalf("remote Git status: %+v", status)
+	}
+	if logs := call(do("gitLog", gitTab.TabID)).Inspect.Commits; len(logs) != 1 || logs[0].Subject != "fixture" {
+		t.Fatalf("remote Git history: %+v", logs)
+	}
+	request = do("gitDiff", gitTab.TabID)
+	request.Inspect = ipc.InspectionRequest{Path: []byte("sample.txt"), Diff: ipc.WorktreeDiff}
+	diff := call(request).Inspect.Diff
+	if string(diff.Before) != "old\n" || string(diff.After) != "new\n" {
+		t.Fatalf("remote Git before/after: %+v", diff)
+	}
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	request = do("sshForwardStart", created.TabID)
+	request.ForwardRule = model.SSHForward{ID: "fixture-forward", Kind: "L", BindPort: bind, TargetHost: "127.0.0.1", TargetPort: 22}
+	forwards := call(request).ForwardRules
+	if len(forwards) != 1 || forwards[0].Error != "" {
+		t.Fatalf("forward setup: %+v", forwards)
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", bind), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var banner [4]byte
+	_, err = io.ReadFull(conn, banner[:])
+	conn.Close()
+	if err != nil || string(banner[:]) != "SSH-" {
+		t.Fatalf("forwarded SSH service did not respond: %v", err)
+	}
+	request.Op = "sshForwardPause"
+	if rules := call(request).ForwardRules; len(rules) != 1 || !rules[0].Paused {
+		t.Fatalf("paused forward state: %+v", rules)
+	}
+	if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", bind), 300*time.Millisecond); err == nil {
+		conn.Close()
+		t.Fatal("paused forward still listens")
+	}
+	request.Op = "sshForwardStart"
+	if rules := call(request).ForwardRules; len(rules) != 1 || rules[0].Paused || rules[0].Error != "" {
+		t.Fatalf("enabled forward state: %+v", rules)
+	}
+	request.Op = "sshForwardStop"
+	call(request)
+	request.Op = "sshForwardStart"
+	request.ForwardRule = model.SSHForward{ID: "fixture-dynamic", Kind: "D", BindPort: bind}
+	if rules := call(request).ForwardRules; len(rules) != 1 || rules[0].Error != "" {
+		t.Fatalf("dynamic forward setup: %+v", rules)
+	}
+	proxyDial, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", bind), nil, &net.Dialer{Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err = proxyDial.Dial("tcp", "127.0.0.1:22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, err = io.ReadFull(conn, banner[:])
+	conn.Close()
+	if err != nil || string(banner[:]) != "SSH-" {
+		t.Fatalf("dynamic forward did not reach the sshd fixture: %v", err)
+	}
+	request.Op = "sshForwardStop"
+	call(request)
+
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	go func() {
+		if connection, err := target.Accept(); err == nil {
+			_, _ = io.WriteString(connection, "remote-forward\n")
+			connection.Close()
+		}
+	}()
+	request.Op = "sshForwardStart"
+	request.ForwardRule = model.SSHForward{ID: "fixture-remote", Kind: "R", BindPort: bind, TargetHost: "127.0.0.1", TargetPort: target.Addr().(*net.TCPAddr).Port}
+	if rules := call(request).ForwardRules; len(rules) != 1 || rules[0].Error != "" {
+		t.Fatalf("remote forward setup: %+v", rules)
+	}
+	if banner := readRemote(bind); banner != "remote-forward" {
+		t.Fatalf("remote forward received %q", banner)
+	}
+	request.Op = "sshForwardStop"
+	call(request)
+}

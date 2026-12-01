@@ -6,7 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
+	"time"
 
 	"github.com/tangoui/ohssh/internal/ipc"
 )
@@ -40,9 +40,42 @@ func (w *Window) persistSidebar() {
 	if settings.Workspaces == nil {
 		settings.Workspaces = make(map[int]workspaceSettings)
 	}
-	settings.Workspaces[w.slot] = workspaceSettings{Tabs: slices.Clone(w.tabs.ids), Active: w.tabs.active, Expanded: maps.Clone(w.expanded)}
+	settings.Workspaces[w.slot] = workspaceSettings{Active: w.view.session, Expanded: maps.Clone(w.expanded), Inspection: maps.Clone(w.inspection.prefs)}
 	w.manager.sidebar = settings
-	if err := writeWindowSettings(w.manager.profile, settings); err != nil {
+	w.manager.scheduleSidebarWrite()
+}
+
+func (m *Manager) scheduleSidebarWrite() {
+	if m.app == nil {
+		m.writeSidebar()
+		return
+	}
+	if m.saveSidebarTimer != nil {
+		m.saveSidebarTimer.Stop()
+	}
+	m.sidebarWriteID++
+	id := m.sidebarWriteID
+	m.saveSidebarTimer = time.AfterFunc(180*time.Millisecond, func() {
+		m.app.Post(func() {
+			if id == m.sidebarWriteID {
+				m.flushSidebar()
+			}
+		})
+	})
+}
+
+func (m *Manager) flushSidebar() {
+	if m.saveSidebarTimer == nil {
+		return
+	}
+	m.saveSidebarTimer.Stop()
+	m.saveSidebarTimer = nil
+	m.sidebarWriteID++
+	m.writeSidebar()
+}
+
+func (m *Manager) writeSidebar() {
+	if err := writeWindowSettings(m.profile, m.sidebar); err != nil {
 		log.Printf("save window settings: %v", err)
 	}
 }
@@ -63,16 +96,19 @@ const (
 )
 
 type windowSettings struct {
-	SidebarWidth     int                       `json:"sidebarWidth"`
-	SidebarCollapsed bool                      `json:"sidebarCollapsed,omitempty"`
-	CollapsedGroups  map[string]bool           `json:"collapsedGroups,omitempty"`
-	Workspaces       map[int]workspaceSettings `json:"workspaces,omitempty"`
+	SidebarPresentation sidebarPreferences        `json:"sidebarPresentation,omitzero"`
+	SidebarWidth        int                       `json:"sidebarWidth"`
+	SidebarCollapsed    bool                      `json:"sidebarCollapsed,omitempty"`
+	CollapsedGroups     map[string]bool           `json:"collapsedGroups,omitempty"`
+	Workspaces          map[int]workspaceSettings `json:"workspaces,omitempty"`
+	Appearance          string                    `json:"appearance,omitempty"`
+	TerminalFontSize    int                       `json:"terminalFontSize,omitempty"`
 }
 
 type workspaceSettings struct {
-	Tabs     []string        `json:"tabs"`
-	Active   string          `json:"active,omitempty"`
-	Expanded map[string]bool `json:"expanded,omitempty"`
+	Active     string                          `json:"active,omitempty"`
+	Expanded   map[string]bool                 `json:"expanded,omitempty"`
+	Inspection map[string]inspectionPreference `json:"inspection,omitempty"`
 }
 
 func readSidebarWidth(profile ipc.Profile) float32 {
@@ -85,8 +121,11 @@ func readWindowSettings(profile ipc.Profile) windowSettings {
 		return windowSettings{SidebarWidth: initialSidebarWidth}
 	}
 	var settings windowSettings
-	if json.Unmarshal(data, &settings) != nil || settings.SidebarWidth == 0 {
+	if json.Unmarshal(data, &settings) != nil {
 		return windowSettings{SidebarWidth: initialSidebarWidth}
+	}
+	if settings.SidebarWidth == 0 {
+		settings.SidebarWidth = initialSidebarWidth
 	}
 	settings.SidebarWidth = clampSidebar(settings.SidebarWidth)
 	return settings

@@ -1,0 +1,156 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/ipc"
+)
+
+const (
+	discoveryDepth = 3
+	discoveryCount = 200
+)
+
+var ignoredRepositoryDirectories = []string{"node_modules", "vendor", "build", "dist", "target", "__pycache__"}
+
+func discoverRepositories(ctx context.Context, root *os.Root, ignored []string, progress func(ipc.GitRepositoryEntry)) ipc.GitDiscovery {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var result ipc.GitDiscovery
+	dirs := []string{"."}
+	visited := 0
+scan:
+	for depth := 0; depth <= discoveryDepth && len(dirs) != 0; depth++ {
+		var next []string
+		for _, directory := range dirs {
+			if ctx.Err() != nil || visited >= 12000 || len(result.Entries) >= discoveryCount {
+				result.Limited = true
+				break scan
+			}
+			visited++
+			if entry, ok := inspectRepositoryDirectory(ctx, root, directory); ok {
+				result.Entries = append(result.Entries, entry)
+				if progress != nil {
+					progress(entry)
+				}
+			}
+			if depth == discoveryDepth {
+				continue
+			}
+			file, err := root.Open(directory)
+			if err != nil {
+				continue
+			}
+			items, _ := file.ReadDir(4096)
+			_ = file.Close()
+			if len(items) == 4096 {
+				result.Limited = true
+			}
+			for _, item := range items {
+				name := item.Name()
+				if item.IsDir() && !strings.HasPrefix(name, ".") &&
+					!slices.Contains(ignoredRepositoryDirectories, name) && !slices.Contains(ignored, name) {
+					if len(next) >= 12000 {
+						result.Limited = true
+						break
+					}
+					next = append(next, filepath.Join(directory, name))
+				}
+			}
+		}
+		dirs = next
+	}
+	slices.SortFunc(result.Entries, func(a, b ipc.GitRepositoryEntry) int {
+		return bytes.Compare(a.Path, b.Path)
+	})
+	return result
+}
+
+func inspectRepositoryDirectory(ctx context.Context, root *os.Root, directory string) (ipc.GitRepositoryEntry, bool) {
+	if node, err := root.Lstat(directory); err != nil || !node.IsDir() {
+		return ipc.GitRepositoryEntry{}, false
+	}
+	info, err := root.Lstat(filepath.Join(directory, ".git"))
+	if err != nil || !info.IsDir() && !info.Mode().IsRegular() {
+		return ipc.GitRepositoryEntry{}, false
+	}
+	kind := "repository"
+	if info.Mode().IsRegular() {
+		if info.Size() > 8192 {
+			return ipc.GitRepositoryEntry{}, false
+		}
+		pointer, err := root.ReadFile(filepath.Join(directory, ".git"))
+		target, ok := strings.CutPrefix(strings.TrimSpace(string(pointer)), "gitdir:")
+		if err != nil || !ok || strings.TrimSpace(target) == "" {
+			return ipc.GitRepositoryEntry{}, false
+		}
+		target = "/" + strings.Trim(filepath.ToSlash(filepath.Clean(strings.TrimSpace(target))), "/") + "/"
+		if strings.HasSuffix(filepath.ToSlash(filepath.Dir(strings.TrimSuffix(target, "/"))), "/worktrees") {
+			kind = "worktree"
+		} else if strings.Contains(target, "/modules/") {
+			kind = "submodule"
+		}
+	}
+	resolved, err := resolveInspectionPath(root, []byte(directory))
+	if err != nil || !resolved.Directory {
+		return ipc.GitRepositoryEntry{}, false
+	}
+	entry := ipc.GitRepositoryEntry{Path: []byte(filepath.ToSlash(directory)), Kind: kind}
+	repo, err := openGit(ctx, string(resolved.Absolute))
+	if err == nil && repo.exists {
+		if status, err := repo.status(ctx); err == nil {
+			entry.Branch = status.Branch
+			entry.Changes = len(status.Changes)
+			if status.Detached {
+				entry.Branch = "HEAD"
+			}
+		}
+	}
+	return entry, true
+}
+
+func listWorktrees(ctx context.Context, repo gitRepository, root *os.Root) ([]ipc.GitRepositoryEntry, error) {
+	data, err := repo.run(ctx, nil, 256<<10, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var result []ipc.GitRepositoryEntry
+	var current ipc.GitRepositoryEntry
+	for field := range bytes.SplitSeq(data, []byte{0}) {
+		key, value, _ := bytes.Cut(field, []byte{' '})
+		switch string(key) {
+		case "worktree":
+			current = ipc.GitRepositoryEntry{Path: bytes.Clone(value), Kind: "worktree"}
+		case "branch":
+			current.Branch = strings.TrimPrefix(string(value), "refs/heads/")
+		case "detached":
+			current.Branch = "HEAD"
+		case "":
+			if len(current.Path) == 0 {
+				continue
+			}
+			if root != nil {
+				relative, err := filepath.Rel(root.Name(), string(current.Path))
+				if err != nil || !filepath.IsLocal(relative) || relative == "." {
+					current = ipc.GitRepositoryEntry{}
+					continue
+				}
+				resolved, err := resolveInspectionPath(root, []byte(relative))
+				if err != nil || string(resolved.Absolute) != string(current.Path) {
+					current = ipc.GitRepositoryEntry{}
+					continue
+				}
+				current.Path = []byte(filepath.ToSlash(relative))
+			}
+			result = append(result, current)
+			current = ipc.GitRepositoryEntry{}
+		}
+	}
+	return result, nil
+}

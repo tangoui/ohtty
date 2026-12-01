@@ -1,0 +1,252 @@
+package window
+
+import (
+	"context"
+	"errors"
+	"image"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/client"
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/tango/ui"
+	editortheme "github.com/tangoui/tango/ui/editor/theme"
+)
+
+const (
+	terminalPage    = "terminal"
+	filesPage       = "files"
+	gitPage         = "git"
+	gitRefreshDelay = 250 * time.Millisecond
+)
+
+type inspectionPreference struct {
+	RespectIgnore bool         `json:",omitempty"`
+	ShowHidden    bool         `json:",omitempty"`
+	FilesWidth    float32      `json:",omitempty"`
+	GitWidth      float32      `json:",omitempty"`
+	FileRoot      string       `json:",omitempty"`
+	File          []byte       `json:",omitempty"`
+	Git           gitSelection `json:",omitzero"`
+}
+
+type gitSelection struct {
+	Kind           ipc.DiffKind
+	Commit         string
+	Path, Previous []byte
+}
+
+type gitRefresh struct {
+	version uint64
+	until   time.Time
+}
+
+func (r *gitRefresh) observe(now time.Time, version uint64) time.Duration {
+	if version <= r.version {
+		return 0
+	}
+	r.version = version
+	if !r.until.IsZero() {
+		return 0
+	}
+	r.until = now.Add(gitRefreshDelay)
+	return gitRefreshDelay
+}
+
+func (r *gitRefresh) reset() { r.until = time.Time{} }
+
+type inspectionView struct {
+	remoteFiles                   remoteFileView
+	session, tab, directory, page string
+	client                        *client.Client
+	prefs                         map[string]inspectionPreference
+	versionMap                    map[string]uint64
+	updates                       gitRefresh
+	timer                         *time.Timer
+	requests                      map[string]*inspectionCall
+	files                         fileInspection
+	git                           gitInspection
+}
+
+type inspectionCall struct {
+	cancel context.CancelFunc
+}
+
+func (w *Window) inspectionPreference() inspectionPreference {
+	return w.inspection.prefs[w.view.tab]
+}
+
+func (w *Window) saveInspectionPreference(pref inspectionPreference) {
+	if w.inspection.prefs == nil {
+		w.inspection.prefs = make(map[string]inspectionPreference)
+	}
+	w.inspection.prefs[w.view.tab] = pref
+	w.persistSidebar()
+}
+
+func (w *Window) updateGitVersions(versions map[string]uint64) {
+	v := &w.inspection
+	v.versionMap = versions
+	if v.session == "" || v.session != w.view.session {
+		return
+	}
+	if delay := v.updates.observe(time.Now(), versions[v.session]); delay > 0 {
+		session := v.session
+		remote := w.client
+		var timer *time.Timer
+		timer = time.AfterFunc(delay, func() {
+			w.post(func() {
+				if v.session == session && v.client == remote && v.timer == timer {
+					v.timer = nil
+					v.updates.reset()
+					w.refreshGitTabs(w.state.Session(session), true)
+					if v.page == gitPage {
+						w.refreshGit(false)
+					}
+				}
+			})
+		})
+		v.timer = timer
+	}
+}
+
+func (v *inspectionView) cancelCalls(prefix string) {
+	for key, call := range v.requests {
+		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+			call.cancel()
+			delete(v.requests, key)
+		}
+	}
+}
+
+func (v *inspectionView) reset() {
+	if v.timer != nil {
+		v.timer.Stop()
+		v.timer = nil
+	}
+	v.cancelCalls("")
+	v.files.closePreview()
+	v.git.closeDiff()
+	v.files, v.git = fileInspection{}, gitInspection{}
+	v.remoteFiles = remoteFileView{}
+}
+
+func (w *Window) syncInspection(session *model.Session, tab *model.Tab) {
+	v := &w.inspection
+	page, id, directory := terminalPage, "", session.Dir
+	if tab != nil {
+		id = tab.ID
+		if !tab.IsTerminal() {
+			page, directory = string(tab.Kind), tab.Directory
+		}
+	}
+	if v.session != session.ID || v.tab != id || v.directory != directory || v.client != w.client {
+		if v.client != w.client {
+			w.gitSummaries = nil
+		}
+		v.reset()
+		v.client, v.session, v.tab, v.directory, v.page = w.client, session.ID, id, directory, page
+		v.updates = gitRefresh{version: v.versionMap[session.ID]}
+		if page == terminalPage {
+			w.focusPending = true
+		}
+		if page == string(model.SFTPTab) {
+			w.loadSFTP()
+		}
+		if page == gitPage {
+			v.git.directory = directory
+			w.refreshGit(true)
+		}
+	}
+	if page == filesPage {
+		w.syncFiles(session, tab, w.inspectionPreference())
+	}
+	w.refreshGitTabs(session, false)
+}
+
+type inspectionReply struct {
+	transfers                []ipc.FileTransfer
+	data                     *ipc.InspectionResult
+	state                    *model.State
+	sessionID, tabID, paneID string
+	image                    image.Image
+	err                      error
+}
+
+func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspectionReply)) {
+	v := &w.inspection
+	if w.client == nil || w.ctx == nil || w.manager == nil ||
+		w.client.Welcome.Capabilities&ipc.InspectionCapability(req.Op) == 0 {
+		return
+	}
+	if previous := v.requests[key]; previous != nil {
+		previous.cancel()
+	}
+	if v.requests == nil {
+		v.requests = make(map[string]*inspectionCall)
+	}
+	req.SessionID = w.view.session
+	originTab := w.view.tab
+	if req.TabID == "" {
+		req.TabID = w.view.tab
+	}
+	ctx, cancel := context.WithTimeout(w.ctx, 6*time.Second)
+	call := &inspectionCall{cancel: cancel}
+	v.requests[key] = call
+	profile, remote := w.manager.profile, w.client
+	go func() {
+		defer cancel()
+		reply := inspectionReply{}
+		conn, err := client.Dial(ctx, profile)
+		if err == nil {
+			if conn.Welcome.Instance != remote.Welcome.Instance {
+				err = errors.New("后台服务已重启")
+			} else {
+				var result ipc.Result
+				if req.Op == "discoverGit" {
+					err = conn.DiscoverGit(ctx, req, &result, func(entry ipc.GitRepositoryEntry) {
+						w.post(func() {
+							if v.requests[key] == call && w.view.tab == originTab {
+								w.addDiscoveredRepository(entry)
+							}
+						})
+					})
+				} else {
+					err = conn.Call(ctx, req, &result)
+				}
+				reply.data = result.Inspect
+				reply.transfers = result.Transfers
+				reply.state = result.State
+				reply.sessionID, reply.tabID, reply.paneID = result.SessionID, result.TabID, result.PaneID
+				if err == nil && reply.data == nil {
+					err = ipc.ErrProtocol
+				}
+				if reply.data != nil && reply.data.File != nil {
+					reply.image = decodeFileImage(reply.data.File)
+				}
+			}
+			conn.Close()
+		}
+		reply.err = err
+		w.post(func() {
+			if v.requests[key] != call {
+				return
+			}
+			delete(v.requests, key)
+			if v.client == remote && w.client == remote && w.view.session == req.SessionID && w.view.tab == originTab {
+				ready(reply)
+			}
+		})
+	}()
+}
+
+func inspectionEmpty(c *ui.Context, label string) {
+	ui.Text(c, label).Secondary()
+}
+
+func inspectionEditorTheme(c *ui.Context) *editortheme.Theme {
+	if c.Theme.Dark {
+		return editortheme.Base("vs-dark")
+	}
+	return editortheme.Base("vs")
+}

@@ -30,6 +30,24 @@ func TestDefaultDirectoryPriority(t *testing.T) {
 	if got := w.defaultDirectory(); got != current {
 		t.Fatal(got)
 	}
+	w.state.Sessions[0].Panes[0].CurrentDirRemote = true
+	if got := w.defaultDirectory(); got != session {
+		t.Fatalf("remote OSC directory = %q", got)
+	}
+}
+
+func TestNewSessionMenu(t *testing.T) {
+	w := &Window{state: model.State{Settings: model.Settings{Recents: []string{"/fixture/recent"}}}}
+	items := w.createMenuItems()
+	want := []string{"shell", "claude", "codex", "directory", "custom", "group", "recent:0"}
+	if len(items) != len(want) {
+		t.Fatalf("menu = %+v", items)
+	}
+	for i := range want {
+		if items[i].Key != want[i] {
+			t.Fatalf("item %d = %+v", i, items[i])
+		}
+	}
 }
 
 func TestSidebarCollapsePreservesWidth(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/tangoui/ohssh/internal/agenthook"
+	"github.com/tangoui/ohssh/internal/daemon"
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/window"
 	"github.com/tangoui/tango"
@@ -19,9 +21,10 @@ import (
 )
 
 const (
-	appName = "ohssh"
-	appID   = "com.ohssh.desktop"
-	helper  = "daemon"
+	appName   = "ohssh"
+	appID     = "com.ohssh.desktop"
+	helper    = "daemon"
+	helperApp = "ohssh"
 )
 
 type launch struct {
@@ -35,7 +38,7 @@ type launch struct {
 }
 
 func parseLaunch(args []string, executable string) (launch, error) {
-	l := launch{daemon: filepath.Base(executable) == helper && filepath.Base(filepath.Dir(executable)) == "MacOS"}
+	l := launch{daemon: isHelperExecutable(executable)}
 	if len(args) > 0 && (args[0] == helper || args[0] == "window") {
 		l.daemon = args[0] == helper
 		args = args[1:]
@@ -64,6 +67,17 @@ func parseLaunch(args []string, executable string) (launch, error) {
 	return l, err
 }
 
+func isHelperExecutable(executable string) bool {
+	macos := filepath.Dir(executable)
+	contents := filepath.Dir(macos)
+	bundle := filepath.Dir(contents)
+	if filepath.Base(macos) != "MacOS" || filepath.Base(contents) != "Contents" || filepath.Base(filepath.Dir(bundle)) != "Helpers" {
+		return false
+	}
+	name := filepath.Base(executable)
+	return (name == helper || name == helperApp) && filepath.Base(bundle) == name+".app"
+}
+
 func roleArgs(role string, profile ipc.Profile) []string {
 	args := []string{role}
 	if profile.Scope != "" {
@@ -78,6 +92,10 @@ func windowArgs(profile ipc.Profile, session string) []string {
 		args = append(args, "--session", session)
 	}
 	return args
+}
+
+func shouldClaimSingleInstance(daemon bool, devRole string) bool {
+	return daemon || !tangoDevBuild || devRole != "worker"
 }
 
 func run() error {
@@ -101,20 +119,22 @@ func run() error {
 		key += "." + cfg.profile.Scope
 	}
 	var openWindow func(launch)
-	primary, err := single.Claim(app, single.Options{
-		Key: key, NoFocus: true,
-		OnSecondInstance: func(args []string, _ string) {
-			incoming, err := parseLaunch(args, exe)
-			if err == nil && cfg.daemon && incoming.permission && incoming.profile == cfg.profile {
-				go func() { _, _ = notify.RequestPermission(app) }()
-			}
-			if err == nil && openWindow != nil && incoming.profile == cfg.profile {
-				openWindow(incoming)
-			}
-		},
-	})
-	if err != nil || !primary {
-		return err
+	if shouldClaimSingleInstance(cfg.daemon, os.Getenv("TANGO_DEV_ROLE")) {
+		primary, err := single.Claim(app, single.Options{
+			Key: key, NoFocus: true,
+			OnSecondInstance: func(args []string, _ string) {
+				incoming, err := parseLaunch(args, exe)
+				if err == nil && cfg.daemon && incoming.permission && incoming.profile == cfg.profile {
+					go func() { _, _ = notify.RequestPermission(app) }()
+				}
+				if err == nil && openWindow != nil && incoming.profile == cfg.profile {
+					openWindow(incoming)
+				}
+			},
+		})
+		if err != nil || !primary {
+			return err
+		}
 	}
 	if cfg.daemon {
 		app.OnReady(func() {
@@ -127,9 +147,9 @@ func run() error {
 			}
 		})
 	} else {
-		manager := window.NewManager(app, cfg.profile, func() error { return appctl.LaunchHelper(helper, roleArgs(helper, cfg.profile)...) })
+		manager := window.NewManager(app, cfg.profile, func() error { return appctl.LaunchHelper(helperApp, roleArgs(helper, cfg.profile)...) })
 		manager.OnRequestPermission(func() {
-			_ = appctl.LaunchHelper(helper, append(roleArgs(helper, cfg.profile), "--notification-permission")...)
+			_ = appctl.LaunchHelper(helperApp, append(roleArgs(helper, cfg.profile), "--notification-permission")...)
 		})
 		openWindow = func(l launch) { manager.OpenTarget(l.session, l.pane, l.newWindow, l.appearance, l.settings) }
 		app.OnReady(func() {
@@ -149,6 +169,24 @@ func run() error {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "export-terminal-history":
+			exe, _ := os.Executable()
+			cfg, err := parseLaunch(os.Args[2:], exe)
+			if err == nil {
+				var count int
+				count, err = daemon.ExportLegacyHistory(context.Background(), cfg.profile)
+				fmt.Printf("已导出 %d 个分屏的终端历史\n", count)
+			}
+			if err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "pty-host":
+			if err := daemon.RunPTYHost(os.Args[2:], os.Stdin); err != nil {
+				os.Exit(1)
+			}
+			return
 		case "notify":
 			agenthook.Run(os.Args[2:], os.Stdin, os.Getenv)
 			return

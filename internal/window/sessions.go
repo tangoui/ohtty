@@ -1,6 +1,7 @@
 package window
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/tangoui/ohssh/internal/ipc"
@@ -13,22 +14,50 @@ import (
 )
 
 func (w *Window) sessionActions(s model.Session) []ui.MenuItem {
+	groups := make([]ui.MenuItem, 0, len(w.state.Groups)+3)
+	for _, group := range w.state.Groups {
+		groups = append(groups, ui.MenuItem{Key: "group:" + group.ID, Label: group.Name, Disabled: s.GroupID == group.ID})
+	}
+	groups = append(groups, ui.MenuItem{Key: "group:" + model.Ungrouped, Label: "未分组"}, ui.MenuItem{Divider: true},
+		ui.MenuItem{Key: "newGroup", Label: "新建分组…"})
 	return []ui.MenuItem{
 		{Key: "rename", Label: "重命名"},
+		{Key: "resetName", Label: "恢复自动名称", Disabled: automaticSessionName(s)},
+		{Key: "read", Label: "标记为已读", Disabled: !w.sessionAppearance(s).attention},
+		{Key: "directory", Label: "更改会话目录"},
 		{Key: "split", Label: "在此目录新建分屏"},
 		{Key: "new", Label: "在此目录新建会话"},
 		{Key: "copy", Label: "复制路径"},
+		{Key: "group", Label: "移到分组", Children: groups},
 		{Key: "close", Label: "关闭会话", Danger: true},
 	}
 }
 
 func (w *Window) sessionAction(s model.Session, key string) {
+	if id, ok := strings.CutPrefix(key, "group:"); ok {
+		w.call(ipc.Control{Op: "moveSession", SessionID: s.ID, GroupID: id}, nil)
+		return
+	}
 	switch key {
+	case "newGroup":
+		w.groupCreateOpen, w.groupCreateFor = true, s.ID
 	case "rename":
-		w.renameID, w.renameName, w.renameFocus = s.ID, s.Name, true
+		w.renameID, w.renameName, w.renameFocus = s.ID, w.sessionTitle(s), true
+	case "resetName":
+		w.call(ipc.Control{Op: "resetSessionName", SessionID: s.ID}, nil)
+	case "read":
+		w.readSidebarAttention(s.AllPanes())
+	case "directory":
+		w.dirEditID, w.dirEditValue, w.dirEditFocus = s.ID, homePath(w.home, s.Dir), true
 	case "split":
-		id := s.Root.Leaves()[0]
-		w.call(ipc.Control{Op: "split", SessionID: s.ID, PaneID: id, Direction: model.Across}, func(r ipc.Result) { w.showSession(s.ID); w.setPane(r.PaneID) })
+		root := s.Root
+		if tab := s.Tab(s.ActiveTab); tab != nil {
+			root = tab.Root
+		}
+		leaves := root.Leaves()
+		if len(leaves) > 0 {
+			w.call(ipc.Control{Op: "split", SessionID: s.ID, PaneID: leaves[0], Direction: model.Across}, func(r ipc.Result) { w.showSession(s.ID); w.showPane(r.PaneID) })
+		}
 	case "new":
 		w.openCreateAt(s.Dir)
 	case "copy":
@@ -41,6 +70,39 @@ func (w *Window) sessionAction(s model.Session, key string) {
 			w.closeID = s.ID
 		} else {
 			w.requestCloseSession(s.ID)
+		}
+	}
+}
+
+func (w *Window) readSidebarAttention(panes []model.Pane) {
+	for i, pane := range panes {
+		if event := w.attention.Latest[pane.ID]; event.Unread {
+			w.call(ipc.Control{Op: "attentionRead", PaneID: pane.ID, Sequence: event.Sequence}, func(ipc.Result) {
+				w.readSidebarAttention(panes[i+1:])
+			})
+			return
+		}
+	}
+}
+
+func (w *Window) sessionDirectoryInput(c *ui.Context, session model.Session) {
+	field := ui.Input(c, &w.dirEditValue).A11yLabel("会话目录").Layout(layout.Fill(), layout.MinW(0))
+	if w.dirEditFocus {
+		field.Focus()
+		w.dirEditFocus = false
+	}
+	if field.Submitted() {
+		dir := strings.TrimSpace(w.dirEditValue)
+		if dir == "~" {
+			dir = w.home
+		} else if rest, ok := strings.CutPrefix(dir, "~/"); ok && w.home != "" {
+			dir = filepath.Join(w.home, rest)
+		}
+		w.call(ipc.Control{Op: "setSessionDir", SessionID: session.ID, Dir: dir}, func(ipc.Result) { w.dirEditID = "" })
+	}
+	for _, key := range c.KeysFor(field.ID()) {
+		if key.Down && key.Key == input.KeyEscape {
+			w.dirEditID = ""
 		}
 	}
 }

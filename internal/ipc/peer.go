@@ -45,6 +45,9 @@ func (p *Peer) Read() (Frame, error) { return ReadFrame(p.conn, MaxFrame) }
 
 func (p *Peer) Send(f Frame) bool { return p.enqueue([]Frame{f}, false) }
 
+// SendInspection sends one bounded, contiguous response over an inspection connection.
+func (p *Peer) SendInspection(frames []Frame) bool { return p.enqueue(frames, len(frames) > 1) }
+
 // SendReplay queues a contiguous prelude without charging its size to the
 // incremental output queue. It also keeps trailing output behind the replay.
 func (p *Peer) SendReplay(frames []Frame) bool { return p.enqueue(frames, true) }

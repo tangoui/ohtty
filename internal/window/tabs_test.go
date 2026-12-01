@@ -35,29 +35,33 @@ func TestSessionTabsCloseAndReorder(t *testing.T) {
 	}
 }
 
-func TestTabBarDragAndMiddleClick(t *testing.T) {
+func TestTabBarOnlyShowsCurrentSessionAndConfirmsClosing(t *testing.T) {
 	w := &Window{}
-	w.state.Sessions = []model.Session{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}, {ID: "c", Name: "Gamma"}}
-	for _, id := range []string{"a", "b", "c"} {
-		w.tabs.open(id)
-	}
-	d := ui.NewDriver(w.tabbar, ui.DriverOptions{Width: 700, Height: 50, Accessibility: true})
+	w.state.Sessions = []model.Session{{ID: "one", ActiveTab: "a", Tabs: []model.Tab{
+		{ID: "a", Name: "Alpha", Panes: []model.Pane{{ID: "p1", Status: model.Running}}},
+		{ID: "b", Name: "Beta", Panes: []model.Pane{{ID: "p2", Status: model.Running}}},
+	}}, {ID: "two", ActiveTab: "c", Tabs: []model.Tab{{ID: "c", Name: "Gamma"}}}}
+	w.view.session, w.view.tab = "one", "a"
+	w.loadCurrentTabs()
+	d := ui.NewDriver(func(c *ui.Context) { w.tabbar(c) }, ui.DriverOptions{Width: 700, Height: 50, Accessibility: true})
 	d.Settle()
-	point := func(label string) geom.Point {
-		node, ok := d.A11yFind(a11y.RoleTab, label)
-		if !ok {
-			t.Fatalf("missing tab %s", label)
-		}
-		return geom.Pt(float32(node.Bounds.X+node.Bounds.W/2)-8, float32(node.Bounds.Y+node.Bounds.H/2))
+	if _, ok := d.A11yFind(a11y.RoleTab, "Gamma"); ok {
+		t.Fatal("other session's tab visible")
 	}
-	d.Drag(point("Gamma"), point("Alpha"))
-	if !slices.Equal(w.tabs.ids, []string{"c", "a", "b"}) {
-		t.Fatalf("drag order = %v", w.tabs.ids)
+	node, ok := d.A11yFind(a11y.RoleTab, "Beta")
+	if !ok {
+		t.Fatal("missing Beta")
 	}
-	d.Inject(input.Pointer{Kind: input.Press, Button: input.ButtonMiddle, Pos: point("Beta")})
+	point := geom.Pt(float32(node.Bounds.X+node.Bounds.W/2), float32(node.Bounds.Y+node.Bounds.H/2))
+	d.Inject(input.Pointer{Kind: input.Press, Button: input.ButtonMiddle, Pos: point})
 	d.Settle()
-	if !slices.Equal(w.tabs.ids, []string{"c", "a"}) || len(w.state.Sessions) != 3 {
-		t.Fatalf("middle click affected sessions: %+v", w.tabs)
+	if !w.closeTabsPrompt || !slices.Equal(w.closeTabIDs, []string{"b"}) {
+		t.Fatalf("unexpected confirmation state: %+v", w.closeTabIDs)
+	}
+	w.showSession("two")
+	w.closeTab("c")
+	if !w.closeSession || w.closeID != "two" {
+		t.Fatal("closing the last tab needs session-level confirmation")
 	}
 }
 
@@ -65,15 +69,14 @@ func TestTabAndTreeStatePersistsPerWindow(t *testing.T) {
 	p := ipc.Profile{Root: filepath.Join(t.TempDir(), "profile")}
 	m := NewManager(nil, p, nil)
 	first := &Window{manager: m, slot: 0}
-	first.tabs.open("x")
-	first.tabs.open("y")
+	first.view.session = "y"
 	first.toggleSessionTree("x")
 	first.persistSidebar()
 	second := &Window{manager: m, slot: 1}
-	second.tabs.open("z")
+	second.view.session = "z"
 	second.persistSidebar()
 	state := readWindowSettings(p)
-	if !slices.Equal(state.Workspaces[0].Tabs, []string{"x", "y"}) || state.Workspaces[0].Active != "y" || !slices.Equal(state.Workspaces[1].Tabs, []string{"z"}) {
+	if state.Workspaces[0].Active != "y" || state.Workspaces[1].Active != "z" {
 		t.Fatalf("%+v", state.Workspaces)
 	}
 	if expanded, ok := state.Workspaces[0].Expanded["x"]; !ok || !expanded {

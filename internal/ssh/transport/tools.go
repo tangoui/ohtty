@@ -1,0 +1,532 @@
+package transport
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/pkg/sftp"
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+	"golang.org/x/crypto/ssh"
+)
+
+type remoteTools struct {
+	mu        sync.Mutex
+	transfers map[string]*remoteTransfer
+	forwards  map[string]*remoteForward
+}
+
+type remoteTransfer struct {
+	state  ipc.FileTransfer
+	cancel context.CancelFunc
+}
+
+func newRemoteTools() *remoteTools {
+	return &remoteTools{transfers: make(map[string]*remoteTransfer), forwards: make(map[string]*remoteForward)}
+}
+
+func (p *Process) currentClient() (*ssh.Client, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.target == nil {
+		return nil, errors.New("SSH 通道尚未连接")
+	}
+	return p.target, nil
+}
+
+func (p *Process) openSFTP() (*sftp.Client, error) {
+	client, err := p.currentClient()
+	if err != nil {
+		return nil, err
+	}
+	return sftp.NewClient(client)
+}
+
+func remotePath(client *sftp.Client, directory string, raw []byte, mustExist bool) (string, error) {
+	if directory == "" {
+		directory = "."
+	}
+	base, err := client.RealPath(directory)
+	if err != nil {
+		return "", err
+	}
+	relative := string(raw)
+	if relative == "" || relative == "." {
+		return base, nil
+	}
+	if strings.ContainsRune(relative, 0) || path.IsAbs(relative) {
+		return "", errors.New("invalid remote relative path")
+	}
+	for part := range strings.SplitSeq(relative, "/") {
+		if part == ".." {
+			return "", errors.New("remote path escaped its root")
+		}
+	}
+	target := path.Join(base, relative)
+	check := target
+	if !mustExist {
+		check = path.Dir(target)
+	}
+	real, err := client.RealPath(check)
+	if err != nil {
+		return "", err
+	}
+	if real != base && !strings.HasPrefix(real, strings.TrimSuffix(base, "/")+"/") {
+		return "", errors.New("remote path escaped its root")
+	}
+	if mustExist {
+		return real, nil
+	}
+	return path.Join(real, path.Base(target)), nil
+}
+
+// Read-only remote file operations adapt the MinCode OSS SFTP client.
+func (p *Process) RemoteFile(op string, request ipc.RemoteTool) (*ipc.InspectionResult, error) {
+	client, err := p.openSFTP()
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	target, err := remotePath(client, request.Directory, request.Path, true)
+	if err != nil {
+		return nil, err
+	}
+	result := &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: target}}
+	switch op {
+	case "root":
+		return result, nil
+	case "list":
+		entries, err := client.ReadDir(target)
+		if err != nil {
+			return nil, err
+		}
+		listed := &ipc.Directory{Limited: len(entries) > 2000}
+		for _, entry := range entries[:min(len(entries), 2000)] {
+			if entry.Mode().IsRegular() || entry.IsDir() {
+				listed.Entries = append(listed.Entries, ipc.DirectoryEntry{Name: []byte(entry.Name()), Dir: entry.IsDir()})
+			}
+		}
+		result.Directory = listed
+	case "read":
+		info, err := client.Stat(target)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("仅支持常规文件预览")
+		}
+		file, err := client.Open(target)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		data, err := io.ReadAll(io.LimitReader(file, ipc.FilePreviewMax+1))
+		if err != nil {
+			return nil, err
+		}
+		contentType := http.DetectContentType(data)
+		result.File = &ipc.FilePreview{Data: data[:min(len(data), ipc.FilePreviewMax)], Size: info.Size(), MIME: contentType,
+			Binary: !strings.HasPrefix(contentType, "text/"), Truncated: len(data) > ipc.FilePreviewMax}
+	default:
+		return nil, ipc.ErrProtocol
+	}
+	return result, nil
+}
+
+func (p *Process) Transfers() []ipc.FileTransfer {
+	p.tools.mu.Lock()
+	defer p.tools.mu.Unlock()
+	jobs := make([]ipc.FileTransfer, 0, len(p.tools.transfers))
+	for _, job := range p.tools.transfers {
+		jobs = append(jobs, job.state)
+	}
+	slices.SortFunc(jobs, func(a, b ipc.FileTransfer) int { return strings.Compare(a.ID, b.ID) })
+	return jobs
+}
+
+func (p *Process) CancelTransfer(id string) {
+	p.tools.mu.Lock()
+	defer p.tools.mu.Unlock()
+	if job := p.tools.transfers[id]; job != nil && job.cancel != nil {
+		job.cancel()
+	}
+}
+
+func (p *Process) StartTransfer(request ipc.RemoteTool) error {
+	if (request.Direction != "upload" && request.Direction != "download") || !filepath.IsAbs(request.LocalPath) ||
+		len(request.Path) == 0 || !strings.HasPrefix(request.Directory, "/") {
+		return errors.New("无效的 SFTP 传输路径")
+	}
+	ctx, cancel := context.WithCancel(p.ctx)
+	id := rand.Text()
+	job := &remoteTransfer{state: ipc.FileTransfer{ID: id, Direction: request.Direction, Path: path.Join(request.Directory, string(request.Path)), LocalPath: request.LocalPath, State: "queued"}, cancel: cancel}
+	p.tools.mu.Lock()
+	if len(p.tools.transfers) >= 48 {
+		for key, old := range p.tools.transfers {
+			if old.cancel == nil {
+				delete(p.tools.transfers, key)
+				break
+			}
+		}
+	}
+	if len(p.tools.transfers) >= 48 {
+		p.tools.mu.Unlock()
+		cancel()
+		return errors.New("SFTP 传输队列已满")
+	}
+	p.tools.transfers[id] = job
+	p.tools.mu.Unlock()
+	go func() {
+		defer cancel()
+		err := p.transferFile(ctx, request, job)
+		p.tools.mu.Lock()
+		job.cancel = nil
+		switch {
+		case err == nil:
+			job.state.State = "complete"
+		case ctx.Err() != nil:
+			job.state.State = "cancelled"
+		default:
+			job.state.State, job.state.Error = "failed", err.Error()
+		}
+		p.tools.mu.Unlock()
+	}()
+	return nil
+}
+
+func (p *Process) transferFile(ctx context.Context, request ipc.RemoteTool, job *remoteTransfer) error {
+	client, err := p.openSFTP()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	stop := context.AfterFunc(ctx, func() { client.Close() })
+	defer stop()
+	target, err := remotePath(client, request.Directory, request.Path, request.Direction == "download")
+	if err != nil {
+		return err
+	}
+	if request.Direction == "download" {
+		info, err := client.Stat(target)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("仅支持下载常规文件")
+		}
+		remote, err := client.Open(target)
+		if err != nil {
+			return err
+		}
+		defer remote.Close()
+		local, err := os.CreateTemp(filepath.Dir(request.LocalPath), ".ohssh-download-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(local.Name())
+		err = p.copyTransfer(ctx, local, remote, info.Size(), job)
+		if err = errors.Join(err, local.Close()); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return os.Link(local.Name(), request.LocalPath)
+	}
+	local, err := os.Open(request.LocalPath)
+	if err != nil {
+		return err
+	}
+	defer local.Close()
+	info, err := local.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("仅支持上传常规文件")
+	}
+	partial := path.Join(path.Dir(target), ".ohssh-upload-"+rand.Text())
+	remote, err := client.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := client.Remove(partial); err != nil && ctx.Err() != nil {
+			if connection, openErr := p.openSFTP(); openErr == nil {
+				defer connection.Close()
+				_ = connection.Remove(partial)
+			}
+		}
+	}()
+	err = p.copyTransfer(ctx, remote, local, info.Size(), job)
+	if err = errors.Join(err, remote.Close()); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return client.Rename(partial, target)
+}
+
+func (p *Process) copyTransfer(ctx context.Context, dst io.Writer, src io.Reader, total int64, job *remoteTransfer) error {
+	p.tools.mu.Lock()
+	job.state.State, job.state.Total = "running", total
+	p.tools.mu.Unlock()
+	buffer := make([]byte, 64<<10)
+	for ctx.Err() == nil {
+		n, err := src.Read(buffer)
+		if n > 0 {
+			written, writeErr := dst.Write(buffer[:n])
+			p.tools.mu.Lock()
+			job.state.Bytes += int64(written)
+			p.tools.mu.Unlock()
+			if writeErr != nil {
+				return writeErr
+			}
+			if written != n {
+				return io.ErrShortWrite
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+type boundedOutput struct {
+	bytes.Buffer
+	limit    int
+	exceeded bool
+}
+
+func (b *boundedOutput) Write(data []byte) (int, error) {
+	if len(data) > b.limit-b.Len() {
+		b.exceeded = true
+		_, _ = b.Buffer.Write(data[:max(0, b.limit-b.Len())])
+		return len(data), nil
+	}
+	return b.Buffer.Write(data)
+}
+
+func (p *Process) GitCommand(ctx context.Context, request ipc.RemoteTool) (ipc.RemoteOutput, error) {
+	args := request.Command
+	if !readOnlyGitArgs(args) {
+		return ipc.RemoteOutput{}, errors.New("remote Git requires read-only arguments")
+	}
+	client, err := p.currentClient()
+	if err != nil {
+		return ipc.RemoteOutput{}, err
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return ipc.RemoteOutput{}, err
+	}
+	defer session.Close()
+	stop := context.AfterFunc(ctx, func() { session.Close() })
+	defer stop()
+	var quoted []string
+	for _, arg := range args {
+		quoted = append(quoted, quote(arg))
+	}
+	out := &boundedOutput{limit: min(max(request.Limit, 1), 3<<20)}
+	session.Stdout = out
+	session.Stderr = io.Discard
+	session.Stdin = bytes.NewReader(request.Input)
+	cmd := "env -i PATH=\"$PATH\" LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_LITERAL_PATHSPECS=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git " + strings.Join(quoted, " ")
+	err = session.Run(cmd)
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		return ipc.RemoteOutput{Data: out.Bytes(), Exit: exit.ExitStatus(), Truncated: out.exceeded}, nil
+	}
+	return ipc.RemoteOutput{Data: out.Bytes(), Truncated: out.exceeded}, err
+}
+
+func readOnlyGitArgs(args []string) bool {
+	if len(args) < 5 || args[0] != "--no-pager" || args[1] != "--no-optional-locks" || args[2] != "-C" ||
+		!path.IsAbs(args[3]) || slices.ContainsFunc(args, func(s string) bool { return strings.ContainsRune(s, 0) }) {
+		return false
+	}
+	args = args[4:]
+	for len(args) >= 2 && args[0] == "-c" {
+		value := args[1]
+		switch value {
+		case "core.fsmonitor=false", "core.untrackedCache=false", "core.hooksPath=/dev/null", "protocol.allow=never", "maintenance.auto=false", "gc.auto=0":
+		default:
+			if !strings.HasPrefix(value, "filter.") ||
+				!(strings.HasSuffix(value, ".clean=") || strings.HasSuffix(value, ".process=") || strings.HasSuffix(value, ".required=false")) ||
+				strings.Count(value, "=") != 1 {
+				return false
+			}
+		}
+		args = args[2:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "config":
+		return slices.Equal(args[1:], []string{"--null", "--name-only", "--get-regexp", `^filter\..*\.(clean|smudge|process|required)$`})
+	case "cat-file":
+		return len(args) == 3 && args[1] == "blob" && !strings.HasPrefix(args[2], "-")
+	case "rev-parse", "status", "log", "rev-list", "diff", "diff-tree", "ls-tree", "ls-files":
+	default:
+		return false
+	}
+	for _, arg := range args[1:] {
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--max-count=") {
+			continue
+		}
+		switch arg {
+		case "--show-toplevel", "--verify", "--quiet", "--porcelain=v2", "-z", "--branch", "--ahead-behind", "--untracked-files=all", "--renames",
+			"--ignore-submodules=dirty", "--no-show-signature", "--no-notes", "--format=%H%x00%ct%x00%an%x00%s", "--parents", "-n",
+			"--root", "--no-commit-id", "--name-status", "-r", "-M", "--no-relative", "--ours", "--cached", "--no-index", "--no-ext-diff",
+			"--no-textconv", "--no-color", "--no-renames", "--submodule=short", "--no-indent-heuristic", "--diff-algorithm=myers", "-U3", "-p",
+			"--full-tree", "--stage", "--full-name":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+type remoteForward struct {
+	rule     model.SSHForward
+	listener net.Listener
+	cancel   context.CancelFunc
+}
+
+func (p *Process) restoreForwards(rules []model.SSHForward) {
+	for _, rule := range rules {
+		if rule.Paused {
+			p.pauseForward(rule)
+			continue
+		}
+		_ = p.StartForward(rule)
+	}
+}
+
+func (p *Process) stopForwards() []model.SSHForward {
+	p.tools.mu.Lock()
+	old := p.tools.forwards
+	p.tools.forwards = make(map[string]*remoteForward)
+	p.tools.mu.Unlock()
+	rules := make([]model.SSHForward, 0, len(old))
+	for _, f := range old {
+		f.close()
+		rules = append(rules, f.rule)
+	}
+	return rules
+}
+
+func (p *Process) Forwards() []model.SSHForward {
+	p.tools.mu.Lock()
+	defer p.tools.mu.Unlock()
+	rules := make([]model.SSHForward, 0, len(p.tools.forwards))
+	for _, forward := range p.tools.forwards {
+		rules = append(rules, forward.rule)
+	}
+	slices.SortFunc(rules, func(a, b model.SSHForward) int { return strings.Compare(a.ID, b.ID) })
+	return rules
+}
+
+func (p *Process) StopForward(id string) {
+	p.tools.mu.Lock()
+	forward := p.tools.forwards[id]
+	delete(p.tools.forwards, id)
+	p.tools.mu.Unlock()
+	forward.close()
+}
+
+func (p *Process) PauseForward(id string) error {
+	p.tools.mu.Lock()
+	forward := p.tools.forwards[id]
+	if forward == nil {
+		p.tools.mu.Unlock()
+		return errors.New("找不到转发规则")
+	}
+	rule := forward.rule
+	rule.Paused, rule.Error = true, ""
+	p.tools.forwards[id] = &remoteForward{rule: rule}
+	p.tools.mu.Unlock()
+	forward.close()
+	return nil
+}
+
+func (p *Process) pauseForward(rule model.SSHForward) {
+	p.tools.mu.Lock()
+	p.tools.forwards[rule.ID] = &remoteForward{rule: rule}
+	p.tools.mu.Unlock()
+}
+
+func (f *remoteForward) close() {
+	if f == nil {
+		return
+	}
+	if f.cancel != nil {
+		f.cancel()
+	}
+	if f.listener != nil {
+		f.listener.Close()
+	}
+}
+
+func (p *Process) StartForward(rule model.SSHForward) error {
+	if err := rule.Validate(); err != nil {
+		return err
+	}
+	client, err := p.currentClient()
+	if err != nil {
+		return err
+	}
+	rule.Paused, rule.Error = false, ""
+	if rule.BindHost == "" {
+		rule.BindHost = "127.0.0.1"
+	}
+	forward := &remoteForward{rule: rule}
+	p.tools.mu.Lock()
+	if old := p.tools.forwards[rule.ID]; old != nil && (old.listener != nil || old.cancel != nil) {
+		p.tools.mu.Unlock()
+		return errors.New("转发已在运行")
+	}
+	ctx, cancel := context.WithCancel(p.ctx)
+	forward.cancel = cancel
+	p.tools.forwards[rule.ID] = forward
+	p.tools.mu.Unlock()
+	listener, err := listenForward(client, rule)
+	p.tools.mu.Lock()
+	if p.tools.forwards[rule.ID] != forward {
+		p.tools.mu.Unlock()
+		if listener != nil {
+			listener.Close()
+		}
+		return errors.New("转发启动已取消")
+	}
+	if err != nil {
+		forward.rule.Error, forward.cancel = err.Error(), nil
+		p.tools.mu.Unlock()
+		cancel()
+		return nil
+	}
+	forward.listener = listener
+	p.tools.mu.Unlock()
+	go runForward(ctx, client, listener, rule)
+	return nil
+}

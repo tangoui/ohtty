@@ -27,6 +27,9 @@ func (d *Daemon) publishAttentionLocked(event model.AttentionEvent) error {
 	}
 	next := d.state.Clone()
 	event.HostID = session.HostID
+	if tab := session.TabForPane(event.PaneID); tab != nil {
+		event.TabID = tab.ID
+	}
 	event.Summary = model.SafeSummary(event.Summary)
 	if event.At.IsZero() {
 		event.At = time.Now()
