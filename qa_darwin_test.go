@@ -38,6 +38,8 @@ func TestE2ETerminalFindAndPaneTitles(t *testing.T) {
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 
 	win.Press("CmdOrCtrl+T")
+	win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
+	win.Press("Enter")
 	win.Find(a11y.RoleTab, "zsh · "+filepath.Base(dir)).WaitState(a11y.Selected)
 	win.Press("CmdOrCtrl+D")
 	waitTerminalPanes(t, win, 2)

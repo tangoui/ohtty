@@ -103,6 +103,7 @@ type windowSettings struct {
 	Workspaces          map[int]workspaceSettings `json:"workspaces,omitempty"`
 	Appearance          string                    `json:"appearance,omitempty"`
 	TerminalFontSize    int                       `json:"terminalFontSize,omitempty"`
+	TerminalAppearance  terminalAppearance        `json:"terminalAppearance,omitzero"`
 }
 
 type workspaceSettings struct {

@@ -7,7 +7,6 @@ import (
 	"io"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +21,6 @@ import (
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/text"
-	"github.com/tangoui/tango/uihost"
 )
 
 type settingsSection struct {
@@ -33,6 +31,7 @@ type settingsSection struct {
 var settingsSections = []settingsSection{
 	{"通用", lucide.Settings2}, {"外观", lucide.Palette}, {"提醒", lucide.Bell},
 	{"钩子", lucide.Code}, {"快捷键", lucide.Keyboard}, {"主机", lucide.Server}, {"关于", lucide.Info},
+	{"AI 工具", lucide.Terminal},
 }
 
 func (w *Window) openSettingsSection(section string) {
@@ -275,6 +274,8 @@ func (w *Window) settingsContent(c *ui.Context) {
 		w.alertSettings(c)
 	case "钩子":
 		w.hookSettings(c)
+	case "AI 工具":
+		w.agentToolSettings(c)
 	case "快捷键":
 		shortcutSettings(c)
 	case "主机":
@@ -368,86 +369,7 @@ func (w *Window) terminalRecoverySettings(c *ui.Context) {
 }
 
 func (w *Window) appearanceSettings(c *ui.Context) {
-	appearance := w.appearanceSetting
-	size := strconv.Itoa(w.terminalFontSize())
-	settingsGroup(c, "主题与终端",
-		func() {
-			settingsRow(c, "颜色主题", "设置窗口的浅色和深色外观", func() {
-				if ui.Select(c, &appearance, []ui.Option{{Label: "跟随系统", Value: ""}, {Label: "浅色", Value: "light"}, {Label: "深色", Value: "dark"}}).
-					A11yLabel("颜色主题").Changed() {
-					w.setAppearance(appearance)
-				}
-			})
-		},
-		func() {
-			settingsRow(c, "终端字号", "调整终端等宽文本的大小", func() {
-				var options []ui.Option
-				for _, value := range []string{"11", "12", "13", "14", "16", "18"} {
-					options = append(options, ui.Option{Label: value + " px", Value: value})
-				}
-				if ui.Select(c, &size, options).A11yLabel("终端字号").Changed() && w.manager != nil {
-					w.manager.sidebar.TerminalFontSize, _ = strconv.Atoi(size)
-					w.persistSidebar()
-				}
-			})
-		},
-	)
-	prefs := w.sidebarPreferences()
-	mode, density, attentionCards := string(prefs.Mode), "standard", !prefs.PlainAttention
-	if prefs.Compact {
-		density = "compact"
-	}
-	settingsGroup(c, "侧栏",
-		func() {
-			settingsRow(c, "显示方式", "切换侧栏的紧凑列表或任务卡", func() {
-				options := []ui.Option{{Label: "紧凑列表", Value: string(sidebarList)}, {Label: "卡片", Value: string(sidebarCards)}}
-				if ui.Select(c, &mode, options).A11yLabel("侧栏显示方式").Changed() {
-					w.setSidebarMode(sidebarMode(mode))
-				}
-			})
-		},
-		func() {
-			settingsRow(c, "会话密度", "调整会话与标签行高", func() {
-				options := []ui.Option{{Label: "标准", Value: "standard"}, {Label: "紧凑", Value: "compact"}}
-				if ui.Select(c, &density, options).A11yLabel("侧栏会话密度").Changed() {
-					w.setSidebarDensity(density == "compact")
-				}
-			})
-		},
-		func() {
-			settingsRow(c, "待处理会话使用卡片", "在紧凑列表顶部显示提醒摘要", func() {
-				if ui.Switch(c, &attentionCards).A11yLabel("待处理会话使用卡片").Changed() {
-					w.setSidebarAttentionCards(attentionCards)
-				}
-			})
-		},
-	)
-}
-
-func (w *Window) setAppearance(appearance string) {
-	if w.manager == nil {
-		return
-	}
-	w.appearanceSetting = appearance
-	w.manager.sidebar.Appearance = appearance
-	w.persistSidebar()
-	w.manager.app.Post(func() {
-		if appearance == "" {
-			uihost.FollowSystemTheme(w.runner, true)
-			return
-		}
-		uihost.FollowSystemTheme(w.runner, false)
-		th := workspaceTheme(appearance == "dark", nil)
-		tuneWindowTheme(th)
-		w.runner.SetTheme(th)
-	})
-}
-
-func (w *Window) terminalFontSize() int {
-	if w.manager != nil && w.manager.sidebar.TerminalFontSize >= 11 && w.manager.sidebar.TerminalFontSize <= 18 {
-		return w.manager.sidebar.TerminalFontSize
-	}
-	return 13
+	w.drawAppearanceSettings(c)
 }
 
 func (w *Window) alertSettings(c *ui.Context) {

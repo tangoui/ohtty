@@ -20,17 +20,20 @@ const (
 type InspectionRequest struct {
 	GitIgnoreDirectories []string `json:",omitempty"`
 
-	Path, Previous []byte   `json:",omitempty"`
-	Name           []byte   `json:",omitempty"`
-	Query          string   `json:",omitempty"`
-	Root           string   `json:",omitempty"`
-	UseSessionDir  bool     `json:",omitempty"`
-	UsePinnedRoot  bool     `json:",omitempty"`
-	RespectIgnore  bool     `json:",omitempty"`
-	HideDotfiles   bool     `json:",omitempty"`
-	Diff           DiffKind `json:",omitempty"`
-	Commit         string   `json:",omitempty"`
-	Limit          int      `json:",omitempty"`
+	Path, Previous   []byte   `json:",omitempty"`
+	Name             []byte   `json:",omitempty"`
+	Query            string   `json:",omitempty"`
+	Root             string   `json:",omitempty"`
+	UseSessionDir    bool     `json:",omitempty"`
+	UsePinnedRoot    bool     `json:",omitempty"`
+	RespectIgnore    bool     `json:",omitempty"`
+	HideDotfiles     bool     `json:",omitempty"`
+	Diff             DiffKind `json:",omitempty"`
+	Commit           string   `json:",omitempty"`
+	Limit            int      `json:",omitempty"`
+	Offset           int      `json:",omitempty"`
+	HistoryHead      string   `json:",omitempty"`
+	IgnoreWhitespace bool     `json:",omitempty"`
 }
 
 type InspectionRoot struct {
@@ -38,8 +41,10 @@ type InspectionRoot struct {
 }
 
 type DirectoryEntry struct {
-	Name []byte
-	Dir  bool `json:",omitempty"`
+	Name           []byte
+	Dir            bool   `json:",omitempty"`
+	Size, Modified int64  `json:",omitempty"`
+	Permissions    uint32 `json:",omitempty"`
 }
 
 type Directory struct {
@@ -59,6 +64,7 @@ type GitChange struct {
 	Path, Previous  []byte
 	Index, Worktree string
 	Submodule       string `json:",omitempty"`
+	Added, Removed  int    `json:",omitempty"`
 }
 
 type GitStatus struct {
@@ -71,11 +77,19 @@ type GitStatus struct {
 type GitCommit struct {
 	ID, Subject, Author string
 	UnixTime            int64
+	Message             string `json:",omitempty"`
+}
+
+type GitHistory struct {
+	Head        string
+	More, Reset bool
+	Commits     []GitCommit
 }
 
 type GitDiff struct {
 	Patch, Before, After []byte
 	Binary, Truncated    bool
+	Added, Removed       int `json:",omitempty"`
 }
 
 type GitDiscovery struct {
@@ -84,10 +98,12 @@ type GitDiscovery struct {
 }
 type GitRepositoryEntry struct {
 	Path         []byte
+	Parent       []byte `json:",omitempty"`
 	Kind, Branch string
 	Changes      int
 }
 type InspectionResult struct {
+	SFTP         *SFTPStatus   `json:",omitempty"`
 	Repositories *GitDiscovery `json:",omitempty"`
 
 	Root      InspectionRoot
@@ -95,6 +111,8 @@ type InspectionResult struct {
 	File      *FilePreview      `json:",omitempty"`
 	Status    *GitStatus        `json:",omitempty"`
 	Commits   []GitCommit       `json:",omitempty"`
+	History   *GitHistory       `json:",omitempty"`
+	Commit    *GitCommit        `json:",omitempty"`
 	Changes   []GitChange       `json:",omitempty"`
 	Diff      *GitDiff          `json:",omitempty"`
 	Path      *ResolvedFilePath `json:",omitempty"`
@@ -119,6 +137,8 @@ type ResolvedFilePath struct {
 
 func InspectionCapability(op string) uint64 {
 	switch op {
+	case "remoteFileNavigate", "remoteFileTerminal", "remoteTransferClear":
+		return SFTPPolishV1
 	case "sshTool", "openRemoteTab", "remoteFileList", "remoteFileRead", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry":
 		return RemoteToolsV1
 	case "listDir", "readFile":

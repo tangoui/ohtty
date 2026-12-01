@@ -37,6 +37,8 @@ func TestE2ESessionLocalTabs(t *testing.T) {
 		first = raw[0].ID
 		if appearance == "light" {
 			win.Press("CmdOrCtrl+T")
+			win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
+			win.Press("Enter")
 			for deadline := time.Now().Add(5 * time.Second); len(current().Tabs) < 2; {
 				if time.Now().After(deadline) {
 					t.Fatal("⌘T did not create a tab")

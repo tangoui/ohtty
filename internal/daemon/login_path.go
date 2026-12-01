@@ -1,0 +1,62 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
+
+const loginPathTimeout = 20 * time.Second
+const loginPathTTL = time.Minute
+
+var cachedLoginPath struct {
+	sync.Mutex
+	shell, inherited, path string
+	expires                time.Time
+}
+
+func loginPath(shell string, refresh bool) (string, error) {
+	inherited := os.Getenv("PATH")
+	cachedLoginPath.Lock()
+	if !refresh && cachedLoginPath.shell == shell && cachedLoginPath.inherited == inherited && time.Now().Before(cachedLoginPath.expires) {
+		path := cachedLoginPath.path
+		cachedLoginPath.Unlock()
+		return path, nil
+	}
+	cachedLoginPath.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), loginPathTimeout)
+	defer cancel()
+	value, err := readLoginPath(ctx, shell)
+	if err != nil {
+		return "", err
+	}
+	cachedLoginPath.Lock()
+	cachedLoginPath.shell, cachedLoginPath.inherited, cachedLoginPath.path = shell, inherited, value
+	cachedLoginPath.expires = time.Now().Add(loginPathTTL)
+	cachedLoginPath.Unlock()
+	return value, nil
+}
+
+func readLoginPath(ctx context.Context, shell string) (string, error) {
+	const marker = "ohssh-login-path="
+	command := exec.CommandContext(ctx, shell, "-l", "-c", "printf '\\n"+marker+"%s\\n' \"$PATH\"")
+	command.WaitDelay = time.Second
+	data, err := command.Output()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", errors.New("检测登录 Shell 的 PATH 超时，请重试")
+	}
+	if err != nil {
+		return "", fmt.Errorf("读取登录 Shell 的 PATH 失败：%w", err)
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, marker); ok {
+			return value, nil
+		}
+	}
+	return "", errors.New("登录 Shell 未返回 PATH，请重试")
+}

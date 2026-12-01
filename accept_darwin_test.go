@@ -87,9 +87,11 @@ func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Clien
 	}
 	create := func(name string) {
 		button("＋ 新建会话").Click()
+		win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
+		win.Press("Enter")
 		win.FindRegexp(a11y.RoleButton, name).WaitState(a11y.Selected)
 		if win.Find(a11y.RoleDialog, "新建会话").Count() != 0 {
-			t.Fatal("quick create opened a dialog")
+			t.Fatal("picker stayed open after creating the session")
 		}
 	}
 	panes := func(n int) { waitTerminalPanes(t, win, n) }

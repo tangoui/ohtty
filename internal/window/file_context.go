@@ -140,6 +140,9 @@ func (w *Window) fileTreeMenu(key string, directory bool, base []ui.MenuItem) []
 			items = append(items, ui.MenuItem{Key: "collapse", Label: "折叠文件夹", Icon: lucide.FolderClosed})
 		}
 	} else {
+		if w.client != nil && w.client.Welcome.Capabilities&ipc.GitPolishV1 != 0 {
+			items = append(items, ui.MenuItem{Key: "file-git-history", Label: "查看文件历史", Icon: lucide.History})
+		}
 		switch strings.ToLower(filepath.Ext(key)) {
 		case ".md", ".markdown":
 			items = append(items, ui.MenuItem{Key: "markdown", Label: "打开 Markdown 预览", Icon: lucide.BookOpen})
@@ -201,6 +204,8 @@ func (w *Window) fileTreeMenuAction(action, key string, directory bool) {
 	case "markdown":
 		w.previewFileItem(key)
 		f.markdown = true
+	case "file-git-history":
+		w.startFileGitHistory([]byte(key), false)
 	default:
 		w.fileContextAction(action, key, nil)
 	}
@@ -216,12 +221,19 @@ func (w *Window) gitContextMenu(c *ui.Context, row *ui.Box, selected gitSelectio
 	if w.isRemoteInspectionTab() {
 		items = slices.DeleteFunc(items, func(item ui.MenuItem) bool { return item.Key != "diff" })
 	}
+	if w.client != nil && w.client.Welcome.Capabilities&ipc.GitPolishV1 != 0 {
+		items = append(items, ui.MenuItem{Key: "file-git-history", Label: "查看文件历史", Icon: lucide.History})
+	}
 	if w.client == nil || w.client.Welcome.Capabilities&ipc.FileActionsV1 == 0 {
 		for i := range items {
 			items[i].Disabled = items[i].Key != "diff"
 		}
 	}
 	ui.ContextMenuAtWith(c, row.ID(), point, items, func(action string) {
+		if action == "file-git-history" {
+			w.startFileGitHistory(selected.Path, true)
+			return
+		}
 		w.fileContextAction(action, string(selected.Path), &selected)
 	}, ui.ContextMenuOptions{Width: 250, NoAutoSelect: true})
 }

@@ -22,6 +22,7 @@ type gitRepository struct {
 	remotePreview           func(string) (gitDiffSide, error)
 	executable, dir, prefix string
 	exists                  bool
+	legacyRemote            bool
 	config                  []string
 }
 

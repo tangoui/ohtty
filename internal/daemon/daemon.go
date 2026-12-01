@@ -30,13 +30,15 @@ type Process interface {
 }
 
 type Daemon struct {
+	toolPreviews      map[string]toolPreview
 	mu                sync.Mutex
 	state             model.State
 	store             *store.Store
 	start             func(pty.Options) (Process, error)
 	terminals         map[string]*terminal
 	conns             map[net.Conn]struct{}
-	peers             map[*ipc.Peer]struct{}
+	peers             map[*ipc.Peer]uint64
+	chatJournal       *store.ChatJournal
 	listener          net.Listener
 	instance          string
 	eventSeq          atomic.Uint64
@@ -72,7 +74,9 @@ func OpenHosted(db *store.Store, profile ipc.Profile) (*Daemon, error) {
 	if err := savePolicy(profile, d.state.Settings, d.state.Settings.DisableHistory); err != nil {
 		return nil, err
 	}
+	d.reconcileChatHandoffs()
 	d.recoverTerminals()
+	go d.chatAttentionLoop()
 	agenthook.DrainPending(profile, func(request ipc.Control) {
 		_ = d.receiveHook(request.SessionID, request.PaneID, request.Hook)
 	})
@@ -93,8 +97,9 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 	}
 	return &Daemon{
 		state: state, store: db, start: start, instance: rand.Text(),
-		terminals: make(map[string]*terminal), conns: make(map[net.Conn]struct{}), peers: make(map[*ipc.Peer]struct{}),
-		stopping: make(chan struct{}), done: make(chan struct{}), changes: make(chan struct{}, 1),
+		terminals: make(map[string]*terminal), conns: make(map[net.Conn]struct{}), peers: make(map[*ipc.Peer]uint64),
+		chatJournal: store.NewChatJournal(db.Directory()),
+		stopping:    make(chan struct{}), done: make(chan struct{}), changes: make(chan struct{}, 1),
 		attentionWatchers: make(map[*ipc.Peer]uint64), attentionFocus: make(map[streamKey]string), deliveryWake: make(chan struct{}, 1),
 		inspectSlots: make(chan struct{}, 4),
 		gitWatchers:  make(map[*ipc.Peer]struct{}), gitVersions: make(map[string]uint64),
@@ -168,7 +173,7 @@ func (d *Daemon) handle(conn net.Conn) {
 	p := ipc.NewPeer(conn)
 	streams := make(map[uint64]*terminal)
 	d.mu.Lock()
-	d.peers[p] = struct{}{}
+	d.peers[p] = welcome.Capabilities
 	d.mu.Unlock()
 	defer func() {
 		p.Close()
@@ -223,7 +228,7 @@ func (d *Daemon) handle(conn net.Conn) {
 					}
 					cancel()
 				}
-				frames, err := ipc.InspectionFrames(f.ID, res)
+				frames, err := ipc.InspectionFrames(f.ID, chatProjection(res, welcome.Capabilities))
 				if err != nil {
 					frames = []ipc.Frame{ipc.Marshal(ipc.Response, f.ID, 0, 0, fail(err))}
 				}
@@ -232,7 +237,7 @@ func (d *Daemon) handle(conn net.Conn) {
 				}
 				continue
 			}
-			result := d.control(p, streams, welcome.Capabilities, request)
+			result := chatProjection(d.control(p, streams, welcome.Capabilities, request), welcome.Capabilities)
 			if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, result)) {
 				return
 			}
@@ -255,11 +260,77 @@ func (d *Daemon) handle(conn net.Conn) {
 }
 
 func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64, r ipc.Control) ipc.Result {
+	if r.Command.Kind == model.ToolOperation {
+		return fail(ipc.ErrProtocol)
+	}
+	if r.Command.Kind == model.AgentTool && caps&ipc.AgentToolsV1 == 0 {
+		return fail(ipc.ErrProtocol)
+	}
 	switch r.Op {
+	case "remoteAgentInventory", "remoteToolPreview", "remoteAgentTerminal":
+		if caps&ipc.AgentToolsV1 == 0 || caps&ipc.RemoteToolsV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		if r.Op == "remoteAgentInventory" {
+			return d.remoteAgents(r)
+		}
+		if r.Op == "remoteAgentTerminal" {
+			return d.remoteAgentTerminal(r)
+		}
+		return d.previewRemoteTool(r)
 	case "sshForwardStart", "sshForwardPause", "sshForwardStop", "sshForwardList":
 		return d.sshForwardControl(r)
+	case "chatWake":
+		if caps&ipc.ChatV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.wakeChat(r)
+	case "chatDraft":
+		if caps&ipc.ChatV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.saveChatDraft(r.Chat)
+	case "chatFork":
+		if caps&ipc.ChatV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.forkChat(r)
+	case "terminalToChat", "chatToTerminal":
+		if caps&ipc.ChatV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		if r.Op == "terminalToChat" {
+			return d.terminalToChat(r)
+		}
+		return d.chatToTerminal(r)
 	case "sshStatus", "sshAnswer", "sshRetry", "importSSH", "listSSHKnown", "removeSSHKnown":
 		return d.sshControl(r)
+	case "chatCreate":
+		if caps&ipc.ChatV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.createChat(r)
+	case "chatHistory", "chatSend", "chatAnswer", "chatInterrupt":
+		if caps&ipc.ChatV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.chatOperation(r)
+	case "toolPreview", "toolStart", "toolPath":
+		if caps&ipc.AgentToolsV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		if r.Op == "toolPreview" {
+			return d.previewTool(r)
+		}
+		if r.Op == "toolPath" {
+			return d.selectToolPath(r.ToolRequest)
+		}
+		return d.startTool(r)
+	case "agentInventory":
+		if caps&ipc.AgentToolsV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.agentInventory(r)
 	case "clearHistory":
 		return fail(d.clearTerminalHistory())
 	case "gitWatch":
@@ -283,7 +354,7 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		return d.attentionControl(p, streams, r)
 	case "list":
 		state := d.State()
-		return ipc.Result{State: &state}
+		return chatProjection(ipc.Result{State: &state}, caps)
 	case "clearTerminal", "resetTerminal":
 		if caps&ipc.TerminalDisplayV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -333,7 +404,7 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		}
 		return ipc.Result{}
 	default:
-		return d.mutate(r)
+		return chatProjection(d.mutateForPeer(r, "", caps&ipc.ChatV1 == 0), caps)
 	}
 }
 
@@ -349,6 +420,10 @@ func (d *Daemon) mutate(r ipc.Control) ipc.Result {
 }
 
 func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
+	return d.mutateForPeer(r, directory, false)
+}
+
+func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc.Result {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	select {
@@ -361,9 +436,15 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 	}
 	next := d.state.Clone()
 	session := next.Session(r.SessionID)
+	if legacy {
+		if err := protectHiddenChat(session, r); err != nil {
+			return fail(err)
+		}
+	}
 	var added, removed *terminal
 	var closing, duplicated []*terminal
 	var closedPaneIDs []string
+	var closedChats []model.Conversation
 	result := ipc.Result{SessionID: r.SessionID, PaneID: r.PaneID, TabID: r.TabID}
 	var err error
 	switch r.Op {
@@ -495,6 +576,13 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 			if tab == nil {
 				return fail(errors.New("tab no longer exists"))
 			}
+			chat, err := markChatClosed(&next, tab)
+			if err != nil {
+				return fail(err)
+			}
+			if chat.ID != "" {
+				closedChats = append(closedChats, chat)
+			}
 			for _, pane := range tab.Panes {
 				closedPaneIDs = append(closedPaneIDs, pane.ID)
 				if next.Attention.Forget(pane.ID) {
@@ -557,6 +645,15 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
 		}
+		for _, tab := range session.Tabs {
+			chat, err := markChatClosed(&next, &tab)
+			if err != nil {
+				return fail(err)
+			}
+			if chat.ID != "" {
+				closedChats = append(closedChats, chat)
+			}
+		}
 		for _, pane := range session.AllPanes() {
 			closedPaneIDs = append(closedPaneIDs, pane.ID)
 			if next.Attention.Forget(pane.ID) {
@@ -571,13 +668,19 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
 		}
-		if directory == "" {
-			directory = session.Dir
-		}
 		var pane model.Pane
 		if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
-			pane, added, err = d.launchSSH(next, session.ID, tab.HostID, session.Pane(r.PaneID).CurrentDir, "", false)
+			if directory == "" {
+				directory = session.Pane(r.PaneID).CurrentDir
+			}
+			pane, added, err = d.launchSSH(next, session.ID, tab.HostID, directory, "", false)
 		} else {
+			if r.TabKind == model.SSHTab {
+				return fail(errors.New("SSH 分屏已关闭"))
+			}
+			if directory == "" {
+				directory = session.Dir
+			}
 			pane, added, err = d.newPane(session.ID, directory, model.Command{Kind: model.Shell}, rand.Text(), "")
 		}
 		if err == nil {
@@ -615,6 +718,9 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 		if pane == nil || pane.Status == model.Running {
 			return fail(errors.New("terminal cannot be restarted"))
 		}
+		if pane.Command.Kind == model.ToolOperation {
+			return fail(errors.New("请重新预览并确认工具操作"))
+		}
 		interruptedAt := pane.InterruptedAt
 		name := pane.Name
 		wasInterrupted := pane.Status == model.Interrupted
@@ -626,6 +732,8 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 		}
 		if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
 			*pane, added, err = d.launchSSH(next, session.ID, tab.HostID, pane.CurrentDir, r.PaneID, true)
+		} else if pane.ConversationID != "" {
+			*pane, added, err = d.startConversationPane(*session, *pane, wasInterrupted && d.hosted)
 		} else {
 			*pane, added, err = d.startPane(session.ID, dir, pane.Command, r.PaneID, pane.AgentID, session.Name, wasInterrupted && d.hosted, "")
 		}
@@ -639,6 +747,8 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 		removed = d.terminals[r.PaneID]
 	case "settings":
 		next.Settings = r.Settings
+		next.Settings.AgentChoices = d.state.Settings.AgentChoices
+		next.Settings.AgentPaths = d.state.Settings.AgentPaths
 		next.Settings.HistoryEpoch = d.state.Settings.HistoryEpoch
 		if d.hosted && r.Settings.DisableHistory != d.state.Settings.DisableHistory {
 			next.Settings.HistoryEpoch++
@@ -650,6 +760,18 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 		return fail(fmt.Errorf("unknown operation %q", r.Op))
 	}
 	if err == nil {
+		if r.RememberAgent && (r.Op == "create" || r.Op == "createTab") {
+			if created := next.Session(result.SessionID); created != nil && (r.Command.Kind == model.Shell || r.Command.Kind == model.AgentTool) {
+				choice := model.AgentLaunchChoice{AgentID: r.Command.AgentName, Surface: "terminal", Model: r.Command.Model, Effort: r.Command.Effort}
+				if r.Command.Kind == model.Shell {
+					choice.AgentID = "shell"
+				}
+				if next.Settings.AgentChoices == nil {
+					next.Settings.AgentChoices = make(map[string]model.AgentLaunchChoice)
+				}
+				next.Settings.AgentChoices[created.HostID] = choice
+			}
+		}
 		err = d.save(next)
 	}
 	if err != nil {
@@ -668,6 +790,9 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 	}
 	if r.Op == "closePane" {
 		d.removeTerminalFiles(r.PaneID)
+	}
+	for _, conversation := range closedChats {
+		go d.stopClosedChat(conversation)
 	}
 	for _, terminal := range closing {
 		d.dropPaneFocus(terminal.paneID)
@@ -712,9 +837,7 @@ func (d *Daemon) saveState(next model.State) error {
 	default:
 	}
 	frame.Sequence = d.eventSeq.Add(1)
-	for p := range d.peers {
-		p.Send(frame)
-	}
+	d.broadcastStateLocked(next, frame)
 	if attentionChanged {
 		attention := ipc.Marshal(ipc.Attention, 0, 0, next.Attention.Sequence, next.Attention)
 		for p := range d.attentionWatchers {

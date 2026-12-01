@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohssh/internal/agent"
+
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/ohssh/internal/shellintegration"
@@ -63,10 +65,15 @@ func (d *Daemon) newPane(sessionID, dir string, command model.Command, id, agent
 }
 
 func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, agentID, sessionName string, restore bool, pending string) (model.Pane, *terminal, error) {
-	options, title, err := commandOptions(dir, command)
+	options, title, err := commandOptionsWithPath(dir, command, d.state.Settings.AgentPaths[command.AgentName])
 	if err != nil {
 		return model.Pane{}, nil, err
 	}
+	return d.startPreparedPane(sessionID, command, id, agentID, sessionName, restore, pending, options, title)
+}
+
+func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, agentID, sessionName string, restore bool, pending string, options pty.Options, title string, writerLock ...string) (model.Pane, *terminal, error) {
+	dir := options.Dir
 	if id == "" {
 		id = rand.Text()
 	}
@@ -86,14 +93,14 @@ func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, age
 		}
 	}
 	if validAgentID(agentID) {
-		switch command.Kind {
+		switch command.AgentKind() {
 		case model.Claude:
 			options.Args = append(options.Args, "--resume", agentID)
 		case model.Codex:
 			options.Args = append(options.Args, "resume", agentID)
 		}
 	} else if restore {
-		switch command.Kind {
+		switch command.AgentKind() {
 		case model.Claude:
 			options.Args = append(options.Args, "--continue")
 		case model.Codex:
@@ -101,6 +108,9 @@ func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, age
 		}
 	}
 	pane := model.Pane{ID: id, Command: command, Status: model.Running, LastCommand: title, AgentID: agentID, CurrentDir: dir, LastActivity: time.Now()}
+	if provider := command.AgentKind(); provider == model.Claude || provider == model.Codex {
+		pane.AgentProfile, _ = chatIdentity(agent.ID(provider))
+	}
 	if d.hosted {
 		if sessionName == "" {
 			if session := d.state.Session(sessionID); session != nil {
@@ -109,13 +119,16 @@ func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, age
 				sessionName = filepath.Base(dir)
 			}
 		}
-		term, _, err := launchPTYHost(d.profile, id, sessionName, hostConfig{Session: sessionID, Instance: instance,
-			Token: rand.Text() + rand.Text(), Options: options, RestoreHistory: restore})
+		config := hostConfig{Session: sessionID, Instance: instance, Token: rand.Text() + rand.Text(), Options: options, RestoreHistory: restore}
+		if len(writerLock) > 0 {
+			config.WriterLock = writerLock[0]
+		}
+		term, _, err := launchPTYHost(d.profile, id, sessionName, config)
 		if err != nil {
 			return model.Pane{}, nil, err
 		}
-		term.agentKind = command.Kind
-		term.fallbackOnExit = restore && (command.Kind == model.Claude || command.Kind == model.Codex)
+		term.agentKind = command.AgentKind()
+		term.fallbackOnExit = restore && (term.agentKind == model.Claude || term.agentKind == model.Codex)
 		if command.Kind == model.Custom {
 			term.agentKind = commandAgent(command.Text)
 		}
@@ -127,7 +140,7 @@ func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, age
 	}
 	term := newTerminal(process, d.handleTerminalEvents)
 	term.paneID, term.sessionID, term.instance, term.cwd = id, sessionID, instance, dir
-	term.agentKind = command.Kind
+	term.agentKind = command.AgentKind()
 	if command.Kind == model.Custom {
 		term.agentKind = commandAgent(command.Text)
 	}
@@ -151,6 +164,10 @@ func validAgentID(id string) bool {
 }
 
 func commandOptions(dir string, command model.Command) (pty.Options, string, error) {
+	return commandOptionsWithPath(dir, command, "")
+}
+
+func commandOptionsWithPath(dir string, command model.Command, preferred string) (pty.Options, string, error) {
 	if !command.Valid() {
 		return pty.Options{}, "", errors.New("choose an initial command")
 	}
@@ -165,11 +182,43 @@ func commandOptions(dir string, command model.Command) (pty.Options, string, err
 		}
 		opts.Args = []string{shell, "-l", "-c", command.Text}
 		return opts, command.Text, nil
+	case model.AgentTool:
+		host := agentHost()
+		inventory, err := agent.Probe(context.Background(), host, command.AgentName)
+		if err != nil {
+			return pty.Options{}, "", err
+		}
+		if (inventory.Selected().Path == "" || preferred != "" && preferred != inventory.GUI.Path) && runtime.GOOS != "windows" {
+			host.LoginPath, err = loginPath(shell, false)
+			if err != nil {
+				return pty.Options{}, "", err
+			}
+			inventory, err = agent.Probe(context.Background(), host, command.AgentName)
+			if err != nil {
+				return pty.Options{}, "", err
+			}
+		}
+		if preferred != "" && preferred != inventory.GUI.Path && preferred != inventory.Login.Path {
+			return pty.Options{}, "", errors.New("所选 CLI 路径已变化，请在 AI 工具中重新检测")
+		}
+		inventory.Preferred = preferred
+		if inventory.Selected().Path == "" {
+			return pty.Options{}, "", fmt.Errorf("%s 未安装或未加入 PATH", inventory.Tool.Name)
+		}
+		spec, err := agent.TerminalLaunch(inventory.Selected(), agent.LaunchOptions{Directory: dir, Model: command.Model, Effort: command.Effort})
+		if err != nil {
+			return pty.Options{}, "", err
+		}
+		opts.Path, opts.Args, opts.Env = spec.Path, spec.Args, spec.Env
+		return opts, inventory.Tool.Program, nil
 	case model.Claude, model.Codex:
 		name := string(command.Kind)
 		binary, err := exec.LookPath(name)
 		if err != nil && runtime.GOOS != "windows" {
-			path := loginPath(shell)
+			path, probeErr := loginPath(shell, false)
+			if probeErr != nil {
+				return pty.Options{}, "", probeErr
+			}
 			for _, dir := range filepath.SplitList(path) {
 				if !filepath.IsAbs(dir) {
 					continue
@@ -193,18 +242,6 @@ func commandOptions(dir string, command model.Command) (pty.Options, string, err
 	}
 }
 
-func loginPath(shell string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	const marker = "ohssh-login-path="
-	b, err := exec.CommandContext(ctx, shell, "-l", "-c", "printf '\\n"+marker+"%s\\n' \"$PATH\"").Output()
-	if err != nil {
-		return ""
-	}
-	for line := range strings.SplitSeq(string(b), "\n") {
-		if strings.HasPrefix(line, marker) {
-			return strings.TrimPrefix(line, marker)
-		}
-	}
-	return ""
+func agentHost() agent.Host {
+	return agent.Host{GOOS: runtime.GOOS, GUIPath: os.Getenv("PATH"), PathExt: os.Getenv("PATHEXT")}
 }

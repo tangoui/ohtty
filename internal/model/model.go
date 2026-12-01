@@ -3,10 +3,13 @@ package model
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tangoui/ohssh/internal/agent"
 )
 
 type Direction string
@@ -19,10 +22,12 @@ const (
 type CommandKind string
 
 const (
-	Shell  CommandKind = "shell"
-	Claude CommandKind = "claude"
-	Codex  CommandKind = "codex"
-	Custom CommandKind = "custom"
+	Shell         CommandKind = "shell"
+	Claude        CommandKind = "claude"
+	Codex         CommandKind = "codex"
+	Custom        CommandKind = "custom"
+	AgentTool     CommandKind = "agent"
+	ToolOperation CommandKind = "tool-operation"
 )
 
 type Status string
@@ -34,8 +39,12 @@ const (
 )
 
 type Command struct {
-	Kind CommandKind `json:"kind"`
-	Text string      `json:"text,omitempty"`
+	Kind        CommandKind `json:"kind"`
+	Text        string      `json:"text,omitempty"`
+	AgentName   agent.ID    `json:"agentName,omitempty"`
+	Model       string      `json:"model,omitempty"`
+	Effort      string      `json:"effort,omitempty"`
+	OperationID string      `json:"operationId,omitempty"`
 }
 
 func (c Command) Valid() bool {
@@ -44,12 +53,30 @@ func (c Command) Valid() bool {
 		return c.Text == ""
 	case Custom:
 		return strings.TrimSpace(c.Text) != ""
+	case AgentTool:
+		_, ok := agent.Lookup(c.AgentName)
+		return ok && c.Text == ""
+	case ToolOperation:
+		_, ok := agent.Lookup(c.AgentName)
+		return ok && c.OperationID != "" && c.Text != ""
 	default:
 		return false
 	}
 }
 
+func (c Command) AgentKind() CommandKind {
+	if c.Kind != AgentTool {
+		return c.Kind
+	}
+	if c.AgentName == "claude-agent-teams" {
+		return Claude
+	}
+	return CommandKind(c.AgentName)
+}
+
 type Pane struct {
+	AgentProfile     string      `json:"agentProfile,omitempty"`
+	ConversationID   string      `json:"conversationId,omitempty"`
 	ID               string      `json:"id"`
 	Name             string      `json:"name,omitempty"`
 	Command          Command     `json:"command"`
@@ -92,24 +119,34 @@ type Session struct {
 }
 
 type Settings struct {
-	DisableHistory  bool                 `json:"disableTerminalHistory,omitempty"`
-	RestoreCommands string               `json:"restoreCommands,omitempty"`
-	ExcludeRestore  []string             `json:"excludeRestore,omitempty"`
-	HistoryEpoch    uint64               `json:"terminalHistoryEpoch,omitempty"`
-	StartAtLogin    bool                 `json:"startAtLogin"`
-	Notifications   NotificationSettings `json:"notifications,omitzero"`
-	Recents         []string             `json:"recentDirectories,omitempty"`
-	DefaultDir      string               `json:"defaultDirectory,omitempty"`
+	AgentPaths      map[agent.ID]string          `json:"agentPaths,omitempty"`
+	AgentChoices    map[string]AgentLaunchChoice `json:"agentChoices,omitempty"`
+	DisableHistory  bool                         `json:"disableTerminalHistory,omitempty"`
+	RestoreCommands string                       `json:"restoreCommands,omitempty"`
+	ExcludeRestore  []string                     `json:"excludeRestore,omitempty"`
+	HistoryEpoch    uint64                       `json:"terminalHistoryEpoch,omitempty"`
+	StartAtLogin    bool                         `json:"startAtLogin"`
+	Notifications   NotificationSettings         `json:"notifications,omitzero"`
+	Recents         []string                     `json:"recentDirectories,omitempty"`
+	DefaultDir      string                       `json:"defaultDirectory,omitempty"`
+}
+
+type AgentLaunchChoice struct {
+	AgentID agent.ID `json:"agentId"`
+	Surface string   `json:"surface"`
+	Model   string   `json:"model,omitempty"`
+	Effort  string   `json:"effort,omitempty"`
 }
 
 type State struct {
-	SSHHosts      []SSHHost `json:"sshHosts,omitempty"`
-	SchemaVersion int       `json:"schemaVersion"`
-	Revision      uint64    `json:"revision"`
-	Settings      Settings  `json:"settings"`
-	Sessions      []Session `json:"sessions"`
-	Groups        []Group   `json:"groups,omitempty"`
-	Attention     Attention `json:"attention,omitzero"`
+	SSHHosts      []SSHHost               `json:"sshHosts,omitempty"`
+	SchemaVersion int                     `json:"schemaVersion"`
+	Revision      uint64                  `json:"revision"`
+	Settings      Settings                `json:"settings"`
+	Sessions      []Session               `json:"sessions"`
+	Groups        []Group                 `json:"groups,omitempty"`
+	Attention     Attention               `json:"attention,omitzero"`
+	Conversations map[string]Conversation `json:"conversations,omitempty"`
 }
 
 func NewState() State {
@@ -121,7 +158,10 @@ func (s State) Clone() State {
 	for i := range s.SSHHosts {
 		s.SSHHosts[i].ForwardRules = slices.Clone(s.SSHHosts[i].ForwardRules)
 	}
+	s.Conversations = maps.Clone(s.Conversations)
 	s.Attention = s.Attention.Clone()
+	s.Settings.AgentChoices = maps.Clone(s.Settings.AgentChoices)
+	s.Settings.AgentPaths = maps.Clone(s.Settings.AgentPaths)
 	s.Settings.Notifications = s.Settings.Notifications.clone()
 	s.Settings.Recents = slices.Clone(s.Settings.Recents)
 	s.Settings.ExcludeRestore = slices.Clone(s.Settings.ExcludeRestore)
@@ -208,6 +248,9 @@ func (s State) Validate() error {
 	if s.SchemaVersion != 1 {
 		return fmt.Errorf("unsupported state schema %d", s.SchemaVersion)
 	}
+	if err := s.validateConversations(); err != nil {
+		return err
+	}
 	ids := make(map[string]bool)
 	for _, host := range s.SSHHosts {
 		if !addID(ids, host.ID) || host.Validate() != nil || host.JumpID != "" && s.SSHHost(host.JumpID) == nil {
@@ -240,6 +283,13 @@ func (s State) Validate() error {
 				return errors.New("SSH tab has no host")
 			}
 			if !tab.IsTerminal() {
+				if tab.Kind == ChatTab {
+					conversation, exists := s.Conversations[tab.ConversationID]
+					if !exists || conversation.Key.HostID != session.HostID || tab.Root != nil || len(tab.Panes) != 0 {
+						return fmt.Errorf("invalid chat tab %q", tab.ID)
+					}
+					continue
+				}
 				local := tab.HostID == "" && (tab.Kind == FilesTab || tab.Kind == GitTab) && filepath.IsAbs(tab.Directory)
 				remote := tab.HostID != "" && (tab.Kind == SFTPTab || tab.Kind == GitTab) && strings.HasPrefix(tab.Directory, "/")
 				if !local && !remote || tab.Root != nil || len(tab.Panes) != 0 {

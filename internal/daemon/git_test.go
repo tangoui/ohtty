@@ -61,6 +61,67 @@ func TestGitPorcelain(t *testing.T) {
 	}
 }
 
+func TestGitHistoryPaginationTracksHeadAndPath(t *testing.T) {
+	dir := gitFixture(t)
+	for _, update := range []struct{ path, data, subject string }{
+		{"file.txt", "first\n", "First"}, {"other.txt", "other\n", "Other"}, {"file.txt", "first\nsecond\n", "Second"},
+	} {
+		fixtureFile(t, dir, update.path, update.data)
+		fixtureGit(t, dir, "add", ".")
+		fixtureGit(t, dir, "commit", "-m", update.subject, "-m", "Message body")
+	}
+	repo, err := openGit(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ipc.InspectionRequest{Path: []byte("file.txt"), Limit: 1}
+	first, err := repo.history(t.Context(), request)
+	if err != nil || len(first.Commits) != 1 || first.Commits[0].Subject != "Second" || !first.More || first.Head == "" {
+		t.Fatalf("first page = %+v, %v", first, err)
+	}
+	request.Offset, request.HistoryHead = 1, first.Head
+	next, err := repo.history(t.Context(), request)
+	if err != nil || len(next.Commits) != 1 || next.Commits[0].Subject != "First" || next.More {
+		t.Fatalf("second page = %+v, %v", next, err)
+	}
+	detail, changes, err := repo.commitDetail(t.Context(), first.Commits[0].ID)
+	if err != nil || detail.Message != "Second\n\nMessage body" || len(changes) != 1 || changes[0].Added != 1 || changes[0].Removed != 0 {
+		t.Fatalf("commit detail = %+v, %+v, %v", detail, changes, err)
+	}
+	fixtureGit(t, dir, "commit", "--allow-empty", "-m", "New HEAD")
+	changed, err := repo.history(t.Context(), request)
+	if err != nil || !changed.Reset || changed.Head == first.Head || len(changed.Commits) != 1 || changed.Commits[0].Subject != "Second" {
+		t.Fatalf("history after HEAD changed = %+v, %v", changed, err)
+	}
+}
+
+func TestGitDiffIgnoreWhitespace(t *testing.T) {
+	dir := gitFixture(t)
+	fixtureFile(t, dir, "file", "line one\n")
+	fixtureGit(t, dir, "add", ".")
+	fixtureGit(t, dir, "commit", "-m", "Initial")
+	fixtureFile(t, dir, "file", "  line   one\n")
+	repo, err := openGit(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	request := ipc.InspectionRequest{Diff: ipc.WorktreeDiff, Path: []byte("file")}
+	plain, err := repo.diff(t.Context(), root, request)
+	if err != nil || plain.Added != 1 || plain.Removed != 1 {
+		t.Fatalf("normal diff = %+v, %v", plain, err)
+	}
+	request.IgnoreWhitespace = true
+	ignored, err := repo.diff(t.Context(), root, request)
+	if err != nil || len(ignored.Patch) != 0 || ignored.Added != 0 || ignored.Removed != 0 {
+		t.Fatalf("whitespace-only diff = %+v, %v", ignored, err)
+	}
+}
+
 func TestGitReadOnlyViews(t *testing.T) {
 	ctx := t.Context()
 	dir := gitFixture(t)

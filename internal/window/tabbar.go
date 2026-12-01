@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
@@ -32,6 +33,10 @@ type tabBounds struct {
 }
 
 func (w *Window) tabbar(c *ui.Context) *model.Session {
+	if w.tabRenamePending.TabID != "" && w.client != nil && !w.busy {
+		w.call(w.tabRenamePending, nil)
+		w.tabRenamePending = ipc.Control{}
+	}
 	var bounds []tabBounds
 	var session *model.Session
 	ui.Row(c, func() {
@@ -48,16 +53,24 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 			}
 			toolButton(c, icon.PanelLeft, "展开侧栏", false, w.toggleSidebar)
 		}
-		tabs := ui.ScrollH(c, func() {
-			ui.Row(c, func() {
-				for _, id := range slices.Clone(w.tabs.ids) {
-					if tab := session.Tab(id); tab != nil {
-						ui.Key(c, id, func() { bounds = append(bounds, w.drawTab(c, *session, *tab, titles[id])) })
+		var tabs *ui.ScrollBox
+		inset := titleControlBottomInset()
+		ui.ConfigProvider(c).Components(theme.Components{Scrollbar: theme.ScrollbarToken{
+			TrackInset: 1, Thickness: 3, ThumbRadius: 1.5,
+		}}).Body(func() {
+			tabs = ui.ScrollH(c, func() {
+				ui.Row(c, func() {
+					for _, id := range slices.Clone(w.tabs.ids) {
+						if tab := session.Tab(id); tab != nil {
+							ui.Key(c, id, func() { bounds = append(bounds, w.drawTab(c, *session, *tab, titles[id])) })
+						}
 					}
-				}
-			}, layout.H(32), layout.Middle(), layout.Gap(3))
-		}, layout.Fill(), layout.H(32), layout.MinW(0))
+				}, layout.H(workspaceTitleHeight-inset), layout.Middle(), layout.Gap(3))
+			}, layout.Fill(), layout.H(workspaceTitleHeight), layout.MinW(0),
+				layout.Self(layout.AlignStart), layout.Margin(geom.Insets{Bottom: -inset}))
+		})
 		tabs.Semantics(a11y.RoleTabList, "会话标签")
+		w.wheelTabs(c, tabs)
 		w.scrollActiveTab(tabs, bounds)
 		w.finishTabDrag(c, tabs, bounds)
 		w.tabOverflow(c)
@@ -101,6 +114,15 @@ func (w *Window) tabTitle(s model.Session, tab model.Tab) string {
 		return name
 	case model.SFTPTab:
 		return "远程文件 · " + inspectLabel(tab.Directory)
+	case model.ChatTab:
+		conversation := w.state.Conversations[tab.ConversationID]
+		if conversation.Title != "" {
+			return conversation.Title
+		}
+		if chat := w.chats[tab.ConversationID]; chat != nil && chat.title != "" {
+			return chat.title
+		}
+		return "新对话"
 	case model.FilesTab:
 		name := filepath.Base(tab.Directory)
 		if homePath(w.home, tab.Directory) == "~" {
@@ -129,6 +151,8 @@ func tabKindIcon(kind model.TabKind) *icon.Icon {
 	switch kind {
 	case model.SSHTab:
 		return lucide.Server
+	case model.ChatTab:
+		return lucide.MessageCircle
 	case model.FilesTab, model.SFTPTab:
 		return lucide.Folder
 	case model.GitTab:
@@ -148,6 +172,9 @@ func (w *Window) tabTitles(session model.Session) map[string]string {
 	next := make(map[string]int)
 	for _, tab := range session.Tabs {
 		base := titles[tab.ID]
+		if tab.Kind == model.ChatTab && tab.Name == "" && base == "新对话" {
+			continue
+		}
 		if next[base] == 0 {
 			next[base] = 2
 			continue
@@ -167,7 +194,11 @@ func (w *Window) tabTitles(session model.Session) map[string]string {
 func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title string) tabBounds {
 	state := w.sessionAppearance(model.Session{Panes: entry.Panes})
 	id := entry.ID
-	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(26), layout.MinW(72), layout.MaxW(164), layout.Shrink(0), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
+	editing := w.renameTabID == id
+	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.MinW(72), layout.MaxW(164), layout.Shrink(0), layout.Middle(), layout.Gap(6))
+	if !editing {
+		tab.Style(layout.PadVH(0, 10))
+	}
 	tab.Semantics(a11y.RoleTab, title).A11yState(a11y.Selectable)
 	tab.A11y(func(node *a11y.Node) {
 		if entry.Kind == model.SSHTab {
@@ -186,7 +217,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 	interaction := tab.Focusable(input.CursorPointer)
 	bounds := tab.Rect()
 	pointer, _ := c.Pointer()
-	if interaction.PressedNow {
+	if !editing && interaction.PressedNow {
 		w.tabDrag = tabDrag{id: id, start: pointer}
 	}
 	if w.tabDrag.id == id && c.Dragging(tab.ID()) && math.Abs(float64(pointer.X-w.tabDrag.start.X)) > ui.DragSlop {
@@ -194,36 +225,26 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 	}
 	close := false
 	tab.Body(func() {
+		if editing {
+			w.tabRenameInput(c, s, entry, title)
+			return
+		}
 		ui.Icon(c, tabKindIcon(entry.Kind)).Size(14).Color(c.Theme.TextSecondary)
-		if w.renameTabID == id {
-			field := ui.Input(c, &w.renameTabName).A11yLabel("标签页名称").Layout(layout.Fill(), layout.MinW(0))
-			if w.renameTabFocus {
-				field.Focus()
-				w.renameTabFocus = false
-			}
-			if field.Submitted() {
-				w.call(ipc.Control{Op: "renameTab", SessionID: s.ID, TabID: id, Name: w.renameTabName}, nil)
-				w.renameTabID = ""
-			}
-			for _, key := range c.KeysFor(field.ID()) {
-				if key.Down && key.Key == input.KeyEscape {
-					w.renameTabID = ""
-				}
-			}
+		// Center the x-height within the pill instead of the font line box.
+		label := ui.Text(c, title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
+			layout.Margin(geom.Insets{Bottom: 2}))
+		if w.tabs.active == id {
+			label.Weight(text.Medium)
 		} else {
-			// Center the x-height within the pill instead of the font line box.
-			label := ui.Text(c, title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
-				layout.Margin(geom.Insets{Bottom: 2}))
-			if w.tabs.active == id {
-				label.Weight(text.Medium)
-			} else {
-				label.Secondary()
-			}
+			label.Secondary()
 		}
 		if state.projectBadge() {
 			state.marker(c)
 		}
 		if count := w.gitSummaries[id].count; entry.Kind == model.GitTab && count > 0 {
+			ui.Tag(c, strconv.Itoa(count)).Size(ui.Small).Color("secondary")
+		}
+		if count := w.sftpTransfers[sftpBadgeKey(s.ID, entry.HostID)]; entry.Kind == model.SFTPTab && count > 0 {
 			ui.Tag(c, strconv.Itoa(count)).Size(ui.Small).Color("secondary")
 		}
 		if w.tabs.active == id || interaction.Hovered || interaction.Focused {
@@ -232,9 +253,19 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			ui.Row(c, func() {}, layout.W(14), layout.Shrink(0))
 		}
 	})
+	if editing {
+		if w.tabs.active == id {
+			tab.A11yState(a11y.Selected)
+		}
+		return tabBounds{id: id, rect: bounds}
+	}
 	switch {
 	case w.tabs.active == id:
-		tab.A11yState(a11y.Selected).Bg(activeTabBackground(c.Theme))
+		background := activeTabBackground(c.Theme)
+		if accent := w.terminalAppearance().Accent; accent != "" && accent != windowAccents[0].color {
+			background = theme.Mix(background, c.Theme.Primary.Base, .17)
+		}
+		tab.A11yState(a11y.Selected).Bg(background)
 		if !c.Theme.Dark {
 			tab.Border(1, theme.RGBA(0, 0, 0, .08)).
 				Shadow([]paint.Shadow{{Y: 1, Blur: 2, Color: theme.RGBA(0, 0, 0, .04)}})
@@ -256,7 +287,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 	if point, ok := c.ContextMenuFor(tab.ID()); ok {
 		items := []ui.MenuItem{
 			{Key: "rename", Label: "重命名"},
-			{Key: "duplicate", Label: "复制为新标签页", Disabled: entry.Kind == model.GitTab || entry.Kind == model.SSHTab},
+			{Key: "duplicate", Label: "复制为新标签页", Disabled: entry.Kind == model.GitTab || entry.Kind == model.SSHTab || entry.Kind == model.ChatTab},
 			{Key: "close", Label: "关闭标签"},
 			{Key: "other", Label: "关闭其他标签", Disabled: len(w.tabs.ids) < 2},
 			{Key: "right", Label: "关闭右侧标签", Disabled: slices.Index(w.tabs.ids, id) == len(w.tabs.ids)-1},
@@ -265,7 +296,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		ui.ContextMenuAt(c, tab.ID(), point, items, func(key string) {
 			switch key {
 			case "rename":
-				w.renameTabID, w.renameTabName, w.renameTabFocus = id, w.tabTitle(s, entry), true
+				w.beginTabRename(id, title)
 			case "duplicate":
 				w.call(ipc.Control{Op: "duplicateTab", SessionID: s.ID, TabID: id}, func(r ipc.Result) {
 					w.activateTabLocally(r.TabID)
@@ -286,7 +317,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		w.closeTab(id)
 	} else if interaction.Clicked && !w.tabDrag.moving {
 		if interaction.Clicks == 2 {
-			w.renameTabID, w.renameTabName, w.renameTabFocus = id, w.tabTitle(s, entry), true
+			w.beginTabRename(id, title)
 		} else if w.tabs.active != id {
 			w.selectTab(id)
 		}
@@ -294,7 +325,10 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 	return tabBounds{id: id, rect: bounds}
 }
 
-const workspaceTitleHeight = 38
+const (
+	workspaceTitleHeight = 38
+	tabPillHeight        = 26
+)
 
 func titleControlBottomInset() float32 {
 	if windowAppearance().TitleBar != 0 {
@@ -340,11 +374,15 @@ func (w *Window) finishTabDrag(c *ui.Context, scroll *ui.ScrollBox, bounds []tab
 
 func (w *Window) scrollActiveTab(scroll *ui.ScrollBox, bounds []tabBounds) {
 	view := scroll.Rect()
-	if !w.tabScrollActive || view.W == 0 {
+	target := w.renameTabID
+	if target == "" && w.tabScrollActive {
+		target = w.tabs.active
+	}
+	if target == "" || view.W == 0 {
 		return
 	}
 	for _, tab := range bounds {
-		if tab.id != w.tabs.active || tab.rect.W == 0 {
+		if tab.id != target || tab.rect.W == 0 {
 			continue
 		}
 		offset, _ := scroll.PaintedOffset()
@@ -357,6 +395,71 @@ func (w *Window) scrollActiveTab(scroll *ui.ScrollBox, bounds []tabBounds) {
 		w.tabScrollActive = false
 		return
 	}
+}
+
+func (w *Window) wheelTabs(c *ui.Context, tabs *ui.ScrollBox) {
+	// Tango consumes DX through the scroll container before reaching this hit.
+	// A vertical-only wheel falls through here because the strip has no Y range.
+	tabs.Interact(input.CursorDefault)
+	if dx, dy, ok := c.WheelFor(tabs.ID()); ok {
+		if dx == 0 {
+			dx = dy
+		}
+		if c.IsRTL() {
+			dx = -dx
+		}
+		offset, _ := tabs.Offset()
+		limit, _ := tabs.MaxOffset()
+		tabs.ScrollTo(max(0, min(limit, offset+float64(dx))), 0)
+	}
+}
+
+func (w *Window) beginTabRename(id, title string) {
+	w.renameTabID, w.renameTabName, w.renameTabFocus = id, title, true
+	w.focusPending = false
+	w.invalidate()
+}
+
+func (w *Window) tabRenameInput(c *ui.Context, s model.Session, tab model.Tab, title string) {
+	ui.ConfigProvider(c).Components(theme.Components{Input: theme.InputToken{
+		ActiveShadowWidth: theme.ZeroPx,
+		Shadow:            theme.NoShadow,
+	}}).Body(func() {
+		w.drawTabRenameInput(c, s, tab, title)
+	})
+}
+
+func (w *Window) drawTabRenameInput(c *ui.Context, s model.Session, tab model.Tab, title string) {
+	field := ui.Input(c, &w.renameTabName).Size(ui.Small).Prefix(tabKindIcon(tab.Kind)).A11yLabel("标签页名称")
+	if w.renameTabFocus {
+		field.Focus().SelectAll()
+		w.renameTabFocus = false
+		c.Invalidate()
+	}
+	submitted := field.Submitted()
+	font := c.ThemeFor(theme.CompInput).Components.Input.InputFontSizeSM
+	width := text.Measure(w.renameTabName, text.Style{Size: font, FontFamily: c.Theme.FontFamily}, text.Options{NoWrap: true}).W + 42
+	field.Layout(layout.H(tabPillHeight), layout.W(max(72, min(164, width))), layout.Shrink(0))
+	if field.Changed() {
+		c.Invalidate()
+	}
+	if field.Focused() && c.Escape() {
+		w.renameTabID = ""
+		w.focusPending = true
+		c.Invalidate()
+		return
+	}
+	if !submitted && field.Focused() {
+		return
+	}
+	w.renameTabID = ""
+	if submitted {
+		w.focusPending = true
+	}
+	if name := strings.TrimSpace(w.renameTabName); name != title && w.client != nil {
+		w.tabRenamePending = ipc.Control{Op: "renameTab", SessionID: s.ID, TabID: tab.ID, Name: name}
+	}
+	c.Invalidate()
 }
 
 func (w *Window) tabOverflow(c *ui.Context) {
@@ -380,7 +483,15 @@ func (w *Window) tabOverflow(c *ui.Context) {
 
 func (w *Window) tabCreationControls(c *ui.Context) {
 	disabled := w.client == nil || w.busy
-	toolButton(c, lucide.Plus, "新建标签页", disabled, func() { w.createTab(model.Command{Kind: model.Shell}) })
+	toolButton(c, lucide.Plus, "新建标签页", disabled, w.repeatAgentChoice)
+	if w.agentToolsSupported() {
+		ui.Disabled(c, disabled, func() {
+			if ui.IconButton(c, lucide.ChevronDown, "新建标签页选项").Size(18, 11).Clicked() {
+				w.openAgentPicker(w.tabPickerScope())
+			}
+		})
+		return
+	}
 	items := w.tabCreationItems()
 	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
 		ui.Disabled(c, disabled, func() {

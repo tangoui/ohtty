@@ -81,6 +81,7 @@ func inspectRepositoryDirectory(ctx context.Context, root *os.Root, directory st
 		return ipc.GitRepositoryEntry{}, false
 	}
 	kind := "repository"
+	var parent []byte
 	if info.Mode().IsRegular() {
 		if info.Size() > 8192 {
 			return ipc.GitRepositoryEntry{}, false
@@ -90,18 +91,27 @@ func inspectRepositoryDirectory(ctx context.Context, root *os.Root, directory st
 		if err != nil || !ok || strings.TrimSpace(target) == "" {
 			return ipc.GitRepositoryEntry{}, false
 		}
-		target = "/" + strings.Trim(filepath.ToSlash(filepath.Clean(strings.TrimSpace(target))), "/") + "/"
+		target = filepath.Clean(strings.TrimSpace(target))
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(root.Name(), directory, target)
+		}
+		target = filepath.ToSlash(target)
 		if strings.HasSuffix(filepath.ToSlash(filepath.Dir(strings.TrimSuffix(target, "/"))), "/worktrees") {
 			kind = "worktree"
 		} else if strings.Contains(target, "/modules/") {
 			kind = "submodule"
+		}
+		if top, _, ok := strings.Cut(target, "/.git/"); ok {
+			if relative, err := filepath.Rel(root.Name(), filepath.FromSlash(top)); err == nil && filepath.IsLocal(relative) {
+				parent = []byte(filepath.ToSlash(relative))
+			}
 		}
 	}
 	resolved, err := resolveInspectionPath(root, []byte(directory))
 	if err != nil || !resolved.Directory {
 		return ipc.GitRepositoryEntry{}, false
 	}
-	entry := ipc.GitRepositoryEntry{Path: []byte(filepath.ToSlash(directory)), Kind: kind}
+	entry := ipc.GitRepositoryEntry{Path: []byte(filepath.ToSlash(directory)), Parent: parent, Kind: kind}
 	repo, err := openGit(ctx, string(resolved.Absolute))
 	if err == nil && repo.exists {
 		if status, err := repo.status(ctx); err == nil {

@@ -1,0 +1,284 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/tango/sys/pty"
+)
+
+type toolPreview struct {
+	plan               agent.ToolPlan
+	session, directory string
+	tab                string
+	expires            time.Time
+}
+
+func (d *Daemon) previewTool(request ipc.Control) ipc.Result {
+	plan, err := buildToolPlan(request.ToolRequest)
+	if err != nil {
+		return fail(err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	directory := request.Dir
+	if session := d.state.Session(request.SessionID); session != nil {
+		if session.HostID != "local" {
+			return fail(errors.New("此版本仅支持本机工具管理"))
+		}
+		directory = session.Dir
+	} else if request.SessionID != "" {
+		return fail(errors.New("会话已关闭"))
+	}
+	if directory == "" {
+		directory, _ = os.UserHomeDir()
+	}
+	if _, err := sessionDirectory(directory); err != nil {
+		return fail(err)
+	}
+	now := time.Now()
+	if d.toolPreviews == nil {
+		d.toolPreviews = make(map[string]toolPreview)
+	}
+	for id, entry := range d.toolPreviews {
+		if now.After(entry.expires) {
+			delete(d.toolPreviews, id)
+		}
+	}
+	if len(d.toolPreviews) >= 128 {
+		return fail(errors.New("请关闭之前的工具确认窗口后重试"))
+	}
+	plan.ID = rand.Text()
+	d.toolPreviews[plan.ID] = toolPreview{plan: plan, session: request.SessionID, directory: directory, expires: now.Add(5 * time.Minute)}
+	return ipc.Result{ToolPlan: &plan}
+}
+
+func buildToolPlan(request agent.ToolRequest) (agent.ToolPlan, error) {
+	host := agentHost()
+	shell, _ := pty.DefaultShell()
+	if runtime.GOOS != "windows" {
+		var err error
+		host.LoginPath, err = loginPath(shell, false)
+		if err != nil {
+			return agent.ToolPlan{}, err
+		}
+	}
+	inventory, err := agent.Probe(context.Background(), host, request.AgentID)
+	if err != nil {
+		return agent.ToolPlan{}, err
+	}
+	instance := inventory.Selected()
+	if request.Path != "" {
+		switch request.Path {
+		case inventory.GUI.Path:
+			instance = inventory.GUI
+		case inventory.Login.Path:
+			instance = inventory.Login
+		default:
+			return agent.ToolPlan{}, errors.New("CLI 路径已变化，请重新检测")
+		}
+	}
+	path := instance.SearchPath
+	if path == "" {
+		path = host.GUIPath + string(os.PathListSeparator) + host.LoginPath
+	}
+	resolve := func(program string) string {
+		for _, dir := range filepath.SplitList(path) {
+			if filepath.IsAbs(dir) {
+				if candidate, e := exec.LookPath(filepath.Join(dir, program)); e == nil {
+					return candidate
+				}
+			}
+		}
+		return ""
+	}
+	plan, err := agent.PlanToolOperation(request, instance, resolve)
+	if err != nil {
+		return plan, err
+	}
+	info, err := os.Stat(plan.Executable)
+	if err != nil {
+		return agent.ToolPlan{}, err
+	}
+	if plan.Source == "npm" && request.Action != "install" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, plan.Executable, "root", "--global")
+		cmd.Env = append(os.Environ(), "PATH="+path)
+		cmd.WaitDelay = 250 * time.Millisecond
+		output, err := cmd.Output()
+		root, resolveErr := filepath.EvalSymlinks(strings.TrimSpace(string(output)))
+		relative, relativeErr := filepath.Rel(root, instance.RealPath)
+		if err != nil || resolveErr != nil || relativeErr != nil || !filepath.IsLocal(relative) || relative == "." {
+			return agent.ToolPlan{}, errors.New("当前 npm 实例不拥有检测到的 CLI")
+		}
+	}
+	plan.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%v\x00%d\x00%d", plan.Fingerprint, plan.Preview(), info.Mode(), info.Size(), info.ModTime().UnixNano())))
+	plan.SearchPath = path
+	if request.Action == "uninstall" && ((request.AgentID == "codex" && os.Getenv("CODEX_HOME") == "") ||
+		(request.AgentID == "claude" && os.Getenv("CLAUDE_CONFIG_DIR") == "")) {
+		if home, err := os.UserHomeDir(); err == nil {
+			plan.Data = agent.ToolDataPaths(request.AgentID, home)
+		}
+	}
+	return plan, nil
+}
+
+func (d *Daemon) existingToolLocked(id string) (ipc.Result, bool) {
+	for _, session := range d.state.Sessions {
+		for _, tab := range session.Tabs {
+			for _, pane := range tab.Panes {
+				if pane.Command.Kind == model.ToolOperation && pane.Command.OperationID == id {
+					result := ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}
+					return result, true
+				}
+			}
+		}
+	}
+	return ipc.Result{}, false
+}
+
+func (d *Daemon) startTool(request ipc.Control) ipc.Result {
+	id := request.ToolPlanID
+	if id == "" {
+		return fail(ipc.ErrProtocol)
+	}
+	d.mu.Lock()
+	if existing, ok := d.existingToolLocked(id); ok {
+		d.mu.Unlock()
+		return existing
+	}
+	preview, ok := d.toolPreviews[id]
+	d.mu.Unlock()
+	if !ok || time.Now().After(preview.expires) || request.ToolFingerprint == "" || request.ToolFingerprint != preview.plan.Fingerprint {
+		return fail(errors.New("操作预览已失效，请重新确认"))
+	}
+	if preview.plan.HostID != "" {
+		return d.startRemoteTool(request, preview)
+	}
+	plan, err := buildToolPlan(preview.plan.Request)
+	if err != nil {
+		return fail(err)
+	}
+	if plan.Fingerprint != preview.plan.Fingerprint || !slices.Equal(plan.Args, preview.plan.Args) {
+		return fail(errors.New("CLI 或包管理器已更改，请重新确认"))
+	}
+	for _, key := range request.ToolCleanup {
+		match := func(data agent.ToolDataPath) bool { return data.Key == key && slices.Contains(preview.plan.Data, data) }
+		if !slices.ContainsFunc(plan.Data, match) {
+			return fail(errors.New("所选用户数据已变化，请重新确认"))
+		}
+	}
+	if len(request.ToolCleanup) > len(plan.Data) {
+		return fail(ipc.ErrProtocol)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if existing, ok := d.existingToolLocked(id); ok {
+		return existing
+	}
+	if _, ok := d.toolPreviews[id]; !ok {
+		return fail(errors.New("操作已处理"))
+	}
+	select {
+	case <-d.stopping:
+		return fail(errors.New("后台服务正在退出"))
+	default:
+	}
+	next := d.state.Clone()
+	for _, existing := range next.Sessions {
+		for _, pane := range existing.AllPanes() {
+			if pane.Status == model.Running && pane.Command.Kind == model.ToolOperation && pane.Command.AgentName == plan.Request.AgentID {
+				return fail(errors.New("此工具已有正在运行的操作"))
+			}
+		}
+	}
+	session := next.Session(preview.session)
+	if session == nil {
+		if preview.session != "" {
+			return fail(errors.New("会话已关闭"))
+		}
+		next.Sessions = append(next.Sessions, model.Session{ID: rand.Text(), Name: "AI 工具", NameMode: "manual", HostID: "local", Dir: preview.directory})
+		session = &next.Sessions[len(next.Sessions)-1]
+		next.AssignProjectGroup(session)
+	}
+	directory, err := sessionDirectory(preview.directory)
+	if err != nil {
+		return fail(err)
+	}
+	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: id}
+	options := pty.Options{Path: plan.Executable, Args: append([]string{plan.Executable}, plan.Args...), Dir: directory, Cols: 80, Rows: 24}
+	options.Env = append(os.Environ(), "PATH="+plan.SearchPath)
+	if len(request.ToolCleanup) > 0 {
+		executable, err := os.Executable()
+		if err != nil {
+			return fail(err)
+		}
+		options.Args = append([]string{executable, "ai-tool-uninstall", string(plan.Request.AgentID), strings.Join(request.ToolCleanup, ",")}, options.Args...)
+		options.Path = executable
+	}
+	pane := model.Pane{ID: rand.Text(), Command: command, Status: model.Running, CurrentDir: directory, LastCommand: plan.Title}
+	tab := model.Tab{ID: rand.Text(), Name: plan.Title, Kind: model.TerminalTab, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
+	session.Tabs = append(session.Tabs, tab)
+	session.SelectTab(tab.ID)
+	if err := d.save(next); err != nil {
+		return fail(err)
+	}
+	delete(d.toolPreviews, id)
+	_, term, err := d.startPreparedPane(session.ID, command, pane.ID, "", session.Name, false, "", options, plan.Title)
+	if err != nil {
+		state := d.state.Clone()
+		failed := state.Session(session.ID).Pane(pane.ID)
+		failed.Status, failed.InterruptedAt = model.Interrupted, time.Now()
+		return fail(errors.Join(err, d.save(state)))
+	}
+	d.trackTerminal(term)
+	return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}
+}
+
+func (d *Daemon) selectToolPath(request agent.ToolRequest) ipc.Result {
+	host := agentHost()
+	shell, _ := pty.DefaultShell()
+	if runtime.GOOS != "windows" {
+		var err error
+		host.LoginPath, err = loginPath(shell, false)
+		if err != nil {
+			return fail(err)
+		}
+	}
+	inventory, err := agent.Probe(context.Background(), host, request.AgentID)
+	if err != nil {
+		return fail(err)
+	}
+	if request.Path != "" && request.Path != inventory.GUI.Path && request.Path != inventory.Login.Path {
+		return fail(errors.New("请选择检测到的 CLI 路径"))
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	if next.Settings.AgentPaths == nil {
+		next.Settings.AgentPaths = make(map[agent.ID]string)
+	}
+	if request.Path == "" {
+		delete(next.Settings.AgentPaths, request.AgentID)
+	} else {
+		next.Settings.AgentPaths[request.AgentID] = request.Path
+	}
+	if err := d.save(next); err != nil {
+		return fail(err)
+	}
+	return ipc.Result{State: new(d.state.Clone())}
+}

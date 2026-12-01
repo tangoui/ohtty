@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tangoui/ohssh/internal/agent"
 	"github.com/tangoui/ohssh/internal/client"
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
@@ -167,6 +168,7 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 	reply("trust", "yes")
 	reply("auth", "fixture-password")
 	waitStage("ready")
+	testRemoteAIToolOperation(t, podman, id, created, remote)
 	attach := func() *client.Stream {
 		t.Helper()
 		stream, err := remote.Attach(t.Context(), created.PaneID, false)
@@ -307,6 +309,87 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 	}
 }
 
+func testRemoteAIToolOperation(t *testing.T, podman func(...string) string, container string, source ipc.Result, remote *client.Client) {
+	t.Helper()
+	const prepare = `set -e
+ln -s /tmp/ohssh-ai-fixture/node_modules/@openai/codex/bin/codex /usr/local/bin/codex
+cat >/usr/local/bin/npm <<'SH'
+#!/bin/sh
+set -e
+target=/tmp/ohssh-ai-fixture/node_modules/@openai/codex/bin/codex
+case "$1" in
+root) printf '%s\n' /tmp/ohssh-ai-fixture/node_modules ;;
+install)
+  mkdir -p "$(dirname "$target")"
+  cat >"$target" <<'COD'
+#!/bin/sh
+if [ "$1" = --version ]; then printf '%s\n' 'codex 0.31.0'; else printf '%s\n' AGENT_ON_SSH; fi
+COD
+  chmod 755 "$target"
+  printf '%s\n' TOOL_ON_SSH ;;
+uninstall) rm -f "$target"; printf '%s\n' UNINSTALL_ON_SSH ;;
+*) exit 2 ;;
+esac
+SH
+chmod 755 /usr/local/bin/npm`
+	podman("exec", container, "sh", "-c", prepare)
+	call := func(request ipc.Control) ipc.Result {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
+		defer cancel()
+		var result ipc.Result
+		if err := remote.Call(ctx, request, &result); err != nil {
+			t.Fatalf("%s: %v", request.Op, err)
+		}
+		return result
+	}
+	request := ipc.Control{Op: "remoteAgentInventory", SessionID: source.SessionID, TabID: source.TabID, AgentName: "codex", AgentProbe: true}
+	if before := call(request).Agents; len(before) != 1 || before[0].Selected().Path != "" {
+		t.Fatalf("remote host was not empty: %+v", before)
+	}
+	for _, operation := range []string{"install", "uninstall"} {
+		preview := call(ipc.Control{Op: "remoteToolPreview", SessionID: source.SessionID, TabID: source.TabID,
+			ToolRequest: agent.ToolRequest{AgentID: "codex", Action: operation}}).ToolPlan
+		if preview == nil || preview.HostID != "fixture" {
+			t.Fatalf("invalid remote confirmation: %+v", preview)
+		}
+		started := call(ipc.Control{Op: "toolStart", ToolPlanID: preview.ID, ToolFingerprint: preview.Fingerprint})
+		for deadline := time.Now().Add(8 * time.Second); ; {
+			status := call(ipc.Control{Op: "sshStatus", SessionID: source.SessionID, PaneID: started.PaneID}).SSH
+			if status.Stage == "auth" && status.PromptID != 0 {
+				call(ipc.Control{Op: "sshAnswer", SessionID: source.SessionID, PaneID: started.PaneID, Sequence: status.PromptID, SSHAnswers: []string{"fixture-password"}})
+				break
+			}
+			if status.Stage == "ready" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("operation SSH host was not ready: %+v", status)
+			}
+			time.Sleep(35 * time.Millisecond)
+		}
+		stream, err := remote.Attach(t.Context(), started.PaneID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "TOOL_ON_SSH"
+		if operation == "uninstall" {
+			want = "UNINSTALL_ON_SSH"
+		}
+		requirePTYText(t, stream, want)
+		stream.Close()
+		rows := call(request).Agents
+		if len(rows) != 1 {
+			t.Fatalf("unexpected installed tools: %+v", rows)
+		}
+		if operation == "install" && rows[0].Selected().Version != "0.31.0" || operation == "uninstall" && rows[0].Selected().Path != "" {
+			t.Fatalf("unexpected remote inventory after %s: %+v", operation, rows)
+		}
+		call(ipc.Control{Op: "closeTabs", SessionID: source.SessionID, IDs: []string{started.TabID}})
+	}
+	call(ipc.Control{Op: "selectTab", SessionID: source.SessionID, TabID: source.TabID})
+}
+
 func remoteToolFixture(t *testing.T, call func(ipc.Control) ipc.Result, created ipc.Result, local string, readRemote func(int) string, pause func(bool)) {
 	t.Helper()
 	do := func(op, tabID string) ipc.Control {
@@ -327,7 +410,7 @@ func remoteToolFixture(t *testing.T, call func(ipc.Control) ipc.Result, created 
 	files = call(open)
 	list := call(do("remoteFileList", files.TabID))
 	if list.Inspect.Directory == nil || !slices.ContainsFunc(list.Inspect.Directory.Entries, func(e ipc.DirectoryEntry) bool {
-		return string(e.Name) == "sample.txt"
+		return string(e.Name) == "sample.txt" && e.Size == 4 && e.Modified > 0 && e.Permissions != 0
 	}) {
 		t.Fatalf("SFTP listing missing fixture: %+v", list.Inspect)
 	}
@@ -443,6 +526,82 @@ func remoteToolFixture(t *testing.T, call func(ipc.Control) ipc.Result, created 
 	if string(diff.Before) != "old\n" || string(diff.After) != "new\n" {
 		t.Fatalf("remote Git before/after: %+v", diff)
 	}
+	commit := call(do("gitLog", gitTab.TabID)).Inspect.Commits[0]
+	request = do("gitCommitFiles", gitTab.TabID)
+	request.Inspect.Commit = commit.ID
+	if detail := call(request).Inspect; detail.Commit == nil || detail.Commit.Message != "fixture" || len(detail.Changes) != 1 || detail.Changes[0].Added != 1 {
+		t.Fatalf("remote Git commit detail: %+v", detail)
+	}
+	t.Run("sftp-directory-uploads-and-batch-download", func(t *testing.T) {
+		transfer := func(op, id string, tool ipc.RemoteTool) ipc.Result {
+			request := do(op, files.TabID)
+			request.Name, request.RemoteTool = id, tool
+			return call(request)
+		}
+		wait := func(state, destination string) ipc.FileTransfer {
+			t.Helper()
+			for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+				for _, job := range transfer("remoteTransferList", "", ipc.RemoteTool{}).Transfers {
+					if filepath.Base(job.Path) == destination && job.State == state {
+						return job
+					}
+				}
+			}
+			t.Fatalf("%s did not reach %s: %+v", destination, state, transfer("remoteTransferList", "", ipc.RemoteTool{}).Transfers)
+			return ipc.FileTransfer{}
+		}
+		localFolder := filepath.Join(local, "qa-directory")
+		if err := os.MkdirAll(filepath.Join(localFolder, "sub"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(localFolder, "sub", "first.txt"), []byte("one"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(localFolder, "second.txt"), []byte("two"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		folder := ipc.RemoteTool{Direction: "upload", Path: []byte("qa-directory"), LocalPath: localFolder, Conflict: "ask"}
+		transfer("remoteTransferStart", "", folder)
+		wait("complete", "qa-directory")
+		transfer("remoteTransferStart", "", folder)
+		conflict := wait("conflict", "qa-directory")
+		transfer("remoteTransferRetry", conflict.ID, ipc.RemoteTool{Conflict: "skip"})
+		wait("skipped", "qa-directory")
+		transfer("remoteTransferStart", "", folder)
+		conflict = wait("conflict", "qa-directory")
+		transfer("remoteTransferRetry", conflict.ID, ipc.RemoteTool{Conflict: "rename"})
+		wait("complete", "qa-directory (2)")
+		transfer("remoteTransferClear", "", ipc.RemoteTool{})
+		if err := os.WriteFile(filepath.Join(localFolder, "sub", "first.txt"), []byte("ONE"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		transfer("remoteTransferStart", "", folder)
+		conflict = wait("conflict", "qa-directory")
+		transfer("remoteTransferRetry", conflict.ID, ipc.RemoteTool{Conflict: "overwrite"})
+		wait("complete", "qa-directory")
+		before := files.Inspect.Root.Path
+		navigate := do("remoteFileNavigate", files.TabID)
+		navigate.Inspect.Path = []byte("qa-directory")
+		got := call(navigate)
+		if got.TabID != files.TabID || got.Inspect.Root.Path != before+"/qa-directory" {
+			t.Fatalf("navigation returned %+v", got.Inspect)
+		}
+		for _, name := range []string{"sub/first.txt", "second.txt"} {
+			transfer("remoteTransferStart", "", ipc.RemoteTool{Direction: "download", Path: []byte(name), LocalPath: filepath.Join(local, filepath.Base(name))})
+		}
+		for name, want := range map[string]string{"first.txt": "ONE", "second.txt": "two"} {
+			wait("complete", name)
+			data, err := os.ReadFile(filepath.Join(local, name))
+			if err != nil || string(data) != want {
+				t.Fatalf("batch download %q = %q, %v", name, data, err)
+			}
+		}
+		navigate.Inspect.Path = nil
+		navigate.RemoteTool.Parents = 1
+		if got := call(navigate); got.Inspect.Root.Path != before || got.TabID != files.TabID {
+			t.Fatalf("parent navigation returned %+v", got.Inspect)
+		}
+	})
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -20,6 +20,7 @@ func (w *Window) page(c *ui.Context) {
 	if w.settingsOpen {
 		w.settingsWorkspace(c)
 		w.hookPreviewDialog(c)
+		w.renderAgentToolDialogs(c)
 		return
 	}
 	w.prepareSessionTitles()
@@ -48,6 +49,7 @@ func (w *Window) page(c *ui.Context) {
 				}
 				ui.Column(c, func() {
 					w.customCreate(c)
+					w.renderToolOperationReturn(c)
 					if session != nil {
 						ui.Key(c, session.ID+"-content-"+w.inspection.page, func() { w.sessionContent(c, session) })
 					} else {
@@ -62,6 +64,9 @@ func (w *Window) page(c *ui.Context) {
 		})
 	})
 	w.closeSessionModal(c)
+	w.renderAgentPicker(c)
+	w.terminalHandoffDialog(c)
+	w.renderChatContext(c)
 	w.closeTabsDialog(c)
 	w.closePaneDialog(c)
 	w.daemonQuitDialog(c)
@@ -86,6 +91,11 @@ func workspaceCard(th *theme.Theme) theme.Color {
 }
 
 func (w *Window) sessionContent(c *ui.Context, session *model.Session) {
+	w.refreshSFTPBadges(c, session)
+	if tab := w.currentTab(session); tab != nil && tab.Kind == model.ChatTab {
+		w.chatPage(c, *tab)
+		return
+	}
 	switch w.inspection.page {
 	case string(model.SFTPTab):
 		w.remoteFilesPage(c)
@@ -235,7 +245,8 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			if term := w.terms[pane.ID]; term != nil && pane.Status != model.Interrupted {
 				ui.Column(c, func() {
 					w.renderTerminal(c, pane.ID, term)
-				}, layout.Fill(), layout.Pad(15), layout.MinH(0), layout.MinW(0)).Bg(workspaceCard(c.Theme))
+				}, layout.Fill(), layout.Pad(15), layout.MinH(0), layout.MinW(0)).
+					Bg(theme.Hex(w.terminalAppearance().scheme(c.Theme.Dark).Background))
 			} else {
 				w.terminalWithoutStream(c, pane)
 			}

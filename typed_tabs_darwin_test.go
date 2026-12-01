@@ -34,6 +34,8 @@ func TestE2ETypedWorkspaceTabs(t *testing.T) {
 	win := ohsshWindow(app)
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 	win.Press("CmdOrCtrl+T")
+	win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
+	win.Press("Enter")
 	win.Find(a11y.RoleTab, "zsh · project 2").WaitState(a11y.Selected)
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 	win.Type("cd '" + nested + "'")

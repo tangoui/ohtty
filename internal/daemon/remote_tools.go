@@ -112,7 +112,51 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 			return fail(err)
 		}
 		return ipc.Result{Inspect: result}
-	case "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry":
+	case "remoteFileNavigate", "remoteFileTerminal":
+		if request.RemoteTool.Parents < 0 || request.RemoteTool.Parents > 256 || (request.RemoteTool.Parents != 0 && len(request.Inspect.Path) != 0) {
+			return fail(ipc.ErrProtocol)
+		}
+		base := directory
+		for range request.RemoteTool.Parents {
+			base = path.Dir(base)
+		}
+		resolved, err := invoke(ipc.Control{Op: "sshTool", Name: "root", RemoteTool: ipc.RemoteTool{Directory: base, Path: request.Inspect.Path}})
+		if err != nil {
+			return fail(err)
+		}
+		if resolved.Inspect == nil || !path.IsAbs(resolved.Inspect.Root.Path) {
+			return fail(ipc.ErrProtocol)
+		}
+		target := resolved.Inspect.Root.Path
+		if request.Op == "remoteFileTerminal" {
+			result := d.mutateInDirectory(ipc.Control{Op: "split", SessionID: request.SessionID, PaneID: terminal.paneID, Direction: model.Across, TabKind: model.SSHTab}, target)
+			result.Inspect = resolved.Inspect
+			return result
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		next := d.state.Clone()
+		session := next.Session(request.SessionID)
+		if session == nil {
+			return fail(errors.New("会话已关闭"))
+		}
+		tab := session.Tab(request.TabID)
+		if tab == nil || tab.Kind != model.SFTPTab || tab.HostID != hostID || tab.Directory != directory {
+			return fail(errors.New("远程目录已改变"))
+		}
+		tab.Directory = target
+		if err := d.save(next); err != nil {
+			return fail(err)
+		}
+		return ipc.Result{SessionID: session.ID, TabID: tab.ID, State: new(d.state.Clone()), Inspect: resolved.Inspect}
+	case "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "remoteTransferClear":
+		polished := terminal.host.client.Welcome.Capabilities&ipc.SFTPPolishV1 != 0
+		if request.Op == "remoteTransferClear" && !polished {
+			return fail(errors.New("该操作需要新版 SSH 宿主"))
+		}
+		if request.Op == "remoteTransferStart" && !polished && request.RemoteTool.Conflict != "" {
+			return fail(errors.New("文件冲突处理需要新版 SSH 宿主"))
+		}
 		request.RemoteTool.Directory = directory
 		reply, err := invoke(request)
 		if err != nil {
@@ -130,9 +174,17 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 			status, readErr := repo.status(ctx)
 			result.Status, err = &status, readErr
 		case "gitLog":
-			result.Commits, err = repo.commits(ctx, request.Inspect.Limit)
+			var page ipc.GitHistory
+			page, err = repo.history(ctx, request.Inspect)
+			result.Commits, result.History = page.Commits, &page
 		case "gitCommitFiles":
-			result.Changes, err = repo.commitFiles(ctx, request.Inspect.Commit)
+			if repo.legacyRemote {
+				result.Changes, err = repo.commitFiles(ctx, request.Inspect.Commit)
+			} else {
+				var detail ipc.GitCommit
+				detail, result.Changes, err = repo.commitDetail(ctx, request.Inspect.Commit)
+				result.Commit = &detail
+			}
 		case "gitDiff":
 			repo.remotePreview = func(relative string) (gitDiffSide, error) {
 				answer, err := runFile("read", []byte(relative))
@@ -215,7 +267,7 @@ func remoteRepository(ctx context.Context, term *terminal, directory string) (gi
 		}
 		return out.Data, nil
 	}
-	repo := gitRepository{dir: directory, remoteRun: runner}
+	repo := gitRepository{dir: directory, remoteRun: runner, legacyRemote: term.host.client.Welcome.Capabilities&ipc.GitPolishV1 == 0}
 	data, err := repo.run(ctx, nil, 64<<10, "rev-parse", "--show-toplevel")
 	if gitExitCode(err) == 128 {
 		return repo, nil

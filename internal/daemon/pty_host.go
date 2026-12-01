@@ -23,6 +23,8 @@ import (
 const hostProtocol = "1"
 
 type hostConfig struct {
+	SSHCommand               []string
+	WriterLock               string
 	SSH                      []model.SSHHost
 	SSHDirectory             string
 	Session, Instance, Token string
@@ -74,6 +76,13 @@ func RunPTYHost(args []string, stdin io.Reader) error {
 	}
 	if config.Token == "" || config.Instance == "" {
 		return errors.New("incomplete PTY host configuration")
+	}
+	if config.WriterLock != "" {
+		release, err := lockHostFile(config.WriterLock, false)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	listener, err := ipc.Listen(endpoint)
 	if err != nil {
@@ -220,7 +229,7 @@ func (h *ptyHost) serve(conn net.Conn) {
 		}
 		var operationErr error
 		switch request.Op {
-		case "sshTool", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "sshForwardStart", "sshForwardPause", "sshForwardStop", "sshForwardList":
+		case "sshTool", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "remoteTransferClear", "sshForwardStart", "sshForwardPause", "sshForwardStop", "sshForwardList":
 			if stream != 0 {
 				return
 			}

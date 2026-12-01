@@ -14,16 +14,18 @@ const (
 	GitTab      TabKind = "git"
 	SSHTab      TabKind = "ssh"
 	SFTPTab     TabKind = "sftp"
+	ChatTab     TabKind = "chat"
 )
 
 type Tab struct {
-	HostID    string  `json:"hostId,omitempty"`
-	ID        string  `json:"id"`
-	Name      string  `json:"name,omitempty"`
-	Kind      TabKind `json:"kind"`
-	Directory string  `json:"directory,omitempty"`
-	Root      *Node   `json:"root,omitempty"`
-	Panes     []Pane  `json:"panes,omitempty"`
+	HostID         string  `json:"hostId,omitempty"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name,omitempty"`
+	Kind           TabKind `json:"kind"`
+	Directory      string  `json:"directory,omitempty"`
+	Root           *Node   `json:"root,omitempty"`
+	Panes          []Pane  `json:"panes,omitempty"`
+	ConversationID string  `json:"conversationId,omitempty"`
 }
 
 func (t Tab) IsTerminal() bool {

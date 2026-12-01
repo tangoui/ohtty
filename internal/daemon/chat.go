@@ -1,0 +1,108 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+)
+
+func markChatClosed(state *model.State, tab *model.Tab) (model.Conversation, error) {
+	if tab.Kind != model.ChatTab {
+		return model.Conversation{}, nil
+	}
+	current := state.Conversations[tab.ConversationID]
+	if current.PendingHandoff.ID != "" {
+		return model.Conversation{}, errors.New("结束交接后再关闭聊天")
+	}
+	if state.Attention.Forget(tab.ID) {
+		state.Attention.Revision++
+	}
+	if current.Owner.Surface != "chat" {
+		return model.Conversation{}, nil
+	}
+	closed := current
+	closed.Owner = model.ConversationOwner{Surface: "closed", Generation: current.Owner.Generation + 1}
+	state.Conversations[closed.ID] = closed
+	return current, nil
+}
+
+func (d *Daemon) stopClosedChat(conversation model.Conversation) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "stop"})
+}
+
+func chatProjection(result ipc.Result, caps uint64) ipc.Result {
+	if result.State != nil && caps&ipc.ChatV1 == 0 {
+		result.State = new(result.State.WithoutChats())
+	}
+	return result
+}
+
+func (d *Daemon) broadcastStateLocked(state model.State, full ipc.Frame) {
+	var legacy *ipc.Frame
+	for peer, caps := range d.peers {
+		if caps&ipc.ChatV1 != 0 || len(state.Conversations) == 0 {
+			peer.Send(full)
+		} else {
+			if legacy == nil {
+				legacy = new(ipc.Marshal(ipc.State, 0, 0, full.Sequence, state.WithoutChats()))
+			}
+			peer.Send(*legacy)
+		}
+	}
+}
+
+func protectHiddenChat(session *model.Session, request ipc.Control) error {
+	if session == nil {
+		return nil
+	}
+	chatTab := func(id string) bool {
+		tab := session.Tab(id)
+		return tab != nil && tab.Kind == model.ChatTab
+	}
+	if request.Op == "closeSession" && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool { return tab.Kind == model.ChatTab }) ||
+		chatTab(request.TabID) || (request.Op == "moveTab" && chatTab(request.NodeID)) ||
+		(request.Op == "closeTabs" && slices.ContainsFunc(request.IDs, chatTab)) {
+		return errors.New("a newer ohssh window is needed to manage this chat")
+	}
+	return nil
+}
+
+func (d *Daemon) chatHistory(request ipc.ChatRequest) ipc.Result {
+	d.mu.Lock()
+	conversation, known := d.state.Conversations[request.ConversationID]
+	d.mu.Unlock()
+	if !known {
+		return fail(errors.New("chat no longer exists"))
+	}
+	page, err := d.chatJournal.Read(conversation.ID, request.After, request.Limit)
+	if err != nil {
+		return fail(err)
+	}
+	return ipc.Result{Chat: &ipc.ChatResult{Conversation: conversation, Events: page.Events, Cursor: page.Cursor, More: page.More}}
+}
+
+func (d *Daemon) saveChatDraft(request ipc.ChatRequest) ipc.Result {
+	if len(request.Text)+len(request.Context) > 64<<10 {
+		return fail(errors.New("草稿超过 64 KiB"))
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	conversation, exists := next.Conversations[request.ConversationID]
+	if !exists {
+		return fail(errors.New("chat no longer exists"))
+	}
+	if conversation.Draft == request.Text && conversation.DraftContext == request.Context {
+		return ipc.Result{}
+	}
+	conversation.Draft = request.Text
+	conversation.DraftContext = request.Context
+	next.Conversations[conversation.ID] = conversation
+	return fail(d.save(next))
+}

@@ -17,6 +17,8 @@ A terminal for running many coding agents at once, written in Go with [Tango](ht
   - Codex: approval requests and turn finished, with a screen-based fallback marked as a guess when no hook is available.
   - Shell commands (zsh, bash, fish, locally and over SSH): long-running or failed commands, using shell integration that never edits your rc files.
   - A "needs attention" group, colored session and pane states, a menu-bar count, and system notifications that jump to the right split when clicked and are withdrawn once you have looked.
+- **AI agents and chat.** Pick Claude Code, Codex or another installed agent when opening a tab, manage AI CLI tools locally and on SSH hosts, and use structured chat tabs that can hand a conversation over to a terminal (and back) with the same conversation ID.
+- **Themes and colors.** shadcn-style light and dark themes, live terminal color settings and a color scheme editor.
 - **Files.** Browse with syntax highlighting, Markdown and image previews, search by file name or content, and use the context menu to create, rename, duplicate, copy/paste or move to the Trash. The file view can follow the focused terminal.
 - **Git.** Worktree and staged changes, diffs, commits and history, refreshed when a command or agent turn completes. Read-only by design.
 - **SSH.** Host profiles (import from `~/.ssh/config`), keys, passwords and MFA with secrets kept in the system keychain, host-key verification, SFTP upload/download with a transfer queue, read-only remote Git, and local, remote and SOCKS5 port forwarding.

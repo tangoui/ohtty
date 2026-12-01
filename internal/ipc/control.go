@@ -3,6 +3,8 @@ package ipc
 import (
 	"encoding/json"
 
+	"github.com/tangoui/ohssh/internal/agent"
+
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/ohssh/internal/ssh/auth"
 )
@@ -31,36 +33,45 @@ type HookReport struct {
 }
 
 type Control struct {
-	ForwardRule model.SSHForward `json:",omitzero"`
-	RemoteTool  RemoteTool       `json:",omitzero"`
-	SSHImport   []model.SSHHost  `json:",omitempty"`
-	SSHHost     model.SSHHost    `json:",omitzero"`
-	SSHTOTP     string           `json:",omitempty"`
-	SSHSecret   string           `json:",omitempty"`
-	SSHAnswers  []string         `json:",omitempty"`
-	Op          string
-	HostToken   string            `json:",omitempty"`
-	SessionID   string            `json:",omitempty"`
-	PaneID      string            `json:",omitempty"`
-	TabID       string            `json:",omitempty"`
-	TabKind     model.TabKind     `json:",omitempty"`
-	GroupID     string            `json:",omitempty"`
-	IDs         []string          `json:",omitempty"`
-	NodeID      string            `json:",omitempty"`
-	StreamID    uint64            `json:",omitempty"`
-	Revision    *uint64           `json:",omitempty"`
-	Name        string            `json:",omitempty"`
-	Dir         string            `json:",omitempty"`
-	Command     model.Command     `json:",omitzero"`
-	Direction   model.Direction   `json:",omitempty"`
-	Ratio       float64           `json:",omitempty"`
-	Grid        Grid              `json:",omitzero"`
-	LiveOnly    bool              `json:",omitempty"`
-	Settings    model.Settings    `json:",omitzero"`
-	Sequence    uint64            `json:",omitempty"`
-	Active      bool              `json:",omitempty"`
-	Hook        HookReport        `json:",omitzero"`
-	Inspect     InspectionRequest `json:",omitzero"`
+	ForwardRule     model.SSHForward `json:",omitzero"`
+	RemoteTool      RemoteTool       `json:",omitzero"`
+	SSHImport       []model.SSHHost  `json:",omitempty"`
+	SSHHost         model.SSHHost    `json:",omitzero"`
+	SSHTOTP         string           `json:",omitempty"`
+	SSHSecret       string           `json:",omitempty"`
+	SSHAnswers      []string         `json:",omitempty"`
+	Op              string
+	HostToken       string            `json:",omitempty"`
+	SessionID       string            `json:",omitempty"`
+	PaneID          string            `json:",omitempty"`
+	TabID           string            `json:",omitempty"`
+	TabKind         model.TabKind     `json:",omitempty"`
+	GroupID         string            `json:",omitempty"`
+	IDs             []string          `json:",omitempty"`
+	NodeID          string            `json:",omitempty"`
+	StreamID        uint64            `json:",omitempty"`
+	Revision        *uint64           `json:",omitempty"`
+	Name            string            `json:",omitempty"`
+	Dir             string            `json:",omitempty"`
+	Command         model.Command     `json:",omitzero"`
+	Direction       model.Direction   `json:",omitempty"`
+	Ratio           float64           `json:",omitempty"`
+	Grid            Grid              `json:",omitzero"`
+	LiveOnly        bool              `json:",omitempty"`
+	Settings        model.Settings    `json:",omitzero"`
+	Sequence        uint64            `json:",omitempty"`
+	Active          bool              `json:",omitempty"`
+	Hook            HookReport        `json:",omitzero"`
+	Inspect         InspectionRequest `json:",omitzero"`
+	AgentName       agent.ID          `json:",omitempty"`
+	AgentProbe      bool              `json:",omitempty"`
+	RememberAgent   bool              `json:",omitempty"`
+	ToolCleanup     []string          `json:",omitempty"`
+	ToolRequest     agent.ToolRequest `json:",omitzero"`
+	ToolPlanID      string            `json:",omitempty"`
+	ToolFingerprint string            `json:",omitempty"`
+	AgentUpdates    bool              `json:",omitempty"`
+	Chat            ChatRequest       `json:",omitzero"`
 }
 
 type Result struct {
@@ -80,6 +91,10 @@ type Result struct {
 	Attention    *model.Attention      `json:",omitempty"`
 	Inspect      *InspectionResult     `json:",omitempty"`
 	Host         *HostState            `json:",omitempty"`
+	Agents       []agent.Inventory     `json:",omitempty"`
+	ToolPlan     *agent.ToolPlan       `json:",omitempty"`
+	Chat         *ChatResult           `json:",omitempty"`
+	ChatHost     *ChatHostSnapshot     `json:",omitempty"`
 }
 
 type HostState struct {

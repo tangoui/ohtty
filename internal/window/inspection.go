@@ -127,6 +127,8 @@ func (v *inspectionView) reset() {
 	v.cancelCalls("")
 	v.files.closePreview()
 	v.git.closeDiff()
+	v.git.closeAllDiffs()
+	v.remoteFiles.viewer.closePreview()
 	v.files, v.git = fileInspection{}, gitInspection{}
 	v.remoteFiles = remoteFileView{}
 }

@@ -33,6 +33,7 @@ type Process struct {
 }
 
 type Options struct {
+	Command        []string
 	Chain          []model.SSHHost
 	KnownHosts     string
 	LockKnownHosts func() (func(), error)
@@ -139,7 +140,7 @@ func (p *Process) run(options Options) {
 	defer p.writer.Close()
 	reconnect := false
 	var forwardRules []model.SSHForward
-	if len(options.Chain) != 0 {
+	if len(options.Chain) != 0 && len(options.Command) == 0 {
 		forwardRules = options.Chain[len(options.Chain)-1].ForwardRules
 	}
 	var retryUntil time.Time
@@ -179,7 +180,7 @@ func (p *Process) run(options Options) {
 		p.mu.Unlock()
 		connection.Close()
 		forwardRules = p.stopForwards()
-		if !lost || p.ctx.Err() != nil {
+		if !lost || p.ctx.Err() != nil || len(options.Command) != 0 {
 			p.code = code
 			return
 		}

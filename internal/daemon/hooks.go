@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	agentcatalog "github.com/tangoui/ohssh/internal/agent"
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 	"time"
@@ -13,7 +14,8 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	if terminal == nil || terminal.sessionID != sessionID || terminal.instance != report.Instance {
 		return ipc.ErrProtocol
 	}
-	if report.Agent != model.Claude && report.Agent != model.Codex {
+	item, known := agentcatalog.Lookup(agentcatalog.ID(report.Agent))
+	if !known || !item.HasHooks || (terminal.agentKind != "" && terminal.agentKind != model.Shell && terminal.agentKind != report.Agent) {
 		return ipc.ErrProtocol
 	}
 	if report.TurnID != "" && report.TurnID == terminal.lastTurn {

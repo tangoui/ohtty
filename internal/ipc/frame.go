@@ -127,9 +127,13 @@ const TerminalDisplayV1 uint64 = 1024
 const TerminalSSHV1 uint64 = 2048
 const GitDiscoveryV1 uint64 = 8192
 const RemoteToolsV1 uint64 = 16384
+const GitPolishV1 uint64 = 1 << 15
+const SFTPPolishV1 uint64 = 1 << 16
+const AgentToolsV1 uint64 = 1 << 20
+const ChatV1 uint64 = 1 << 21
 
 func LocalHello() Hello {
-	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1}
+	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1 | GitPolishV1 | SFTPPolishV1 | AgentToolsV1 | ChatV1}
 }
 
 func Negotiate(client, server Hello) (Welcome, error) {

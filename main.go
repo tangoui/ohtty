@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tangoui/ohssh/internal/agent"
 	"github.com/tangoui/ohssh/internal/agenthook"
 	"github.com/tangoui/ohssh/internal/daemon"
 	"github.com/tangoui/ohssh/internal/ipc"
@@ -169,6 +170,18 @@ func run() error {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "chat-host":
+			if err := daemon.RunChatHost(os.Args[2:], os.Stdin); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "ai-tool-uninstall":
+			if err := agent.RunToolUninstall(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
 		case "export-terminal-history":
 			exe, _ := os.Executable()
 			cfg, err := parseLaunch(os.Args[2:], exe)

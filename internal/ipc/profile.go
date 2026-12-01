@@ -19,6 +19,12 @@ func HostProfile(profile Profile, pane string) Profile {
 	return Profile{Root: profile.Root, Scope: "pty-" + id, Socket: "p-" + id + ".sock"}
 }
 
+func ChatHostProfile(profile Profile, conversation string) Profile {
+	sum := sha256.Sum256([]byte(profile.Root + "\x00chat\x00" + conversation))
+	id := hex.EncodeToString(sum[:8])
+	return Profile{Root: profile.Root, Scope: "chat-" + id, Socket: "c-" + id + ".sock"}
+}
+
 func NewProfile(root string) (Profile, error) {
 	if root == "" {
 		home, err := os.UserHomeDir()

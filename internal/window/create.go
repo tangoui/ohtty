@@ -17,7 +17,7 @@ import (
 func (w *Window) openCreate() { w.openCreateAt(w.defaultDirectory()) }
 
 func (w *Window) openCreateAt(dir string) {
-	w.createSession(dir, model.Command{Kind: model.Shell})
+	w.openAgentPicker(pickerScope{Directory: dir, Host: "local", NewSession: true})
 }
 
 func (w *Window) createSession(dir string, command model.Command) {

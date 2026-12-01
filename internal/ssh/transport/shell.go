@@ -127,6 +127,9 @@ func (p *Process) openShell(client *ssh.Client, options Options) (*ssh.Session, 
 		p.mu.Unlock()
 		return session, nil
 	}
+	if len(options.Command) != 0 {
+		return open(visibleProgram(options.Directory, options.Command))
+	}
 	command := initialCommand(options.Directory, options.ShellRC)
 	if command != "" {
 		if session, err := open(command); err == nil {
@@ -134,6 +137,19 @@ func (p *Process) openShell(client *ssh.Client, options Options) (*ssh.Session, 
 		}
 	}
 	return open("")
+}
+
+func visibleProgram(directory string, argv []string) string {
+	var command strings.Builder
+	if path.IsAbs(directory) {
+		fmt.Fprintf(&command, "cd %s || exit 1\n", quote(directory))
+	}
+	command.WriteString("exec")
+	for _, arg := range argv {
+		command.WriteByte(' ')
+		command.WriteString(quote(arg))
+	}
+	return "sh -lc " + quote(command.String())
 }
 
 func initialCommand(directory, rc string) string {

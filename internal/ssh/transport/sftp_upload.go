@@ -1,0 +1,227 @@
+package transport
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+
+	"github.com/pkg/sftp"
+	"github.com/tangoui/ohssh/internal/ipc"
+)
+
+var (
+	errUploadConflict = errors.New("远程目录中已有同名项")
+	errUploadSkipped  = errors.New("跳过同名项")
+)
+
+func (p *Process) uploadSFTP(ctx context.Context, client *sftp.Client, target string, request ipc.RemoteTool, job *remoteTransfer) error {
+	info, err := os.Lstat(request.LocalPath)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() && !info.IsDir() {
+		return errors.New("仅支持上传常规文件和文件夹")
+	}
+	p.tools.mu.Lock()
+	job.state.Directory = info.IsDir()
+	p.tools.mu.Unlock()
+	if _, _, err := sftpUploadDestination(client.Lstat, target, request.Conflict, info.IsDir()); err != nil {
+		return err
+	}
+	partial := path.Join(path.Dir(target), ".ohssh-upload-"+rand.Text())
+	defer func() {
+		if err := removeSFTPStaging(client, partial); err != nil && ctx.Err() != nil {
+			if replacement, err := p.openSFTP(); err == nil {
+				defer replacement.Close()
+				_ = removeSFTPStaging(replacement, partial)
+			}
+		}
+	}()
+	if info.IsDir() {
+		err = p.stageSFTPDirectory(ctx, client, request.LocalPath, partial, job)
+	} else {
+		input, openErr := os.Open(request.LocalPath)
+		if openErr != nil {
+			return openErr
+		}
+		defer input.Close()
+		p.beginTransfer(job, info.Size())
+		err = p.stageSFTPFile(ctx, client, partial, input, job)
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.tools.uploadMu.Lock()
+	defer p.tools.uploadMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	destination, replace, err := sftpUploadDestination(client.Lstat, target, request.Conflict, info.IsDir())
+	if err != nil {
+		return err
+	}
+	if replace && !info.IsDir() {
+		err = client.PosixRename(partial, destination)
+	} else if replace {
+		err = replaceSFTPDirectory(client, partial, destination)
+	} else {
+		err = client.Rename(partial, destination)
+	}
+	if err == nil {
+		p.tools.mu.Lock()
+		job.state.Path = destination
+		p.tools.mu.Unlock()
+	}
+	return err
+}
+
+func sftpUploadDestination(stat func(string) (os.FileInfo, error), target, policy string, directory bool) (string, bool, error) {
+	info, err := stat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return target, false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	switch policy {
+	case "ask":
+		return "", false, errUploadConflict
+	case "skip":
+		return "", false, errUploadSkipped
+	case "overwrite":
+		if info.Mode().IsRegular() && !directory || info.IsDir() && directory {
+			return target, true, nil
+		}
+		return "", false, errors.New("同名项的类型不同，请选择重命名")
+	case "rename":
+		ext := ""
+		if !directory {
+			ext = path.Ext(target)
+			if len(ext) == len(path.Base(target)) {
+				ext = ""
+			}
+		}
+		base := target[:len(target)-len(ext)]
+		for n := 2; n <= 1000; n++ {
+			candidate := fmt.Sprintf("%s (%d)%s", base, n, ext)
+			if _, err := stat(candidate); errors.Is(err, os.ErrNotExist) {
+				return candidate, false, nil
+			} else if err != nil {
+				return "", false, err
+			}
+		}
+		return "", false, errors.New("未找到可用的文件名")
+	default:
+		return "", false, errUploadConflict
+	}
+}
+
+func replaceSFTPDirectory(client *sftp.Client, partial, target string) error {
+	backup := path.Join(path.Dir(target), ".ohssh-replaced-"+rand.Text())
+	if err := client.Rename(target, backup); err != nil {
+		return err
+	}
+	if err := client.Rename(partial, target); err != nil {
+		if restoreErr := client.Rename(backup, target); restoreErr != nil {
+			return fmt.Errorf("%w，原目录保留在 %s：%v", err, backup, restoreErr)
+		}
+		return err
+	}
+	if err := removeSFTPStaging(client, backup); err != nil {
+		return fmt.Errorf("已上传，清理旧副本 %s 失败：%w", backup, err)
+	}
+	return nil
+}
+
+func removeSFTPStaging(client *sftp.Client, target string) error {
+	info, err := client.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return client.Remove(target)
+	}
+	entries, err := client.ReadDir(target)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "" || name == "." || name == ".." || path.Base(name) != name {
+			return errors.New("服务器返回了无效的目录项")
+		}
+		if err := removeSFTPStaging(client, path.Join(target, name)); err != nil {
+			return err
+		}
+	}
+	return client.RemoveDirectory(target)
+}
+
+func (p *Process) stageSFTPDirectory(ctx context.Context, client *sftp.Client, local, partial string, job *remoteTransfer) error {
+	root, err := os.OpenRoot(local)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var total int64
+	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			total += info.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	p.beginTransfer(job, total)
+	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		target := path.Join(partial, name)
+		if entry.IsDir() {
+			return client.Mkdir(target)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		input, err := root.Open(name)
+		if err != nil {
+			return err
+		}
+		defer input.Close()
+		return p.stageSFTPFile(ctx, client, target, input, job)
+	})
+}
+
+func (p *Process) stageSFTPFile(ctx context.Context, client *sftp.Client, target string, input io.Reader, job *remoteTransfer) error {
+	output, err := client.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	if err != nil {
+		return err
+	}
+	return errors.Join(p.copyTransfer(ctx, output, input, job), output.Close())
+}

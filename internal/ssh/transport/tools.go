@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pkg/sftp"
 	"github.com/tangoui/ohssh/internal/ipc"
@@ -22,18 +23,22 @@ import (
 )
 
 type remoteTools struct {
-	mu        sync.Mutex
-	transfers map[string]*remoteTransfer
-	forwards  map[string]*remoteForward
+	mu           sync.Mutex
+	uploadMu     sync.Mutex
+	transferring chan struct{}
+	transfers    map[string]*remoteTransfer
+	forwards     map[string]*remoteForward
 }
 
 type remoteTransfer struct {
-	state  ipc.FileTransfer
-	cancel context.CancelFunc
+	state    ipc.FileTransfer
+	request  ipc.RemoteTool
+	cancel   context.CancelFunc
+	retrying bool
 }
 
 func newRemoteTools() *remoteTools {
-	return &remoteTools{transfers: make(map[string]*remoteTransfer), forwards: make(map[string]*remoteForward)}
+	return &remoteTools{transfers: make(map[string]*remoteTransfer), forwards: make(map[string]*remoteForward), transferring: make(chan struct{}, 4)}
 }
 
 func (p *Process) currentClient() (*ssh.Client, error) {
@@ -98,13 +103,21 @@ func (p *Process) RemoteFile(op string, request ipc.RemoteTool) (*ipc.Inspection
 		return nil, err
 	}
 	defer client.Close()
+	start := time.Now()
 	target, err := remotePath(client, request.Directory, request.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	result := &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: target}}
+	result := &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: target}, SFTP: &ipc.SFTPStatus{Ready: true, Polished: true, LatencyMillis: time.Since(start).Milliseconds()}}
 	switch op {
 	case "root":
+		info, err := client.Stat(target)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, errors.New("请选择远程目录")
+		}
 		return result, nil
 	case "list":
 		entries, err := client.ReadDir(target)
@@ -114,7 +127,7 @@ func (p *Process) RemoteFile(op string, request ipc.RemoteTool) (*ipc.Inspection
 		listed := &ipc.Directory{Limited: len(entries) > 2000}
 		for _, entry := range entries[:min(len(entries), 2000)] {
 			if entry.Mode().IsRegular() || entry.IsDir() {
-				listed.Entries = append(listed.Entries, ipc.DirectoryEntry{Name: []byte(entry.Name()), Dir: entry.IsDir()})
+				listed.Entries = append(listed.Entries, ipc.DirectoryEntry{Name: []byte(entry.Name()), Dir: entry.IsDir(), Size: entry.Size(), Modified: entry.ModTime().Unix(), Permissions: uint32(entry.Mode().Perm())})
 			}
 		}
 		result.Directory = listed
@@ -163,18 +176,57 @@ func (p *Process) CancelTransfer(id string) {
 	}
 }
 
+func (p *Process) RetryTransfer(id, policy string) error {
+	p.tools.mu.Lock()
+	previous := p.tools.transfers[id]
+	if previous == nil || previous.cancel != nil || previous.retrying || (previous.state.State != "failed" && previous.state.State != "cancelled" && previous.state.State != "conflict") {
+		p.tools.mu.Unlock()
+		return errors.New("该传输无法重试")
+	}
+	request := previous.request
+	previous.retrying = true
+	p.tools.mu.Unlock()
+	if policy != "" {
+		request.Conflict = policy
+	}
+	err := p.StartTransfer(request)
+	p.tools.mu.Lock()
+	if err == nil {
+		delete(p.tools.transfers, id)
+	} else {
+		previous.retrying = false
+	}
+	p.tools.mu.Unlock()
+	return err
+}
+
+func (p *Process) ClearCompletedTransfers() {
+	p.tools.mu.Lock()
+	defer p.tools.mu.Unlock()
+	for id, job := range p.tools.transfers {
+		if job.state.State == "complete" || job.state.State == "skipped" {
+			delete(p.tools.transfers, id)
+		}
+	}
+}
+
 func (p *Process) StartTransfer(request ipc.RemoteTool) error {
 	if (request.Direction != "upload" && request.Direction != "download") || !filepath.IsAbs(request.LocalPath) ||
 		len(request.Path) == 0 || !strings.HasPrefix(request.Directory, "/") {
 		return errors.New("无效的 SFTP 传输路径")
 	}
+	switch request.Conflict {
+	case "", "ask", "overwrite", "skip", "rename":
+	default:
+		return errors.New("无效的同名处理方式")
+	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	id := rand.Text()
-	job := &remoteTransfer{state: ipc.FileTransfer{ID: id, Direction: request.Direction, Path: path.Join(request.Directory, string(request.Path)), LocalPath: request.LocalPath, State: "queued"}, cancel: cancel}
+	job := &remoteTransfer{state: ipc.FileTransfer{ID: id, Direction: request.Direction, Path: path.Join(request.Directory, string(request.Path)), LocalPath: request.LocalPath, State: "queued"}, request: request, cancel: cancel}
 	p.tools.mu.Lock()
 	if len(p.tools.transfers) >= 48 {
 		for key, old := range p.tools.transfers {
-			if old.cancel == nil {
+			if old.cancel == nil && (old.state.State == "complete" || old.state.State == "skipped") {
 				delete(p.tools.transfers, key)
 				break
 			}
@@ -189,7 +241,14 @@ func (p *Process) StartTransfer(request ipc.RemoteTool) error {
 	p.tools.mu.Unlock()
 	go func() {
 		defer cancel()
-		err := p.transferFile(ctx, request, job)
+		var err error
+		select {
+		case p.tools.transferring <- struct{}{}:
+			err = p.transferFile(ctx, request, job)
+			<-p.tools.transferring
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
 		p.tools.mu.Lock()
 		job.cancel = nil
 		switch {
@@ -197,6 +256,10 @@ func (p *Process) StartTransfer(request ipc.RemoteTool) error {
 			job.state.State = "complete"
 		case ctx.Err() != nil:
 			job.state.State = "cancelled"
+		case errors.Is(err, errUploadConflict):
+			job.state.State = "conflict"
+		case errors.Is(err, errUploadSkipped):
+			job.state.State = "skipped"
 		default:
 			job.state.State, job.state.Error = "failed", err.Error()
 		}
@@ -235,7 +298,8 @@ func (p *Process) transferFile(ctx context.Context, request ipc.RemoteTool, job 
 			return err
 		}
 		defer os.Remove(local.Name())
-		err = p.copyTransfer(ctx, local, remote, info.Size(), job)
+		p.beginTransfer(job, info.Size())
+		err = p.copyTransfer(ctx, local, remote, job)
 		if err = errors.Join(err, local.Close()); err != nil {
 			return err
 		}
@@ -244,45 +308,17 @@ func (p *Process) transferFile(ctx context.Context, request ipc.RemoteTool, job 
 		}
 		return os.Link(local.Name(), request.LocalPath)
 	}
-	local, err := os.Open(request.LocalPath)
-	if err != nil {
-		return err
-	}
-	defer local.Close()
-	info, err := local.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("仅支持上传常规文件")
-	}
-	partial := path.Join(path.Dir(target), ".ohssh-upload-"+rand.Text())
-	remote, err := client.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := client.Remove(partial); err != nil && ctx.Err() != nil {
-			if connection, openErr := p.openSFTP(); openErr == nil {
-				defer connection.Close()
-				_ = connection.Remove(partial)
-			}
-		}
-	}()
-	err = p.copyTransfer(ctx, remote, local, info.Size(), job)
-	if err = errors.Join(err, remote.Close()); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return client.Rename(partial, target)
+	return p.uploadSFTP(ctx, client, target, request, job)
 }
 
-func (p *Process) copyTransfer(ctx context.Context, dst io.Writer, src io.Reader, total int64, job *remoteTransfer) error {
+func (p *Process) beginTransfer(job *remoteTransfer, total int64) {
 	p.tools.mu.Lock()
 	job.state.State, job.state.Total = "running", total
+	job.state.StartedUnixMillis = time.Now().UnixMilli()
 	p.tools.mu.Unlock()
+}
+
+func (p *Process) copyTransfer(ctx context.Context, dst io.Writer, src io.Reader, job *remoteTransfer) error {
 	buffer := make([]byte, 64<<10)
 	for ctx.Err() == nil {
 		n, err := src.Read(buffer)
@@ -391,7 +427,7 @@ func readOnlyGitArgs(args []string) bool {
 		if arg == "--" {
 			break
 		}
-		if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--max-count=") {
+		if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--max-count=") || strings.HasPrefix(arg, "--skip=") {
 			continue
 		}
 		switch arg {
@@ -400,6 +436,7 @@ func readOnlyGitArgs(args []string) bool {
 			"--root", "--no-commit-id", "--name-status", "-r", "-M", "--no-relative", "--ours", "--cached", "--no-index", "--no-ext-diff",
 			"--no-textconv", "--no-color", "--no-renames", "--submodule=short", "--no-indent-heuristic", "--diff-algorithm=myers", "-U3", "-p",
 			"--full-tree", "--stage", "--full-name":
+		case "--numstat", "--ignore-all-space", "--format=%H%x00%ct%x00%an%x00%s%x00%B":
 		default:
 			return false
 		}

@@ -1,0 +1,324 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohssh/internal/model"
+)
+
+func chatWriterLock(key model.ConversationKey) (string, error) {
+	if key.NativeID == "" {
+		return "", errors.New("chat has no saved provider identity")
+	}
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dir = filepath.Join(dir, "ohssh", "conversation-locks")
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%s", key.AgentID, key.HostID, key.ProfileID, key.NativeID))
+	return filepath.Join(dir, fmt.Sprintf("%x.lock", sum)), nil
+}
+
+func handoffPaneIdentity(pane model.Pane) (model.ConversationKey, error) {
+	if pane.Status != model.Exited {
+		return model.ConversationKey{}, errors.New("请先正常退出终端里的 Agent，等终端状态显示已退出后再继续")
+	}
+	kind := pane.Agent
+	if kind == "" {
+		kind = pane.Command.AgentKind()
+	}
+	id := agent.ID(kind)
+	if chatAdapter(id) == nil || !validAgentID(pane.AgentID) {
+		return model.ConversationKey{}, errors.New("没有可确认的 Claude 或 Codex 对话 ID")
+	}
+	profile, err := chatIdentity(id)
+	if err == nil && pane.AgentProfile != "" && pane.AgentProfile != profile {
+		return model.ConversationKey{}, errors.New("当前 CLI 登录目录与终端的原始登录目录不一致")
+	}
+	return model.ConversationKey{AgentID: id, HostID: "local", ProfileID: profile, NativeID: pane.AgentID}, err
+}
+
+func liveTerminalWriter(state model.State, key model.ConversationKey, except string) bool {
+	for _, session := range state.Sessions {
+		if session.HostID != key.HostID {
+			continue
+		}
+		for _, pane := range session.AllPanes() {
+			kind := pane.Agent
+			if kind == "" {
+				kind = pane.Command.AgentKind()
+			}
+			if pane.ID != except && pane.Status == model.Running && agent.ID(kind) == key.AgentID &&
+				pane.AgentID == key.NativeID && (pane.AgentProfile == "" || pane.AgentProfile == key.ProfileID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
+	if !d.hosted {
+		return fail(ipc.ErrProtocol)
+	}
+	d.mu.Lock()
+	session := d.state.Session(request.SessionID)
+	source := session.TabForPane(request.PaneID)
+	if source == nil || source.Kind == model.SSHTab {
+		d.mu.Unlock()
+		return fail(errors.New("请选择本机 Agent 分屏"))
+	}
+	pane := *session.Pane(request.PaneID)
+	cwd := session.Dir
+	if _, err := sessionDirectory(pane.CurrentDir); err == nil && !pane.CurrentDirRemote {
+		cwd = pane.CurrentDir
+	}
+	d.mu.Unlock()
+	key, err := handoffPaneIdentity(pane)
+	if err != nil {
+		return fail(err)
+	}
+	if key.AgentID == "claude" && !request.Chat.Trusted {
+		return fail(errors.New("请确认工作目录后再交接 Claude"))
+	}
+	command, err := d.chatCommand(key.AgentID, cwd, key.NativeID, request.Chat.Trusted)
+	if err != nil {
+		return fail(err)
+	}
+	lock, err := chatWriterLock(key)
+	if err != nil {
+		return fail(err)
+	}
+	// The PTY host emits the exit record before it finishes draining output.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if !waitChatUnlock(ctx, lock) {
+		return fail(errors.New("同一对话仍由另一进程持有"))
+	}
+	d.mu.Lock()
+	next := d.state.Clone()
+	session = next.Session(request.SessionID)
+	if session == nil || session.Pane(pane.ID) == nil || *session.Pane(pane.ID) != pane {
+		d.mu.Unlock()
+		return fail(errors.New("源终端状态已变化"))
+	}
+	if liveTerminalWriter(next, key, pane.ID) {
+		d.mu.Unlock()
+		return fail(errors.New("另一终端仍在使用同一对话，请先退出该终端的 Agent"))
+	}
+	session.Pane(pane.ID).RecoveryPaused = true
+	var existing model.Conversation
+	var tabID string
+	for _, tab := range session.Tabs {
+		if entry := next.Conversations[tab.ConversationID]; entry.Key == key {
+			existing, tabID = entry, tab.ID
+			break
+		}
+	}
+	requestID := request.Chat.ClientID
+	if requestID == "" {
+		requestID = rand.Text()
+	}
+	if existing.ID == "" {
+		existing = model.Conversation{ID: rand.Text(), Key: key, CWD: cwd, Trusted: command.Trusted}
+		tabID = rand.Text()
+		session.Tabs = append(session.Tabs, model.Tab{ID: tabID, Kind: model.ChatTab, ConversationID: existing.ID})
+	} else if existing.Owner.Surface == "chat" && existing.PendingHandoff.ID == "" {
+		d.mu.Unlock()
+		return ipc.Result{SessionID: request.SessionID, TabID: tabID, State: new(d.State())}
+	}
+	existing.Owner = model.ConversationOwner{Surface: "chat", Instance: rand.Text(), Generation: existing.Owner.Generation + 1}
+	existing.PendingHandoff = model.Handoff{ID: requestID, SourcePane: pane.ID, Target: "chat", Stage: "starting"}
+	if next.Conversations == nil {
+		next.Conversations = make(map[string]model.Conversation)
+	}
+	next.Conversations[existing.ID] = existing
+	session.SelectTab(tabID)
+	err = d.save(next)
+	d.mu.Unlock()
+	if err != nil {
+		return fail(err)
+	}
+	config := chatHostConfig{ConversationID: existing.ID, Instance: existing.Owner.Instance, Generation: existing.Owner.Generation, Token: rand.Text(), Start: command, WriterLock: lock}
+	snapshot, err := launchChatHost(d.profile, config)
+	if err != nil {
+		d.finishChatHandoff(existing, "target-failed", err.Error())
+		return fail(err)
+	}
+	d.finishChatHandoff(existing, "", "")
+	return ipc.Result{SessionID: request.SessionID, TabID: tabID, State: new(d.State()), ChatHost: &snapshot}
+}
+
+func (d *Daemon) finishChatHandoff(conversation model.Conversation, stage, problem string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	entry, ok := next.Conversations[conversation.ID]
+	if !ok || entry.Owner != conversation.Owner || entry.PendingHandoff.ID != conversation.PendingHandoff.ID {
+		return
+	}
+	if stage == "" {
+		entry.PendingHandoff = model.Handoff{}
+	} else {
+		entry.PendingHandoff.Stage, entry.PendingHandoff.Problem = stage, problem
+	}
+	next.Conversations[entry.ID] = entry
+	_ = d.save(next)
+}
+
+func (d *Daemon) chatToTerminal(request ipc.Control) ipc.Result {
+	if !d.hosted {
+		return fail(ipc.ErrProtocol)
+	}
+	d.mu.Lock()
+	next := d.state.Clone()
+	conversation, exists := next.Conversations[request.Chat.ConversationID]
+	session := next.Session(request.SessionID)
+	if !exists || session == nil || session.Tab(request.TabID) == nil || session.Tab(request.TabID).ConversationID != conversation.ID ||
+		conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation || !validAgentID(conversation.Key.NativeID) ||
+		conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Stage == "releasing" {
+		d.mu.Unlock()
+		return fail(errors.New("对话尚未保存或正在交接"))
+	}
+	if liveTerminalWriter(next, conversation.Key, "") {
+		d.mu.Unlock()
+		return fail(errors.New("另一终端仍在使用同一对话"))
+	}
+	lock, err := chatWriterLock(conversation.Key)
+	if err != nil {
+		d.mu.Unlock()
+		return fail(err)
+	}
+	if profile, err := chatIdentity(conversation.Key.AgentID); err != nil || profile != conversation.Key.ProfileID {
+		d.mu.Unlock()
+		return fail(errors.New("当前 CLI 登录目录与原对话不一致"))
+	}
+	operation := request.Chat.ClientID
+	if operation == "" {
+		operation = rand.Text()
+	}
+	conversation.PendingHandoff = model.Handoff{ID: operation, SourceTab: request.TabID, Target: "terminal", Stage: "releasing"}
+	next.Conversations[conversation.ID] = conversation
+	err = d.save(next)
+	d.mu.Unlock()
+	if err != nil {
+		return fail(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	snapshot, err := callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "snapshot"})
+	endpoint := ipc.ChatHostProfile(d.profile, conversation.ID)
+	if err == nil && snapshot.ChatHost != nil {
+		if snapshot.ChatHost.Working || len(snapshot.ChatHost.Pending) > 0 {
+			d.finishChatHandoff(conversation, "", "")
+			return fail(errors.New("请先完成当前对话轮次和审批"))
+		}
+		_, _ = callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "release", Chat: request.Chat})
+	}
+	// The host exits after the provider is reaped. Its lock also covers a lost release reply.
+	if !waitChatUnlock(ctx, filepath.Join(endpoint.Root, endpoint.Socket+".lock")) || !waitChatUnlock(ctx, lock) || detachedChatProcess(endpoint, conversation.Owner.Instance) {
+		d.finishChatHandoff(conversation, "ownership-unknown", "未确认原进程退出")
+		return fail(errors.New("未确认原聊天进程退出，请稍后重试"))
+	}
+	return d.openHandoffTerminal(request.SessionID, conversation, lock)
+}
+
+func (d *Daemon) startConversationPane(session model.Session, previous model.Pane, restore bool) (model.Pane, *terminal, error) {
+	conversation, exists := d.state.Conversations[previous.ConversationID]
+	if !exists || conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != previous.ID ||
+		conversation.PendingHandoff.ID != "" || !validAgentID(conversation.Key.NativeID) {
+		return previous, nil, errors.New("此对话已由另一处持有")
+	}
+	profile, err := chatIdentity(conversation.Key.AgentID)
+	if err != nil || profile != conversation.Key.ProfileID {
+		return previous, nil, errors.New("当前 CLI 登录目录与原对话不一致")
+	}
+	lock, err := chatWriterLock(conversation.Key)
+	if err != nil {
+		return previous, nil, err
+	}
+	release, err := lockHostFile(lock, false)
+	if err != nil {
+		return previous, nil, errors.New("同一对话仍由另一进程持有")
+	}
+	release()
+	options, title, err := commandOptionsWithPath(conversation.CWD, previous.Command, d.state.Settings.AgentPaths[previous.Command.AgentName])
+	if err != nil {
+		return previous, nil, err
+	}
+	pane, term, err := d.startPreparedPane(session.ID, previous.Command, previous.ID, conversation.Key.NativeID, session.Name, restore, "", options, title, lock)
+	if err != nil {
+		return previous, nil, err
+	}
+	pane.ConversationID, pane.Agent, pane.Name = previous.ConversationID, previous.Agent, previous.Name
+	return pane, term, nil
+}
+
+func waitChatUnlock(ctx context.Context, path string) bool {
+	tick := time.NewTicker(40 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		release, err := lockHostFile(path, false)
+		if err == nil {
+			release()
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+}
+
+func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conversation, lock string) ipc.Result {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	session := next.Session(sessionID)
+	current, known := next.Conversations[conversation.ID]
+	if session == nil || !known || current.Owner != conversation.Owner || current.PendingHandoff.ID != conversation.PendingHandoff.ID {
+		return fail(errors.New("对话归属已变化"))
+	}
+	command := model.Command{Kind: model.AgentTool, AgentName: current.Key.AgentID}
+	options, title, err := commandOptionsWithPath(current.CWD, command, next.Settings.AgentPaths[command.AgentName])
+	if err != nil {
+		return d.failedHandoffTerminalLocked(next, current, err)
+	}
+	pane, term, err := d.startPreparedPane(session.ID, command, rand.Text(), current.Key.NativeID, session.Name, false, "", options, title, lock)
+	if err != nil {
+		return d.failedHandoffTerminalLocked(next, current, err)
+	}
+	pane.Agent = model.CommandKind(current.Key.AgentID)
+	pane.ConversationID = current.ID
+	tab := model.Tab{ID: rand.Text(), Kind: model.TerminalTab, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
+	session.Tabs = append(session.Tabs, tab)
+	session.SelectTab(tab.ID)
+	current.Owner = model.ConversationOwner{Surface: "terminal", Instance: pane.ID, Generation: current.Owner.Generation + 1}
+	current.PendingHandoff = model.Handoff{}
+	next.Conversations[current.ID] = current
+	if err = d.save(next); err != nil {
+		term.retire()
+		return fail(err)
+	}
+	d.trackTerminal(term)
+	return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}
+}
+
+func (d *Daemon) failedHandoffTerminalLocked(next model.State, current model.Conversation, problem error) ipc.Result {
+	current.PendingHandoff.Stage, current.PendingHandoff.Problem = "target-failed", problem.Error()
+	next.Conversations[current.ID] = current
+	return fail(errors.Join(problem, d.save(next)))
+}

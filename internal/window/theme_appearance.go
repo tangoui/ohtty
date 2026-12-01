@@ -1,0 +1,95 @@
+package window
+
+import (
+	"github.com/tangoui/tango/ui/theme"
+	"github.com/tangoui/tango/uihost"
+)
+
+var windowAccents = []struct{ name, color string }{
+	{"中性灰", "#18181b"},
+	{"蓝色", "#2563eb"},
+	{"橙色", "#ea7a1f"},
+	{"绿色", "#16a34a"},
+	{"紫色", "#7c3aed"},
+	{"玫红", "#db2777"},
+}
+
+func configuredWorkspaceTheme(dark bool, prefs terminalAppearance) *theme.Theme {
+	var options []theme.ShadcnArg
+	if dark {
+		options = append(options, theme.Dark())
+	}
+	for _, accent := range windowAccents[1:] {
+		if prefs.Accent == accent.color {
+			options = append(options, theme.WithPrimary(theme.Hex(accent.color)))
+			break
+		}
+	}
+	th := theme.Shadcn(options...)
+	tuneWindowTheme(th)
+	if prefs.WindowFollows {
+		background := theme.Hex(prefs.scheme(dark).Background)
+		th.BgLayout = theme.Mix(th.BgLayout, background, .65)
+	}
+	return th
+}
+
+func (w *Window) terminalAppearance() terminalAppearance {
+	if w.manager != nil {
+		return w.manager.sidebar.TerminalAppearance
+	}
+	return w.appearancePrefs
+}
+
+func (w *Window) setTerminalAppearance(prefs terminalAppearance, themeChanged bool) {
+	if w.manager == nil {
+		w.appearancePrefs = prefs
+		w.invalidate()
+		return
+	}
+	w.manager.sidebar.TerminalAppearance = prefs
+	w.manager.scheduleSidebarWrite()
+	w.manager.refreshAppearance(themeChanged)
+}
+
+func (m *Manager) refreshAppearance(themeChanged bool) {
+	if m.app == nil {
+		return
+	}
+	m.app.Post(func() {
+		for _, window := range m.windows {
+			if !themeChanged {
+				window.invalidate()
+				continue
+			}
+			followSystem := window.appearanceSetting == ""
+			uihost.FollowSystemTheme(window.runner, followSystem)
+			if !followSystem {
+				window.runner.SetTheme(configuredWorkspaceTheme(window.appearanceSetting == "dark", m.sidebar.TerminalAppearance))
+			}
+		}
+	})
+}
+
+func (w *Window) setAppearance(appearance string) {
+	w.appearanceSetting = appearance
+	w.appearanceView.slot = ""
+	if w.manager == nil {
+		w.invalidate()
+		return
+	}
+	w.manager.sidebar.Appearance = appearance
+	for _, window := range w.manager.windows {
+		window.appearanceSetting = appearance
+		window.appearanceView.slot = ""
+	}
+	w.manager.scheduleSidebarWrite()
+	w.manager.refreshAppearance(true)
+}
+
+func (w *Window) terminalFontSize() int {
+	if w.manager != nil && w.manager.sidebar.TerminalFontSize >= 11 && w.manager.sidebar.TerminalFontSize <= 18 {
+		return w.manager.sidebar.TerminalFontSize
+	}
+	return 13
+}

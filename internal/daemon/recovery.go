@@ -137,14 +137,14 @@ func (d *Daemon) recoverPane(s *model.Session, previous model.Pane) (model.Pane,
 	if err == nil {
 		previous.CurrentDir, previous.CurrentDirRemote = status.CWD, status.Remote
 		previous.Status = model.Running
-		term.agentKind = previous.Command.Kind
+		term.agentKind = previous.Command.AgentKind()
 		if previous.Agent != "" {
 			term.agentKind = previous.Agent
 		}
 		term.command.line, term.command.agent = status.Command, commandAgent(status.Command)
 		return previous, term
 	}
-	if tab := s.TabForPane(previous.ID); tab != nil && tab.Kind == model.SSHTab {
+	if tab := s.TabForPane(previous.ID); tab != nil && tab.Kind == model.SSHTab && previous.Command.Kind != model.ToolOperation {
 		previous.Status = model.Interrupted
 		return previous, nil
 	}
@@ -166,6 +166,22 @@ func (d *Daemon) recoverPane(s *model.Session, previous model.Pane) (model.Pane,
 	if status.ProcessKey != "" && processKey(status.PID) == status.ProcessKey {
 		return previous, nil
 	}
+	if previous.Command.Kind == model.ToolOperation {
+		previous.Status = model.Interrupted
+		if previous.InterruptedAt.IsZero() {
+			previous.InterruptedAt = time.Now()
+		}
+		return previous, nil
+	}
+	if previous.ConversationID != "" {
+		if d.state.Settings.RestoreCommands != "ask" {
+			if pane, terminal, err := d.startConversationPane(*s, previous, true); err == nil {
+				return pane, terminal
+			}
+		}
+		previous.Status, previous.InterruptedAt = model.Interrupted, time.Now()
+		return previous, nil
+	}
 
 	dir := s.Dir
 	for _, candidate := range []string{status.CWD, previous.CurrentDir, s.Dir} {
@@ -176,7 +192,7 @@ func (d *Daemon) recoverPane(s *model.Session, previous model.Pane) (model.Pane,
 	}
 	command, pending := restoreCommand(previous, status.Command, d.state.Settings)
 	pane, term, err := d.startPane(s.ID, dir, command, previous.ID, previous.AgentID, s.Name, true, pending)
-	if err != nil && (command.Kind == model.Claude || command.Kind == model.Codex) {
+	if err != nil && (command.Kind == model.AgentTool || command.Kind == model.Claude || command.Kind == model.Codex) {
 		pane, term, err = d.startPane(s.ID, dir, model.Command{Kind: model.Shell}, previous.ID, "", s.Name, true, "")
 	}
 	if err != nil {
@@ -239,6 +255,15 @@ func recoveryCommandLine(line string) string {
 
 func restoreCommand(pane model.Pane, previous string, settings model.Settings) (model.Command, string) {
 	switch pane.Command.Kind {
+	case model.AgentTool:
+		kind := pane.Command.AgentKind()
+		if kind == model.Claude || kind == model.Codex {
+			if settings.RestoreCommands != "ask" {
+				return pane.Command, ""
+			}
+			return restoreAgent(kind, pane.AgentID, settings.RestoreCommands)
+		}
+		return model.Command{Kind: model.Shell}, ""
 	case model.Claude, model.Codex:
 		return restoreAgent(pane.Command.Kind, pane.AgentID, settings.RestoreCommands)
 	}

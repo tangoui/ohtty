@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohssh/internal/agent"
+
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
@@ -27,7 +29,7 @@ func (t *commandTracker) observe(e vt.Event, at time.Time, settings model.Notifi
 	case vt.EventCommandEnd:
 		start, line, agent := t.started, t.line, t.agent
 		*t = commandTracker{}
-		if start.IsZero() || !e.HasExitCode || agent != "" || at.Sub(start) < settings.Threshold(e.ExitCode) {
+		if start.IsZero() || !e.HasExitCode || agent == model.Claude || agent == model.Codex || at.Sub(start) < settings.Threshold(e.ExitCode) {
 			break
 		}
 		result := model.AttentionEvent{Reason: model.Done, Source: "shell", At: at, ExitCode: e.ExitCode, Summary: line, Duration: at.Sub(start)}
@@ -42,10 +44,10 @@ func (t *commandTracker) observe(e vt.Event, at time.Time, settings model.Notifi
 
 func commandAgent(line string) model.CommandKind {
 	name := commandProgram(line)
-	if name == "codex" || name == "claude" {
-		return model.CommandKind(name)
+	for _, suffix := range []string{".exe", ".cmd", ".bat"} {
+		name = strings.TrimSuffix(name, suffix)
 	}
-	return ""
+	return model.CommandKind(agent.DetectProgram(name))
 }
 
 func commandProgram(line string) string {
@@ -58,7 +60,7 @@ func commandProgram(line string) string {
 		if strings.Contains(field, "=") {
 			continue
 		}
-		base := field[strings.LastIndex(field, "/")+1:]
+		base := field[strings.LastIndexAny(field, "/\\")+1:]
 		base = strings.Trim(base, "\"';&|")
 		return model.SafeSummary(base)
 	}

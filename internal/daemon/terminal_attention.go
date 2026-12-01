@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	agentcatalog "github.com/tangoui/ohssh/internal/agent"
+
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
@@ -59,9 +61,7 @@ func (d *Daemon) updateForegroundLocked(t *terminal, program, development string
 		}
 	}
 	frame := ipc.Marshal(ipc.State, 0, 0, d.eventSeq.Add(1), d.state)
-	for peer := range d.peers {
-		peer.Send(frame)
-	}
+	d.broadcastStateLocked(d.state, frame)
 }
 
 var localDirectoryHost, _ = os.Hostname()
@@ -111,10 +111,10 @@ func (d *Daemon) scanApproval(t *terminal) {
 		return
 	}
 	agent := t.agentKind
-	if t.command.agent == model.Claude || t.command.agent == model.Codex {
+	if t.command.agent != "" {
 		agent = t.command.agent
 	}
-	if agent != model.Claude && agent != model.Codex {
+	if _, ok := agentcatalog.Lookup(agentcatalog.ID(agent)); !ok {
 		return
 	}
 	settings := d.state.Settings.Notifications

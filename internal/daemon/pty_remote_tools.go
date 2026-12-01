@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"path"
-	"strings"
 	"time"
 
 	"github.com/tangoui/ohssh/internal/ipc"
@@ -15,6 +13,15 @@ func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {
 	}
 	switch request.Op {
 	case "sshTool":
+		if request.Name == "agentInventory" {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			output, err := h.ssh.AgentInventory(ctx, request.AgentName, request.AgentProbe)
+			if err != nil {
+				return fail(err)
+			}
+			return ipc.Result{RemoteOutput: &output}
+		}
 		if request.Name == "git" {
 			ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 			defer cancel()
@@ -36,21 +43,11 @@ func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {
 	case "remoteTransferCancel":
 		h.ssh.CancelTransfer(request.Name)
 	case "remoteTransferRetry":
-		for _, job := range h.ssh.Transfers() {
-			if job.ID != request.Name || (job.State != "failed" && job.State != "cancelled") {
-				continue
-			}
-			directory := strings.TrimSuffix(request.RemoteTool.Directory, "/")
-			relative, ok := strings.CutPrefix(job.Path, directory+"/")
-			if !ok || strings.Contains(relative, "../") || path.IsAbs(relative) {
-				return fail(ipc.ErrProtocol)
-			}
-			tool := ipc.RemoteTool{Directory: request.RemoteTool.Directory, Direction: job.Direction, LocalPath: job.LocalPath, Path: []byte(relative)}
-			if err := h.ssh.StartTransfer(tool); err != nil {
-				return fail(err)
-			}
-			break
+		if err := h.ssh.RetryTransfer(request.Name, request.RemoteTool.Conflict); err != nil {
+			return fail(err)
 		}
+	case "remoteTransferClear":
+		h.ssh.ClearCompletedTransfers()
 	case "remoteTransferList":
 	case "sshForwardStart":
 		if err := h.ssh.StartForward(request.ForwardRule); err != nil {
@@ -70,5 +67,5 @@ func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {
 	default:
 		return fail(ipc.ErrProtocol)
 	}
-	return ipc.Result{Transfers: h.ssh.Transfers(), Inspect: &ipc.InspectionResult{}}
+	return ipc.Result{Transfers: h.ssh.Transfers(), Inspect: &ipc.InspectionResult{SFTP: &ipc.SFTPStatus{Ready: h.ssh.Status().Stage == "ready", Polished: true}}}
 }

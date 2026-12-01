@@ -103,19 +103,20 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 	w.settingsSection = "通用"
 	runner, surface, err := uihost.Open(m.app, uihost.Options{Surface: tango.SurfaceOptions{
 		Title: "ohssh", Width: 1140, Height: 720, MinWidth: 900, MinHeight: 510, Resizable: true, Centered: true,
-		Appearance: windowAppearance(),
-	}, Theme: themeMode, Flavor: workspaceTheme, Customize: tuneWindowTheme}, w.page, ui.RunnerOptions{})
+		Appearance: windowAppearance(), AcceptFiles: true,
+	}, Theme: themeMode, Flavor: func(dark bool, _ *theme.Color) *theme.Theme {
+		return configuredWorkspaceTheme(dark, m.sidebar.TerminalAppearance)
+	}}, w.page, ui.RunnerOptions{})
 	if err != nil {
 		cancel()
 		log.Printf("打开窗口 %v", err)
 		return
 	}
 	w.runner, w.surface = runner, surface
+	uihost.AcceptDrops(runner, surface)
 	if appearance != "" {
 		uihost.FollowSystemTheme(w.runner, false)
-		th := workspaceTheme(appearance == "dark", nil)
-		tuneWindowTheme(th)
-		w.runner.SetTheme(th)
+		w.runner.SetTheme(configuredWorkspaceTheme(appearance == "dark", m.sidebar.TerminalAppearance))
 	}
 	m.windows = append(m.windows, w)
 	m.active = w
@@ -196,6 +197,8 @@ type Window struct {
 	sshForm                            sshEditor
 	sshPanes                           map[string]*sshPaneView
 	sftpAfterConnect                   string
+	sftpTransfers                      map[string]int
+	sftpBadgePoll                      time.Time
 	manager                            *Manager
 	runner                             *ui.Runner
 	surface                            *tango.Surface
@@ -263,9 +266,17 @@ type Window struct {
 	tabScrollActive                    bool
 	inspection                         inspectionView
 	settingsSection                    string
+	agentPicker                        agentPicker
+	chats                              map[string]*chatView
+	chatHandoffOpen                    bool
+	chatHandoffPane                    string
+	chatContext                        chatContextView
+	agentTools                         agentToolsView
 	settingsSearch                     string
 	settingsSearchFocus                bool
 	appearanceSetting                  string
+	appearanceView                     appearancePanel
+	appearancePrefs                    terminalAppearance
 	confirmDaemonQuit                  bool
 	sessionTitles                      map[string]string
 	sessionTitleSelection              selection
@@ -273,6 +284,7 @@ type Window struct {
 	renameTabID                        string
 	renameTabName                      string
 	renameTabFocus                     bool
+	tabRenamePending                   ipc.Control
 	closeTabIDs                        []string
 	closeTabSession                    string
 	closeTabsPrompt                    bool
@@ -320,6 +332,8 @@ func (w *Window) showPane(pane string) {
 			w.selectTab(tab.ID)
 		}
 		w.setPane(pane)
+	} else if tab := session.Tab(pane); tab != nil && tab.Kind == model.ChatTab {
+		w.selectTab(tab.ID)
 	}
 	w.targetPane = ""
 }
@@ -459,6 +473,7 @@ func (w *Window) update(state model.State) {
 	}
 	previous := w.view.pane
 	w.state, w.known = state, true
+	w.checkToolOperation()
 	w.sessionTitles = nil
 	w.updateAttention(state.Attention)
 	previousSession, previousTab := w.view.session, w.view.tab
@@ -528,7 +543,13 @@ func (w *Window) call(request ipc.Control, done func(ipc.Result)) {
 	w.busy = true
 	w.problem = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(w.ctx, 8*time.Second)
+		timeout := 8 * time.Second
+		if request.Op == "chatCreate" || request.Op == "terminalToChat" {
+			timeout = 40 * time.Second
+		} else if request.Command.AgentKind() == model.Claude || request.Command.AgentKind() == model.Codex || request.Command.Kind == model.AgentTool || request.Op == "remoteAgentTerminal" {
+			timeout = 26 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(w.ctx, timeout)
 		defer cancel()
 		var result ipc.Result
 		err := remote.Call(ctx, request, &result)
@@ -597,9 +618,66 @@ func (w *Window) shortcuts() {
 		}
 	}
 	bind("CmdOrCtrl+N", w.openCreate)
-	bind("CmdOrCtrl+T", func() { w.createTab(model.Command{Kind: model.Shell}) })
+	bind("CmdOrCtrl+T", func() { w.openAgentPicker(w.tabPickerScope()) })
+	for _, key := range []string{"Up", "Down", "Enter", "CmdOrCtrl+Enter"} {
+		if _, err := uihost.ShortcutWithContext(w.surface, key, uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
+			p := &w.agentPicker
+			if !p.open || !p.searchFocused || k.Composing {
+				return false
+			}
+			if k.Event.Down {
+				switch key {
+				case "Up":
+					p.move--
+				case "Down":
+					p.move++
+				case "Enter", "CmdOrCtrl+Enter":
+					p.submit, p.alternate = true, key == "CmdOrCtrl+Enter"
+				}
+				w.invalidate()
+			}
+			return true
+		}); err != nil {
+			log.Printf("agent picker shortcut %s: %v", key, err)
+		}
+	}
+	if _, err := uihost.ShortcutWithContext(w.surface, "Enter", uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
+		if w.agentPicker.open || w.settingsOpen || w.paletteOpen || k.Composing || !k.TextInput {
+			return false
+		}
+		tab := w.currentTab(w.state.Session(w.view.session))
+		if tab == nil || tab.Kind != model.ChatTab {
+			return false
+		}
+		view := w.chats[tab.ConversationID]
+		if view == nil || !view.composerFocused || view.customModel {
+			return false
+		}
+		if k.Event.Down && !k.Event.Repeat {
+			view.submit = true
+			w.invalidate()
+		}
+		return true
+	}); err != nil {
+		log.Printf("chat send shortcut: %v", err)
+	}
+	bind("CmdOrCtrl+Shift+J", func() { w.confirmTerminalHandoff(w.view.pane) })
 	bind("CmdOrCtrl+Shift+E", func() { w.openInspectionTab(model.FilesTab, nil) })
 	bind("CmdOrCtrl+Shift+G", func() { w.openInspectionTab(model.GitTab, nil) })
+	for key, step := range map[string]int{"F7": 1, "Shift+F7": -1} {
+		if _, err := uihost.ShortcutWithContext(w.surface, key, uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
+			if w.settingsOpen || w.paletteOpen || w.inspection.page != gitPage || len(w.inspection.git.hunks) == 0 || w.inspection.git.allChanges {
+				return false
+			}
+			if k.Event.Down {
+				w.inspection.git.moveHunk(step)
+				w.invalidate()
+			}
+			return true
+		}); err != nil {
+			log.Printf("shortcut %s: %v", key, err)
+		}
+	}
 	bind("Ctrl+Tab", w.previousTab)
 	if runtime.GOOS == "darwin" {
 		bind("Cmd+Q", w.manager.app.Quit)

@@ -254,6 +254,10 @@ func fileToolbarSwitch(c *ui.Context, label string, value *bool) (changed bool) 
 func (w *Window) inspectionSplit(c *ui.Context, left, right func()) {
 	pref := w.inspectionPreference()
 	side := pref.FilesWidth
+	defaultWidth := float32(.34)
+	if w.inspection.page == string(model.SFTPTab) {
+		defaultWidth = .42
+	}
 	git := w.inspection.page == gitPage
 	if git {
 		side = pref.GitWidth
@@ -268,7 +272,7 @@ func (w *Window) inspectionSplit(c *ui.Context, left, right func()) {
 			if side > 0 {
 				panel.Size(side)
 			} else {
-				panel.DefaultPercent(.34)
+				panel.DefaultPercent(defaultWidth)
 			}
 			panel.OnResize(func(width float32) {
 				updated := w.inspectionPreference()
@@ -549,42 +553,44 @@ func (w *Window) filePreview(c *ui.Context) {
 		case f.preview == nil:
 			inspectionEmpty(c, "选择文件以预览")
 		default:
-			file := f.preview
-			pref := w.inspectionPreference()
-			ui.Text(c, inspectLabel(string(pref.File))).Weight(text.Medium).Ellipsis()
-			if file.Truncated {
-				ui.Text(c, "预览已截断到 2 MiB").Secondary()
-			}
-			switch {
-			case file.Special != "":
-				inspectionEmpty(c, specialFileLabel(file.Special))
-			case file.Size == 0:
-				inspectionEmpty(c, "空文件")
-			case f.image != nil:
-				w.imagePreview(c, inspectLabel(string(pref.File)))
-			case f.markdown && !file.Binary:
-				ui.Markdown(c, string(file.Data), layout.Fill(), layout.MinH(0)).Virtual()
-			case file.Binary:
-				inspectionEmpty(c, fmt.Sprintf("%s · %d 字节", file.MIME, file.Size))
-			default:
-				th := inspectionEditorTheme(c)
-				if f.text == nil {
-					f.text = editor.NewState(string(file.Data), string(pref.File), th)
-					f.text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
-					if f.previewLine > 0 {
-						f.text.RevealLine(f.previewLine-1, editor.RevealCenter)
-					}
-				}
-				f.text.Theme = th
-				editor.View(c, f.text).ReadOnly(true).Layout(layout.Fill(), layout.MinH(0)).
-					Box().Semantics(a11y.RoleTextbox, "文件预览")
-			}
+			filePreviewContent(c, f, string(w.inspectionPreference().File))
 		}
 	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer)
 }
 
-func (w *Window) imagePreview(c *ui.Context, name string) {
-	f := &w.inspection.files
+func filePreviewContent(c *ui.Context, f *fileInspection, name string) {
+	file := f.preview
+	ui.Text(c, inspectLabel(name)).Weight(text.Medium).Ellipsis()
+	if file.Truncated {
+		ui.Text(c, "预览已截断到 2 MiB").Secondary()
+	}
+	switch {
+	case file.Special != "":
+		inspectionEmpty(c, specialFileLabel(file.Special))
+	case file.Size == 0:
+		inspectionEmpty(c, "空文件")
+	case f.image != nil:
+		fileImagePreview(c, f, inspectLabel(name))
+	case f.markdown && !file.Binary:
+		ui.Markdown(c, string(file.Data), layout.Fill(), layout.MinH(0)).Virtual()
+	case file.Binary:
+		inspectionEmpty(c, fmt.Sprintf("%s · %d 字节", file.MIME, file.Size))
+	default:
+		th := inspectionEditorTheme(c)
+		if f.text == nil {
+			f.text = editor.NewState(string(file.Data), name, th)
+			f.text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
+			if f.previewLine > 0 {
+				f.text.RevealLine(f.previewLine-1, editor.RevealCenter)
+			}
+		}
+		f.text.Theme = th
+		editor.View(c, f.text).ReadOnly(true).Layout(layout.Fill(), layout.MinH(0)).
+			Box().Semantics(a11y.RoleTextbox, "文件预览")
+	}
+}
+
+func fileImagePreview(c *ui.Context, f *fileInspection, name string) {
 	ui.Row(c, func() {
 		ui.Row(c, func() {}, layout.Grow(1))
 		if ui.Button(c, "适应").Small().Text().Clicked() {
@@ -617,7 +623,10 @@ func (w *Window) imagePreview(c *ui.Context, name string) {
 
 func (w *Window) zoomFileImage(factor float32) {
 	f := &w.inspection.files
-	if w.settingsOpen || w.inspection.page != filesPage || f.image == nil {
+	if w.inspection.page == string(model.SFTPTab) {
+		f = &w.inspection.remoteFiles.viewer
+	}
+	if w.settingsOpen || f.image == nil {
 		return
 	}
 	scale := f.imageScale

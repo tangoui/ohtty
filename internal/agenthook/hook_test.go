@@ -20,6 +20,8 @@ func TestAgentPayloads(t *testing.T) {
 		{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"Bash","session_id":"four"}`, model.Approval, "four"},
 		{"codex", `{"type":"agent-turn-complete","thread-id":"three","turn-id":"4","last-assistant-message":"Done"}`, model.Done, "three"},
 		{"codex", `{"hook_event_name":"PermissionRequest","session_id":"four","tool_name":"Bash","tool_input":{"command":"true"}}`, model.Approval, "four"},
+		{"qwen-code", `{"hook_event_name":"Stop","session_id":"five"}`, model.Done, "five"},
+		{"gemini", `{"hook_event_name":"AfterAgent","session_id":"six"}`, model.Done, "six"},
 	} {
 		e, err := Decode(tc.agent, []byte(tc.input))
 		if err != nil || e.Reason != tc.reason || e.AgentID != tc.id {

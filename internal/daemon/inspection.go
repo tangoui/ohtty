@@ -38,12 +38,12 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 		return fail(os.ErrClosed)
 	}
 	switch req.Op {
-	case "openRemoteTab", "remoteFileList", "remoteFileRead", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "gitStatus", "gitLog", "gitCommitFiles", "gitDiff":
+	case "openRemoteTab", "remoteFileList", "remoteFileRead", "remoteFileNavigate", "remoteFileTerminal", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "remoteTransferClear", "gitStatus", "gitLog", "gitCommitFiles", "gitDiff":
 		remote, hostID, directory := d.findRemoteHost(req)
 		if hostID != "" {
 			return d.remoteInspection(ctx, req, remote, hostID, directory)
 		}
-		if ipc.InspectionCapability(req.Op) == ipc.RemoteToolsV1 {
+		if capability := ipc.InspectionCapability(req.Op); capability == ipc.RemoteToolsV1 || capability == ipc.SFTPPolishV1 {
 			return fail(errors.New("找不到用于打开远程标签页的 SSH 主机"))
 		}
 	}
@@ -64,15 +64,16 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 		}
 		dir := string(target.Absolute)
 		if !target.Directory {
-			if req.TabKind != model.FilesTab {
-				return fail(errors.New("select a repository directory"))
+			if req.TabKind == model.GitTab {
+				dir = filepath.Dir(dir)
+			} else {
+				// Git-to-Files navigation uses the existing inspection root.
+				dir, err = filepath.EvalSymlinks(root.Name())
+				if err != nil {
+					return fail(err)
+				}
+				result.Path = &target
 			}
-			// Git-to-Files navigation uses the existing inspection root.
-			dir, err = filepath.EvalSymlinks(root.Name())
-			if err != nil {
-				return fail(err)
-			}
-			result.Path = &target
 		}
 		if req.TabKind == model.GitTab {
 			repo, err := openGit(ctx, dir)
@@ -93,6 +94,14 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 			dir, err = filepath.EvalSymlinks(strings.TrimSuffix(string(top), "\n"))
 			if err != nil {
 				return fail(err)
+			}
+			if !target.Directory {
+				path, err := filepath.Rel(dir, string(target.Absolute))
+				if err != nil || !filepath.IsLocal(path) {
+					return fail(errors.New("文件位于仓库之外"))
+				}
+				target.Relative = []byte(filepath.ToSlash(path))
+				result.Path = &target
 			}
 		}
 		result.Root.Path = dir
@@ -233,9 +242,13 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 			status, statusErr := repo.status(ctx)
 			result.Status, err = &status, statusErr
 		case "gitLog":
-			result.Commits, err = repo.commits(ctx, req.Inspect.Limit)
+			var page ipc.GitHistory
+			page, err = repo.history(ctx, req.Inspect)
+			result.Commits, result.History = page.Commits, &page
 		case "gitCommitFiles":
-			result.Changes, err = repo.commitFiles(ctx, req.Inspect.Commit)
+			var detail ipc.GitCommit
+			detail, result.Changes, err = repo.commitDetail(ctx, req.Inspect.Commit)
+			result.Commit = &detail
 		case "gitDiff":
 			diff, diffErr := repo.diff(ctx, root, req.Inspect)
 			result.Diff, err = &diff, diffErr

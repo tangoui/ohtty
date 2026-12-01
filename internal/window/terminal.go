@@ -85,8 +85,11 @@ func (w *Window) removePane(id string) {
 }
 
 func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
-	widget := terminal.View(c, view.term).FontSize(float32(w.terminalFontSize())).Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
-	if w.focusPending && w.view.pane == id {
+	prefs := w.terminalAppearance()
+	widget := terminal.View(c, view.term).Scheme(prefs.effectiveScheme(c.Theme.Dark)).
+		FontSize(float32(w.terminalFontSize())).FontFamily(prefs.FontFamily).Cursor(prefs.Cursor, false).
+		Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
+	if w.focusPending && w.view.pane == id && !w.agentPicker.open {
 		c.SetFocus(widget.Box().ID())
 		w.focusPending = false
 	}

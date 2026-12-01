@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	agentcatalog "github.com/tangoui/ohssh/internal/agent"
 	"github.com/tangoui/ohssh/internal/client"
 	"github.com/tangoui/ohssh/internal/ipc"
 	"github.com/tangoui/ohssh/internal/model"
@@ -77,7 +78,16 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 			report.ClearApproval = true
 		}
 	default:
-		return ipc.HookReport{}, errors.New("unknown agent")
+		item, known := agentcatalog.Lookup(agentcatalog.ID(agent))
+		if !known || !item.HasHooks {
+			return ipc.HookReport{}, errors.New("unknown agent")
+		}
+		switch p.Event {
+		case "Stop", "AfterAgent", "stop", "agent.end", "turn_end", "agent_end", "post_llm_call":
+			report.Reason, report.Summary = model.Done, p.Assistant
+		case "PermissionRequest", "pre_approval_request":
+			report.Reason, report.Summary = model.Approval, p.Tool
+		}
 	}
 	report.Summary = model.SafeSummary(report.Summary)
 	return report, nil

@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,30 @@ import (
 
 	"github.com/tangoui/ohssh/internal/model"
 )
+
+func TestLoginPathCachesSuccessAndReportsTimeout(t *testing.T) {
+	shell := filepath.Join(t.TempDir(), "login")
+	t.Setenv("OHSSH_TEST_LOGIN_PATH", "/first")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'ohssh-login-path=%s\\n' \"$OHSSH_TEST_LOGIN_PATH\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loginPath(shell, false); err != nil || got != "/first" {
+		t.Fatalf("initial path %q: %v", got, err)
+	}
+	t.Setenv("OHSSH_TEST_LOGIN_PATH", "/second")
+	if got, err := loginPath(shell, false); err != nil || got != "/first" {
+		t.Fatalf("cached path %q: %v", got, err)
+	}
+	if got, err := loginPath(shell, true); err != nil || got != "/second" {
+		t.Fatalf("refreshed path %q: %v", got, err)
+	}
+	// A deadline in the past exercises the timeout response without waiting for a shell.
+	expired, stop := context.WithTimeout(t.Context(), 0)
+	defer stop()
+	if _, err := readLoginPath(expired, shell); err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Fatalf("timeout error: %v", err)
+	}
+}
 
 func TestAgentLookupUsesLoginShell(t *testing.T) {
 	dir := t.TempDir()

@@ -29,13 +29,14 @@ func startRemoteProcess(profile ipc.Profile, spec hostConfig) *transport.Process
 		Chain:          spec.SSH,
 		KnownHosts:     path,
 		Directory:      spec.SSHDirectory,
+		Command:        spec.SSHCommand,
 		ShellRC:        rc,
 		LockKnownHosts: func() (func(), error) { return lockHostFile(path+".lock", true) },
 		Secret:         credentials.System(profile.Root).Read,
 	})
 }
 
-func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string, restoring bool) (model.Pane, *terminal, error) {
+func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string, restoring bool, command ...string) (model.Pane, *terminal, error) {
 	if !d.hosted {
 		return model.Pane{}, nil, errors.New("SSH 需要独立终端宿主")
 	}
@@ -58,7 +59,7 @@ func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string,
 	if paneID == "" {
 		paneID = rand.Text()
 	}
-	term, _, err := launchPTYHost(d.profile, paneID, target.Name, hostConfig{Session: sessionID, Instance: rand.Text(), Token: rand.Text() + rand.Text(), SSH: chain, SSHDirectory: dir, RestoreHistory: restoring})
+	term, _, err := launchPTYHost(d.profile, paneID, target.Name, hostConfig{Session: sessionID, Instance: rand.Text(), Token: rand.Text() + rand.Text(), SSH: chain, SSHDirectory: dir, SSHCommand: command, RestoreHistory: restoring})
 	if err != nil {
 		return model.Pane{}, nil, err
 	}

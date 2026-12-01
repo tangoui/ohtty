@@ -59,6 +59,12 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 	var patch []byte
 	opts := []string{"--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative",
 		"--submodule=short", "--no-indent-heuristic", "--diff-algorithm=myers", "-U3"}
+	if req.IgnoreWhitespace {
+		if repo.legacyRemote {
+			return ipc.GitDiff{}, errors.New("忽略空白需要新版 SSH 终端宿主")
+		}
+		opts = append(opts, "--ignore-all-space")
+	}
 	pathArgs := []string{"--", filepath.ToSlash(path)}
 	if previous != path {
 		pathArgs = append(pathArgs, filepath.ToSlash(previous))
@@ -122,6 +128,25 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 	}
 	binary := before.binary || after.binary || bytes.Contains(patch, []byte("\nBinary files "))
 	result := ipc.GitDiff{Patch: patch, Binary: binary, Truncated: patchTruncated || before.truncated || after.truncated}
+	inHunk := false
+	for line := range bytes.SplitSeq(patch, []byte{'\n'}) {
+		if bytes.HasPrefix(line, []byte("@@ ")) {
+			inHunk = true
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("diff --git ")) {
+			inHunk = false
+		}
+		if !inHunk || len(line) == 0 {
+			continue
+		}
+		switch line[0] {
+		case '+':
+			result.Added++
+		case '-':
+			result.Removed++
+		}
+	}
 	if !binary && !result.Truncated {
 		result.Before, result.After = before.data, after.data
 	}

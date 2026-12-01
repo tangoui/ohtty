@@ -1,6 +1,7 @@
 package window
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/tangoui/ohssh/internal/client"
@@ -11,6 +12,25 @@ import (
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/theme"
 )
+
+func TestDiscoveredRepositoriesGroupAndSort(t *testing.T) {
+	entry := func(path, parent, kind string) ipc.GitRepositoryEntry {
+		return ipc.GitRepositoryEntry{Path: []byte(path), Parent: []byte(parent), Kind: kind}
+	}
+	rows := groupGitRepositories([]ipc.GitRepositoryEntry{
+		entry("z", "", "repository"), entry("b-linked", "a", "worktree"), entry("a/module", "", "submodule"), entry("a", "", "repository"),
+	})
+	if len(rows) != 2 || string(rows[0].entry.Path) != "a" || string(rows[1].entry.Path) != "z" {
+		t.Fatalf("roots = %+v", rows)
+	}
+	var paths []string
+	for _, item := range rows[0].children {
+		paths = append(paths, string(item.Path))
+	}
+	if !reflect.DeepEqual(paths, []string{"a/module", "b-linked"}) {
+		t.Fatalf("children = %v", paths)
+	}
+}
 
 func TestGitDiscoveryView(t *testing.T) {
 	repo := ipc.GitRepositoryEntry{Path: []byte("projects/ohssh"), Kind: "repository", Branch: "main", Changes: 2}

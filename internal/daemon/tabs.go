@@ -17,6 +17,9 @@ func (d *Daemon) duplicateTab(session *model.Session, original *model.Tab) (mode
 	if original.Kind == model.GitTab {
 		return model.Tab{}, nil, errors.New("Git 工作树已有标签页")
 	}
+	if original.Kind == model.ChatTab {
+		return model.Tab{}, nil, errors.New("请从聊天派生新对话")
+	}
 	if !original.IsTerminal() {
 		return tab, nil, nil
 	}
