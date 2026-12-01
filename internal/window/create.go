@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/dialog"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon"

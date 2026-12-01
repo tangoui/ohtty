@@ -3,7 +3,7 @@ package window
 import (
 	"fmt"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/geom"
 	"github.com/tangoui/tango/ui/icon"

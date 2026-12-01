@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/shellintegration"
-	"github.com/tangoui/ohssh/internal/ssh/auth"
-	"github.com/tangoui/ohssh/internal/ssh/config"
-	"github.com/tangoui/ohssh/internal/ssh/credentials"
-	"github.com/tangoui/ohssh/internal/ssh/transport"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/shellintegration"
+	"github.com/tangoui/ohtty/internal/ssh/auth"
+	"github.com/tangoui/ohtty/internal/ssh/config"
+	"github.com/tangoui/ohtty/internal/ssh/credentials"
+	"github.com/tangoui/ohtty/internal/ssh/transport"
 )
 
 func startRemoteProcess(profile ipc.Profile, spec hostConfig) *transport.Process {
@@ -31,12 +31,13 @@ func startRemoteProcess(profile ipc.Profile, spec hostConfig) *transport.Process
 		Directory:      spec.SSHDirectory,
 		Command:        spec.SSHCommand,
 		ShellRC:        rc,
+		ColorFGBG:      terminalColorEnv(spec.TerminalPalette),
 		LockKnownHosts: func() (func(), error) { return lockHostFile(path+".lock", true) },
-		Secret:         credentials.System(profile.Root).Read,
+		Secret:         credentials.System(profile.Root, profile.LegacyRoot).Read,
 	})
 }
 
-func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string, restoring bool, command ...string) (model.Pane, *terminal, error) {
+func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string, restoring bool, palette *ipc.TerminalPalette, command ...string) (model.Pane, *terminal, error) {
 	if !d.hosted {
 		return model.Pane{}, nil, errors.New("SSH 需要独立终端宿主")
 	}
@@ -55,11 +56,14 @@ func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string,
 		return model.Pane{}, nil, errors.New("请选择 SSH 主机")
 	}
 	target := chain[0]
+	if dir == "" {
+		dir = target.DefaultDir
+	}
 	slices.Reverse(chain)
 	if paneID == "" {
 		paneID = rand.Text()
 	}
-	term, _, err := launchPTYHost(d.profile, paneID, target.Name, hostConfig{Session: sessionID, Instance: rand.Text(), Token: rand.Text() + rand.Text(), SSH: chain, SSHDirectory: dir, SSHCommand: command, RestoreHistory: restoring})
+	term, _, err := launchPTYHost(d.profile, paneID, target.Name, hostConfig{Session: sessionID, Instance: rand.Text(), Token: rand.Text() + rand.Text(), SSH: chain, SSHDirectory: dir, SSHCommand: command, RestoreHistory: restoring, TerminalPalette: palette})
 	if err != nil {
 		return model.Pane{}, nil, err
 	}
@@ -69,6 +73,8 @@ func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string,
 
 func (d *Daemon) sshControl(r ipc.Control) ipc.Result {
 	switch r.Op {
+	case "testSSHHost":
+		return d.testSSHHost(r)
 	case "sshStatus", "sshAnswer", "sshRetry":
 		d.mu.Lock()
 		term := d.terminals[r.PaneID]
@@ -136,6 +142,47 @@ func (d *Daemon) sshControl(r ipc.Control) ipc.Result {
 	}
 }
 
+func (d *Daemon) testSSHHost(r ipc.Control) ipc.Result {
+	host := r.SSHHost
+	useStoredSecrets := host.ID != ""
+	if host.ID == "" {
+		host.ID = rand.Text()
+	}
+	if err := host.Validate(); err != nil {
+		return fail(err)
+	}
+	d.mu.Lock()
+	state := d.state.Clone()
+	d.mu.Unlock()
+	chain := []model.SSHHost{host}
+	seen := map[string]bool{host.ID: true}
+	for id := host.JumpID; id != ""; {
+		jump := state.SSHHost(id)
+		if jump == nil || seen[id] || len(chain) >= 8 {
+			return fail(errors.New("跳板链无效"))
+		}
+		seen[id] = true
+		chain = append(chain, *jump)
+		id = jump.JumpID
+	}
+	slices.Reverse(chain)
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+	defer cancel()
+	readSecret := credentials.System(d.profile.Root, d.profile.LegacyRoot).Read
+	return fail(transport.TestConnection(ctx, transport.Options{Chain: chain, KnownHosts: filepath.Join(d.profile.Root, "ssh-known-hosts"), Secret: func(id string) (string, error) {
+		if id == host.ID && r.SSHSecret != "" {
+			return r.SSHSecret, nil
+		}
+		if id == host.ID+"/totp" && r.SSHTOTP != "" {
+			return r.SSHTOTP, nil
+		}
+		if !useStoredSecrets && (id == host.ID || id == host.ID+"/totp") {
+			return "", nil
+		}
+		return readSecret(id)
+	}}))
+}
+
 func (d *Daemon) saveSSHHost(next *model.State, r ipc.Control) error {
 	host := r.SSHHost
 	if host.ID == "" {
@@ -144,6 +191,7 @@ func (d *Daemon) saveSSHHost(next *model.State, r ipc.Control) error {
 	host.Name = strings.TrimSpace(host.Name)
 	host.Host = strings.TrimSpace(host.Host)
 	host.User = strings.TrimSpace(host.User)
+	host.DefaultDir = strings.TrimSpace(host.DefaultDir)
 	if err := host.Validate(); err != nil {
 		return err
 	}

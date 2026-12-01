@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func (w *Window) sidebarPixels() float32 {

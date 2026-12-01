@@ -5,7 +5,7 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"golang.org/x/crypto/ssh"
 )
 

@@ -8,12 +8,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"golang.org/x/crypto/ssh"
 )
 
 // Process adapts an authenticated remote shell to the terminal host's process interface.
 type Process struct {
+	probe      bool
 	target     *ssh.Client
 	tools      *remoteTools
 	ctx        context.Context
@@ -39,7 +40,19 @@ type Options struct {
 	LockKnownHosts func() (func(), error)
 	Secret         func(string) (string, error)
 	ShellRC        string
+	ColorFGBG      string
 	Directory      string
+}
+
+// TestConnection checks the SSH handshake and authentication without opening a shell.
+func TestConnection(ctx context.Context, options Options) error {
+	process := &Process{probe: true}
+	connection, err := process.connect(ctx, options)
+	if err != nil {
+		return err
+	}
+	connection.Close()
+	return nil
 }
 
 func Start(options Options) *Process {
@@ -114,6 +127,9 @@ func (p *Process) stage(stage, message string) {
 }
 
 func (p *Process) prompt(ctx context.Context, stage, message string, questions []string) ([]string, error) {
+	if p.probe {
+		return nil, errors.New("需要交互认证，请通过 SSH 终端完成")
+	}
 	if len(questions) == 0 {
 		return nil, nil
 	}
@@ -180,7 +196,7 @@ func (p *Process) run(options Options) {
 		p.mu.Unlock()
 		connection.Close()
 		forwardRules = p.stopForwards()
-		if !lost || p.ctx.Err() != nil || len(options.Command) != 0 {
+		if !lost || p.ctx.Err() != nil || len(options.Command) != 0 || options.Chain[len(options.Chain)-1].DisableReconnect {
 			p.code = code
 			return
 		}

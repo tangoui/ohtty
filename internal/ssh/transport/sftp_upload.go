@@ -11,7 +11,7 @@ import (
 	"path"
 
 	"github.com/pkg/sftp"
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 var (
@@ -33,7 +33,7 @@ func (p *Process) uploadSFTP(ctx context.Context, client *sftp.Client, target st
 	if _, _, err := sftpUploadDestination(client.Lstat, target, request.Conflict, info.IsDir()); err != nil {
 		return err
 	}
-	partial := path.Join(path.Dir(target), ".ohssh-upload-"+rand.Text())
+	partial := path.Join(path.Dir(target), ".ohtty-upload-"+rand.Text())
 	defer func() {
 		if err := removeSFTPStaging(client, partial); err != nil && ctx.Err() != nil {
 			if replacement, err := p.openSFTP(); err == nil {
@@ -125,7 +125,7 @@ func sftpUploadDestination(stat func(string) (os.FileInfo, error), target, polic
 }
 
 func replaceSFTPDirectory(client *sftp.Client, partial, target string) error {
-	backup := path.Join(path.Dir(target), ".ohssh-replaced-"+rand.Text())
+	backup := path.Join(path.Dir(target), ".ohtty-replaced-"+rand.Text())
 	if err := client.Rename(target, backup); err != nil {
 		return err
 	}

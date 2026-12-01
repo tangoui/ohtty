@@ -43,7 +43,7 @@ func loginPath(shell string, refresh bool) (string, error) {
 }
 
 func readLoginPath(ctx context.Context, shell string) (string, error) {
-	const marker = "ohssh-login-path="
+	const marker = "ohtty-login-path="
 	command := exec.CommandContext(ctx, shell, "-l", "-c", "printf '\\n"+marker+"%s\\n' \"$PATH\"")
 	command.WaitDelay = time.Second
 	data, err := command.Output()

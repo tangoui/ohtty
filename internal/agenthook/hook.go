@@ -7,10 +7,11 @@ import (
 	"io"
 	"time"
 
-	agentcatalog "github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	agentcatalog "github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/appenv"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 const limit = 256 << 10
@@ -66,7 +67,7 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 		}
 	case "codex":
 		if p.Type == "agent-turn-complete" {
-			report.Reason, report.AgentID, report.Summary = model.Done, model.SafeSummary(p.ThreadID), p.CodexAssistant
+			report.Reason, report.AgentID, report.Summary = model.Done, model.SafeSummary(p.ThreadID), model.CodexCompletionSummary(p.CodexAssistant)
 		}
 		switch p.Event {
 		case "PermissionRequest":
@@ -93,11 +94,14 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 	return report, nil
 }
 
-func Run(args []string, in io.Reader, env func(string) string) {
+func Run(args []string, in io.Reader, env func(string) (string, bool)) {
 	if len(args) == 0 {
 		return
 	}
-	endpoint, pane, session, instance := env("OHSSH_IPC_ENDPOINT"), env("OHSSH_PANE_ID"), env("OHSSH_SESSION_ID"), env("OHSSH_PANE_INSTANCE")
+	endpoint := appenv.Value(env, "IPC_ENDPOINT")
+	pane := appenv.Value(env, "PANE_ID")
+	session := appenv.Value(env, "SESSION_ID")
+	instance := appenv.Value(env, "PANE_INSTANCE")
 	if endpoint == "" || pane == "" || session == "" || instance == "" {
 		return
 	}
@@ -133,7 +137,10 @@ func Run(args []string, in io.Reader, env func(string) string) {
 	remote, err := client.Dial(ctx, profile)
 	request := ipc.Control{Op: "notifyEvent", SessionID: session, PaneID: pane, Hook: report}
 	if err != nil {
-		queuePending(profile, request)
+		latest, resolveErr := ipc.NewProfile(endpoint)
+		if resolveErr == nil {
+			queuePending(latest, request)
+		}
 		return
 	}
 	defer remote.Close()

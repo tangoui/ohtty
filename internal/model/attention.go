@@ -1,12 +1,27 @@
 package model
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 )
+
+// CodexCompletionSummary turns a structured reply, such as a generated
+// title, into text suitable for a notification or sidebar subtitle.
+func CodexCompletionSummary(message string) string {
+	message = strings.TrimSpace(message)
+	if strings.HasPrefix(message, "{") || strings.HasPrefix(message, "[") {
+		var value struct{ Title string }
+		if json.Unmarshal([]byte(message), &value) == nil {
+			return SafeSummary(value.Title)
+		}
+		return ""
+	}
+	return SafeSummary(message)
+}
 
 type Reason string
 

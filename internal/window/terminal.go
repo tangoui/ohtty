@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
@@ -86,7 +86,7 @@ func (w *Window) removePane(id string) {
 
 func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 	prefs := w.terminalAppearance()
-	widget := terminal.View(c, view.term).Scheme(prefs.effectiveScheme(c.Theme.Dark)).
+	widget := terminal.View(c, view.term).Scheme(w.terminalViewScheme(c.Theme.Dark, w.paneSSHHost(id))).
 		FontSize(float32(w.terminalFontSize())).FontFamily(prefs.FontFamily).Cursor(prefs.Cursor, false).
 		Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
 	if w.focusPending && w.view.pane == id && !w.agentPicker.open {
@@ -165,7 +165,7 @@ type terminalConn struct {
 var _ terminal.RemoteConn = (*terminalConn)(nil)
 
 func (c *terminalConn) Read([]byte) (int, error) {
-	return 0, errors.New("ohssh terminal requires ordered updates")
+	return 0, errors.New("ohtty terminal requires ordered updates")
 }
 
 func (c *terminalConn) ReadUpdate(dst []byte) (int, terminal.Update, error) {

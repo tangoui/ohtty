@@ -1,14 +1,14 @@
-# ohssh
+# ohtty
 
 [English](README.md) | **简体中文**
 
-一个能同时跑很多编程 Agent 的终端，用 Go 和 [Tango](https://github.com/tangoui/tango) 编写。会话由后台服务持有，关掉窗口也不会结束；Agent 一停下来等你，ohssh 就立刻提醒。
+一个能同时跑很多编程 Agent 的终端，用 Go 和 [Tango](https://github.com/tangoui/tango) 编写。会话由后台服务持有，关掉窗口也不会结束；Agent 一停下来等你，ohtty 就立刻提醒。
 
 > **状态：早期开发中。** 以 macOS 为主；Linux 和 Windows 能编译，但还没在真实桌面上测试。
 
 ## 功能
 
-- **会话永不中断。** 每个分屏都有独立的 `pty-host` 小进程。关窗口、⌘Q、升级 ohssh，shell 和 Agent 照常运行，进程号不变。电脑重启后，每个分屏回放保存的历史并在原目录重新打开，Claude Code / Codex 接回原来的对话。可以在设置里关闭或清除终端历史保存。
+- **会话永不中断。** 每个分屏都有独立的 `pty-host` 小进程。关窗口、⌘Q、升级 ohtty，shell 和 Agent 照常运行，进程号不变。电脑重启后，每个分屏回放保存的历史并在原目录重新打开，Claude Code / Codex 接回原来的对话。可以在设置里关闭或清除终端历史保存。
 - **侧栏、会话标签与自由分屏。** 会话按项目和主机分组，可切换树形、紧凑列表、卡片三种视图。每个会话有自己的标签（终端、文件、Git、SSH、远程文件），标签内可左右、上下分屏，分隔条可拖动。
 - **Agent 与命令提醒。**
   - Claude Code：等审批、等回答、一轮结束。

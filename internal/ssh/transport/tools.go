@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -293,7 +293,7 @@ func (p *Process) transferFile(ctx context.Context, request ipc.RemoteTool, job 
 			return err
 		}
 		defer remote.Close()
-		local, err := os.CreateTemp(filepath.Dir(request.LocalPath), ".ohssh-download-*")
+		local, err := os.CreateTemp(filepath.Dir(request.LocalPath), ".ohtty-download-*")
 		if err != nil {
 			return err
 		}

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -39,7 +39,7 @@ func TestE2EThreePaneAppearance(t *testing.T) {
 	}
 	for _, appearance := range []string{"light", "dark"} {
 		app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", appearance, "--pane", right.PaneID)
-		win := ohsshWindow(app)
+		win := ohttyWindow(app)
 		waitTerminalPanes(t, win, 3)
 		win.Find(a11y.RoleButton, "聚焦分屏 zsh · workspace 2").Click()
 		win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
@@ -52,7 +52,7 @@ func TestE2EThreePaneAppearance(t *testing.T) {
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "three-panes-"+appearance+".png"))
 		}
 		app.Quit()
@@ -85,7 +85,7 @@ func TestE2EPolishThemes(t *testing.T) {
 	git("add", "notes.md")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-m", "Add workspace notes")
 	write("# Workspace\n\nReview staged changes before publishing.\n")
-	binary := filepath.Join(root, "ohssh-hook")
+	binary := filepath.Join(root, "ohtty-hook")
 	if out, err := exec.CommandContext(ctx, "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build fixture hook: %v\n%s", err, out)
 	}
@@ -94,7 +94,7 @@ func TestE2EPolishThemes(t *testing.T) {
 		name, command string
 		result        *ipc.Result
 	}{
-		{"ohssh 界面打磨", "printf 'ohssh workspace\\n'; exec env PS1='fixture % ' /bin/zsh -f", &working},
+		{"ohtty 界面打磨", "printf 'ohtty workspace\\n'; exec env PS1='fixture % ' /bin/zsh -f", &working},
 		{"数据库迁移测试", "exit 7", &failed},
 		{"单分屏示例", "printf 'Single terminal ready\\n'; exec env PS1='fixture % ' /bin/zsh -f", &single},
 	} {
@@ -119,7 +119,7 @@ func TestE2EPolishThemes(t *testing.T) {
 	}
 	for _, appearance := range []string{"light", "dark"} {
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", working.SessionID, "--appearance", appearance)
-		win := ohsshWindow(app)
+		win := ohttyWindow(app)
 		waitTerminalPanes(t, win, 2)
 		failed := win.Find(a11y.RoleButton, "数据库迁移测试")
 		deadline := time.Now().Add(5 * time.Second)
@@ -129,20 +129,20 @@ func TestE2EPolishThemes(t *testing.T) {
 			}
 			time.Sleep(30 * time.Millisecond)
 		}
-		waitTerminalText(t, win, "ohssh workspace")
+		waitTerminalText(t, win, "ohtty workspace")
 		win.Find(a11y.RoleButton, "数据库迁移测试").Click()
 		win.Find(a11y.RoleButton, "数据库迁移测试").WaitState(a11y.Selected)
-		win.Find(a11y.RoleButton, "ohssh 界面打磨").Click()
-		win.Find(a11y.RoleButton, "ohssh 界面打磨").WaitState(a11y.Selected)
+		win.Find(a11y.RoleButton, "ohtty 界面打磨").Click()
+		win.Find(a11y.RoleButton, "ohtty 界面打磨").WaitState(a11y.Selected)
 		win.Find(a11y.RoleText, "等审批").Last().Wait()
-		waitTerminalText(t, win, "ohssh workspace")
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		waitTerminalText(t, win, "ohtty workspace")
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-split-"+appearance+".png"))
 		}
 		win.Press("CmdOrCtrl+Shift+G")
 		win.Find(a11y.RoleButton, "worktree M notes.md").Click()
 		win.Find(a11y.RoleGroup, "Git 差异").WaitState(a11y.ReadOnly)
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-git-"+appearance+".png"))
 		}
 		win.Press("CmdOrCtrl+1")
@@ -152,13 +152,13 @@ func TestE2EPolishThemes(t *testing.T) {
 		if win.FindContains(a11y.RoleButton, "聚焦分屏").Count() != 0 {
 			t.Fatal("single terminal still has a pane header")
 		}
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-single-"+appearance+".png"))
 		}
 		win.Find(a11y.RoleButton, "设置菜单").Click()
 		win.Find(a11y.RoleMenuItem, "设置").Wait()
 		win.Find(a11y.RoleMenuItem, "退出后台服务").Wait()
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-menu-"+appearance+".png"))
 		}
 		win.Find(a11y.RoleMenuItem, "设置").Click()
@@ -170,7 +170,7 @@ func TestE2EPolishThemes(t *testing.T) {
 		if win.Find(a11y.RoleButton, "单分屏示例").Count() != 0 {
 			t.Fatal("terminal tabs remained visible on the full-window settings page")
 		}
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-settings-"+appearance+".png"))
 		}
 		startAtLogin := daemon.State().Settings.StartAtLogin
@@ -184,7 +184,7 @@ func TestE2EPolishThemes(t *testing.T) {
 		win.Find(a11y.RoleButton, "设置 快捷键").Click()
 		win.Find(a11y.RoleText, "设置 / 快捷键").Wait()
 		win.Find(a11y.RoleText, "新建窗口").Wait()
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-shortcuts-"+appearance+".png"))
 		}
 		win.Find(a11y.RoleButton, "返回应用").Click()
@@ -213,7 +213,7 @@ func TestE2EPolishThemes(t *testing.T) {
 				t.Errorf("%s horizontal center %.1f pt, want 22 pt ±0.5", name, center)
 			}
 		}
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "compact-title-"+appearance+".png"))
 		}
 		win.Move(float32(session.X+session.W/2), float32(session.Y+session.H/2))
@@ -221,7 +221,7 @@ func TestE2EPolishThemes(t *testing.T) {
 		if tip.X < session.X+session.W || math.Abs(float64(tip.Y+tip.H/2-session.Y-session.H/2)) > 2 {
 			t.Fatalf("session tooltip is not centered to the right: avatar=%v tooltip=%v", session, tip)
 		}
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "compact-avatar-"+appearance+".png"))
 		}
 		win.Press("CmdOrCtrl+B")

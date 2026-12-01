@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/geom"
@@ -87,9 +87,7 @@ func (w *Window) sidebar(c *ui.Context) {
 				sidebarSection(c, prefs.cardsFor(group.ID), prefs, false, func() {
 					w.sidebarGroup(c, group, totals[group.ID], unreadByGroup[group.ID], prefs)
 					if !group.Collapsed {
-						for _, session := range groups[group.ID] {
-							remember(session, group.ID)
-						}
+						w.drawSidebarHostRows(c, group.ID, groups[group.ID], remember)
 					}
 				})
 			}
@@ -280,6 +278,7 @@ func (w *Window) compactSession(c *ui.Context, session model.Session) {
 	status := w.sessionAppearance(session)
 	_, full, _ := w.sidebarMetadata(session, status, time.Now())
 	identity := w.sidebarIdentity(session)
+	hostColor, hasHostColor := sshHostColor(w.state.SSHHost(w.sessionSSHHost(session)))
 	size := float32(28)
 	if w.sidebarPreferences().Compact {
 		size = 24
@@ -295,10 +294,14 @@ func (w *Window) compactSession(c *ui.Context, session model.Session) {
 				if session.ID == w.view.session {
 					box.Bg(c.Theme.ItemSelectedBg).Border(1, c.Theme.BorderSecondary).A11yState(a11y.Selected)
 				}
-				if status.projectBadge() || status.tag == "processing" {
+				if hasHostColor || status.projectBadge() || status.tag == "processing" {
 					box.PaintOver(func(l *paint.List, r geom.Rect) {
-						badge := avatarBadge(r)
-						status.drawMarker(l, badge, status.color(c.Theme))
+						if hasHostColor {
+							l.Fill(geom.R(r.X+2, r.Y+2, 6, 6), geom.Rad(3), hostColor)
+						}
+						if status.projectBadge() || status.tag == "processing" {
+							status.drawMarker(l, avatarBadge(r), status.color(c.Theme))
+						}
 					})
 				}
 				if box.Focusable(input.CursorPointer).Clicked {
@@ -357,6 +360,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 			w.trackSidebarDrag(c, row, action, sidebarDropTarget{id: s.ID, group: group, kind: "session"})
 			row.Body(func() {
 				ui.Row(c, func() {
+					w.sshHostDot(c, w.sessionSSHHost(s))
 					tile := ui.Row(c, func() {
 						ui.Icon(c, identity.glyph).Size(15).Color(identity.color(c.Theme))
 					}, layout.Size(tileSize, tileSize), layout.Center(), layout.Shrink(0))
@@ -489,6 +493,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.T
 		state := w.sessionAppearance(model.Session{Panes: tab.Panes})
 		row := ui.Row(c, func() {
 			ui.Icon(c, tabKindIcon(tab.Kind)).Size(13).Color(c.Theme.TextSecondary)
+			w.sshHostDot(c, tab.HostID)
 			ui.Text(c, title).Size(font).NoWrap().Ellipsis().Layout(layout.Fill(), layout.MinW(0))
 			if state.projectBadge() {
 				state.marker(c)
@@ -496,6 +501,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.T
 		}, layout.H(height), layout.Margin(geom.Insets{Left: sidebarTabIndent}), layout.PadVH(0, 8), layout.Gap(6), layout.Middle()).
 			Semantics(a11y.RoleButton, "标签页 "+title).Radius(c.Theme.RadiusSM)
 		action := row.Focusable(input.CursorPointer)
+		w.sidebarHostContext(c, row.ID(), tab.HostID)
 		if w.view.session == session.ID && w.view.tab == tab.ID {
 			bg, _ := sidebarSelectionColors(c.Theme.Dark, prefs.Mode == sidebarCards)
 			row.A11yState(a11y.Selected).Bg(bg)

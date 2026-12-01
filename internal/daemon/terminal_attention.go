@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	agentcatalog "github.com/tangoui/ohssh/internal/agent"
+	agentcatalog "github.com/tangoui/ohtty/internal/agent"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
 
@@ -36,11 +36,53 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 			_ = d.publishAttentionLocked(result)
 		}
 		if e.Kind == vt.EventCommandStart {
+			d.recordShellAgentLocked(t, t.command.line, now)
 			d.updateForegroundLocked(t, commandProgram(t.command.line), model.DevelopmentCommand(t.command.line), now)
 		} else if e.Kind == vt.EventCommandEnd {
+			d.finishShellAgentLocked(t, now)
 			d.updateForegroundLocked(t, "", "", now)
 		}
 	}
+}
+
+func (d *Daemon) recordShellAgentLocked(t *terminal, line string, at time.Time) {
+	provider := commandAgent(line)
+	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	if t.ssh || pane == nil || pane.Command.Kind != model.Shell || provider != model.Claude && provider != model.Codex {
+		return
+	}
+	pane.Agent, pane.AgentStartedAt, pane.AgentDirectory = provider, at, t.cwd
+	if filepath.IsAbs(pane.CurrentDir) {
+		pane.AgentDirectory = pane.CurrentDir
+	}
+	pane.AgentStoppedAt = time.Time{}
+	pane.AgentID = explicitTerminalAgentID(provider, line)
+	pane.AgentProfile, _ = chatIdentity(agentcatalog.ID(provider))
+}
+
+func (d *Daemon) finishShellAgentLocked(t *terminal, at time.Time) {
+	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	if t.ssh || pane == nil || pane.Command.Kind != model.Shell || pane.AgentStartedAt.IsZero() || !pane.AgentStoppedAt.IsZero() {
+		return
+	}
+	pane.AgentStoppedAt = at
+	if err := d.save(d.state.Clone()); err != nil {
+		return
+	}
+}
+
+func explicitTerminalAgentID(provider model.CommandKind, line string) string {
+	fields := strings.Fields(line)
+	for i, field := range fields {
+		argument := provider == model.Codex && field == "resume" ||
+			provider == model.Claude && (field == "--resume" || field == "-r" || field == "--session-id")
+		if argument && i+1 < len(fields) {
+			if id := strings.Trim(fields[i+1], "\"'"); validAgentID(id) {
+				return id
+			}
+		}
+	}
+	return ""
 }
 
 func (d *Daemon) updateForegroundLocked(t *terminal, program, development string, at time.Time) {

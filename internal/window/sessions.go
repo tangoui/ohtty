@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon"
@@ -20,7 +20,7 @@ func (w *Window) sessionActions(s model.Session) []ui.MenuItem {
 	}
 	groups = append(groups, ui.MenuItem{Key: "group:" + model.Ungrouped, Label: "未分组"}, ui.MenuItem{Divider: true},
 		ui.MenuItem{Key: "newGroup", Label: "新建分组…"})
-	return []ui.MenuItem{
+	items := []ui.MenuItem{
 		{Key: "rename", Label: "重命名"},
 		{Key: "resetName", Label: "恢复自动名称", Disabled: automaticSessionName(s)},
 		{Key: "read", Label: "标记为已读", Disabled: !w.sessionAppearance(s).attention},
@@ -31,6 +31,10 @@ func (w *Window) sessionActions(s model.Session) []ui.MenuItem {
 		{Key: "group", Label: "移到分组", Children: groups},
 		{Key: "close", Label: "关闭会话", Danger: true},
 	}
+	if w.sessionSSHHost(s) != "" {
+		items = append([]ui.MenuItem{{Key: "hostAppearance", Label: "主机外观…"}}, items...)
+	}
+	return items
 }
 
 func (w *Window) sessionAction(s model.Session, key string) {
@@ -39,6 +43,8 @@ func (w *Window) sessionAction(s model.Session, key string) {
 		return
 	}
 	switch key {
+	case "hostAppearance":
+		w.openSSHAppearance(w.sessionSSHHost(s))
 	case "newGroup":
 		w.groupCreateOpen, w.groupCreateFor = true, s.ID
 	case "rename":

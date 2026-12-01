@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func remoteAgentInventory(ctx context.Context, term *terminal, id agent.ID, versions bool) ([]agent.Inventory, map[string]agent.Instance, error) {
@@ -97,7 +97,7 @@ func (d *Daemon) remoteAgentTerminal(request ipc.Control) ipc.Result {
 	if session == nil || d.terminals[term.paneID] != term {
 		return fail(errors.New("SSH 连接已变化"))
 	}
-	pane, process, err := d.launchSSH(next, session.ID, host, directory, "", false, spec.Args...)
+	pane, process, err := d.launchSSH(next, session.ID, host, directory, "", false, request.TerminalPalette, spec.Args...)
 	if err != nil {
 		return fail(err)
 	}
@@ -219,23 +219,14 @@ func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.R
 	if session == nil {
 		return fail(errors.New("会话已关闭"))
 	}
-	for _, entry := range next.Sessions {
-		for _, tab := range entry.Tabs {
-			if tab.HostID != host {
-				continue
-			}
-			if slices.ContainsFunc(tab.Panes, func(p model.Pane) bool {
-				return p.Status == model.Running && p.Command.Kind == model.ToolOperation && p.Command.AgentName == plan.Request.AgentID
-			}) {
-				return fail(errors.New("此主机已有运行中的工具操作"))
-			}
-		}
+	if result, busy := d.toolInstallerBusyLocked(plan); busy {
+		return result
 	}
 	directory := preview.directory
 	if !path.IsAbs(directory) {
 		directory = ""
 	}
-	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: preview.plan.ID}
+	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: preview.plan.ID, Installer: plan.InstallerGroup()}
 	pane := model.Pane{ID: rand.Text(), Command: command, CurrentDir: directory, CurrentDirRemote: true, Status: model.Running, LastCommand: plan.Title}
 	tab := model.Tab{ID: rand.Text(), Name: plan.Title, Kind: model.SSHTab, HostID: host, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
 	session.Tabs = append(session.Tabs, tab)
@@ -244,7 +235,7 @@ func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.R
 		return fail(err)
 	}
 	delete(d.toolPreviews, preview.plan.ID)
-	_, process, err := d.launchSSH(next, session.ID, host, directory, pane.ID, false, append([]string{plan.Executable}, plan.Args...)...)
+	_, process, err := d.launchSSH(next, session.ID, host, directory, pane.ID, false, nil, append([]string{plan.Executable}, plan.Args...)...)
 	if err != nil {
 		failed := d.state.Clone()
 		failed.Session(session.ID).Pane(pane.ID).Status = model.Interrupted

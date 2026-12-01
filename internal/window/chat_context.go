@@ -5,18 +5,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/tango/ui"
-	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
-
-type chatContextView struct {
-	open, trusted bool
-	text, source  string
-	provider      agent.ID
-}
 
 func chatContextDraft(source, selection string) string {
 	selection = strings.Map(func(r rune) rune {
@@ -97,50 +89,35 @@ func (w *Window) terminalContextQuote(id, source, selection string) (string, boo
 	return text, text != ""
 }
 
-func (w *Window) openChatContext(source, text string) {
-	if text == "" {
-		return
+func (w *Window) chatDirectoryTrusted(directory string) bool {
+	if w.agentPicker.trusted && w.agentPicker.scope.Directory == directory {
+		return true
 	}
-	w.chatContext = chatContextView{open: true, provider: "codex", source: source, text: text}
-	w.invalidate()
+	for _, conversation := range w.state.Conversations {
+		if conversation.Key.AgentID == "claude" && conversation.CWD == directory && conversation.Trusted {
+			return true
+		}
+	}
+	return false
 }
 
-func (w *Window) renderChatContext(c *ui.Context) {
-	view := &w.chatContext
-	if !view.open {
-		return
-	}
-	modal := ui.Modal(c, &view.open, "终端上下文").OkText("放入聊天草稿").CancelText("取消").Width(650)
-	modal.Body(func() {
-		ui.Column(c, func() {
-			ui.Text(c, view.source).Secondary()
-			ui.TextArea(c, &view.text).A11yLabel("上下文预览").Rows(8)
-			ui.Row(c, func() {
-				for _, id := range []agent.ID{"codex", "claude"} {
-					item, _ := agent.Lookup(id)
-					label := item.Name
-					if view.provider == id {
-						label = "✓ " + label
-					}
-					if ui.Button(c, label).Small().Clicked() {
-						view.provider = id
-					}
-				}
-			}, layout.Gap(8))
-			if view.provider == "claude" {
-				ui.Checkbox(c, "确认允许 Claude 在此目录运行", &view.trusted)
-			}
-		}, layout.Gap(8))
-	})
-	if modal.Ok() {
-		if strings.TrimSpace(view.text) == "" || view.provider == "claude" && !view.trusted {
-			view.open = true
-			return
+func (w *Window) openChatContext(provider agent.ID, pane, directory, draft, quoted string) {
+	if !w.chatPickerCapable(provider) {
+		provider = w.lastAgentChoice("local").AgentID
+		if !w.chatPickerCapable(provider) {
+			provider = "codex"
 		}
-		draft := view.text
-		w.call(ipc.Control{Op: "chatCreate", SessionID: w.view.session, PaneID: w.recentTerminalPane(), Dir: w.defaultDirectory(),
-			Chat: ipc.ChatRequest{AgentID: view.provider, Trusted: view.trusted}}, func(result ipc.Result) { w.openDraftChat(result, draft) })
 	}
+	if directory == "" {
+		directory = w.defaultDirectory()
+	}
+	sessionID := w.view.session
+	if current := w.state.Session(sessionID); current != nil && current.HostID != "local" {
+		sessionID, pane, directory = "", "", w.home
+	}
+	w.call(ipc.Control{Op: "chatCreate", SessionID: sessionID, PaneID: pane, Dir: directory,
+		Chat: ipc.ChatRequest{AgentID: provider, Trusted: provider == "claude" && w.chatDirectoryTrusted(directory),
+			DeferTrust: true, Text: draft, Context: quoted}}, func(result ipc.Result) { w.openDraftChat(result, "") })
 }
 
 func (w *Window) openDraftChat(result ipc.Result, draft string) {

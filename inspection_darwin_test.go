@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -69,14 +69,14 @@ func TestE2EInspectionViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	binary := filepath.Join(profile, "ohssh-hook")
+	binary := filepath.Join(profile, "ohtty-hook")
 	build := exec.CommandContext(ctx, "go", "build", "-o", binary, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build hook command: %v\n%s", err, out)
 	}
 	launch := func(appearance string) (*automation.App, *automation.Window) {
 		app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", appearance)
-		return app, ohsshWindow(app)
+		return app, ohttyWindow(app)
 	}
 	app, win := launch("light")
 	gitTab := func(w *automation.Window) *automation.Locator { return w.Find(a11y.RoleTab, "Git · main") }
@@ -95,7 +95,7 @@ func TestE2EInspectionViews(t *testing.T) {
 	win.Find(a11y.RoleButton, "First commit").Click()
 	win.Find(a11y.RoleButton, "commit A sample.go").Click()
 	win.Find(a11y.RoleTextbox, "Git 差异").WaitState(a11y.ReadOnly)
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "phase3-git-light.png"))
 	}
 	if _, err := stream.Write([]byte("printf 'refreshed\\n' > result.txt; printf 'PHASE3_TERMINAL\\n'\n")); err != nil {
@@ -148,7 +148,7 @@ func TestE2EInspectionViews(t *testing.T) {
 	win.Find(a11y.RoleTextbox, "文件预览").Wait()
 	win.FindContains(a11y.RoleTreeItem, "sample.go").Click()
 	win.Find(a11y.RoleTextbox, "文件预览").Wait()
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "phase3-files-light.png"))
 	}
 	win.Press("CmdOrCtrl+1")
@@ -175,13 +175,13 @@ func TestE2EInspectionViews(t *testing.T) {
 	_, dark := launch("dark")
 	dark.Find(a11y.RoleTextbox, "文件预览").Wait()
 	filesTab(dark).WaitState(a11y.Selected)
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		dark.SaveScreenshot(filepath.Join(evidence, "phase3-files-dark.png"))
 	}
 	gitTab(dark).Click()
 	dark.Find(a11y.RoleTextbox, "Git 差异").WaitState(a11y.ReadOnly)
 	gitTab(dark).WaitState(a11y.Selected)
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		dark.SaveScreenshot(filepath.Join(evidence, "phase3-git-dark.png"))
 	}
 }
@@ -223,7 +223,7 @@ func TestE2EFileTreeLargeDirectory(t *testing.T) {
 	}
 	for _, appearance := range []string{"light", "dark"} {
 		app := automation.Launch(t, ".", "--data-dir", profile, "--session", created.SessionID, "--appearance", appearance)
-		win := ohsshWindow(app)
+		win := ohttyWindow(app)
 		if fileTab := win.FindContains(a11y.RoleTab, "文件 · "); fileTab.Count() == 0 {
 			win.Press("CmdOrCtrl+Shift+E")
 		} else {
@@ -246,7 +246,7 @@ func TestE2EFileTreeLargeDirectory(t *testing.T) {
 		win.Scroll(float32(bounds.X+45), float32(bounds.Y+100), 0, 8000)
 		win.Find(a11y.RoleTreeItem, "file-120").Click()
 		win.Find(a11y.RoleText, "空文件").Wait()
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "file-tree-"+appearance+".png"))
 		}
 		splitter := win.Find(a11y.RoleSeparator, "").Last()
@@ -272,7 +272,7 @@ func TestE2EFileTreeLargeDirectory(t *testing.T) {
 		win.Find(a11y.RoleButton, "适应").Click()
 		preview := win.Find(a11y.RoleImage, "preview.png").Bounds()
 		win.Move(float32(preview.X+preview.W/2), float32(preview.Y+preview.H/2))
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-files-preview-"+appearance+".png"))
 		}
 		win.Press("CmdOrCtrl+1")

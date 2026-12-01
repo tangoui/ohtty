@@ -2,14 +2,15 @@ package window
 
 import (
 	"context"
+	"slices"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/tango/sys/shell"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/text"
 )
 
 type agentToolsView struct {
@@ -17,11 +18,26 @@ type agentToolsView struct {
 	cleanup                                  map[string]*bool
 	cleanupConfirmed                         bool
 	rows                                     []agent.Inventory
-	query, status                            string
+	query, status, filter                    string
 	pending, confirm, diagnose, returnPicker bool
 	plan                                     agent.ToolPlan
 	finding                                  agent.Inventory
-	operationSession, operationPane          string
+	operations                               map[string]trackedAgentTool
+	queued                                   []queuedAgentTool
+	pickerSession                            string
+	refresh                                  []trackedAgentTool
+}
+
+type queuedAgentTool struct {
+	plan    agent.ToolPlan
+	cleanup []string
+	picker  bool
+}
+
+type trackedAgentTool struct {
+	session, pane, host string
+	agent               agent.ID
+	picker              bool
 }
 
 func (w *Window) agentToolsCall(request ipc.Control, done func(ipc.Result)) {
@@ -42,11 +58,13 @@ func (w *Window) runAgentToolsCall(request ipc.Control, done func(ipc.Result), f
 		var result ipc.Result
 		err := remote.Call(ctx, request, &result)
 		w.post(func() {
-			view.pending = false
 			if w.client != remote {
+				view.pending = false
 				return
 			}
+			defer w.checkToolOperation()
 			if err != nil {
+				view.pending = false
 				view.status = err.Error()
 				if failed != nil {
 					failed(err)
@@ -56,18 +74,32 @@ func (w *Window) runAgentToolsCall(request ipc.Control, done func(ipc.Result), f
 			if result.State != nil {
 				w.update(*result.State)
 			}
+			view.pending = false
 			done(result)
 		})
 	}()
 }
 func (w *Window) refreshAgentTools(updates bool) {
+	w.detectAgentTools("", updates, false)
+}
+
+func (w *Window) detectAgentTools(id agent.ID, updates, refresh bool) {
 	view := &w.agentTools
-	request := ipc.Control{Op: "agentInventory", AgentProbe: true, AgentUpdates: updates}
+	request := ipc.Control{Op: "agentInventory", AgentProbe: true, AgentUpdates: updates, AgentName: id}
+	if refresh {
+		request.Name = "refresh-login-path"
+	}
 	if view.remoteHost != "" {
 		request.Op, request.SessionID, request.TabID = "remoteAgentInventory", view.remoteSession, view.remoteTab
 	}
 	w.agentToolsCall(request, func(r ipc.Result) {
-		w.agentTools.rows = r.Agents
+		if id == "" || view.rows == nil {
+			view.rows = r.Agents
+		} else if len(r.Agents) == 1 {
+			if index := slices.IndexFunc(view.rows, func(row agent.Inventory) bool { return row.Tool.ID == id }); index >= 0 {
+				view.rows[index] = r.Agents[0]
+			}
+		}
 		if updates {
 			w.agentTools.status = "已检查支持的官方版本渠道"
 		}
@@ -80,121 +112,32 @@ func (w *Window) returnToAgentPicker() {
 	p.open, p.focus = true, true
 	w.requestAgentPickerInventory(true)
 }
-func (w *Window) agentToolSettings(c *ui.Context) {
-	view := &w.agentTools
-	if !w.agentToolsSupported() {
-		ui.Text(c, "后台服务暂不支持 AI 工具管理").Secondary()
+func (w *Window) previewAgentTool(item agent.Inventory, action string) {
+	if running := w.runningAgentTools(w.agentTools.remoteHost)[item.Tool.ID]; running.pane != "" {
+		w.showAgentToolOperation(running)
 		return
 	}
-	if view.rows == nil && !view.pending && view.status == "" {
-		w.refreshAgentTools(false)
-	}
-	ui.Column(c, func() {
-		ui.Row(c, func() {
-			scope := w.tabPickerScope()
-			if ui.Button(c, "本机").Small().Disabled(view.pending || view.remoteHost == "").Clicked() {
-				view.remoteHost, view.remoteSession, view.remoteTab = "", "", ""
-				view.rows = nil
-				w.refreshAgentTools(false)
-			}
-			if w.remoteToolsAvailable() && scope.Host != "local" {
-				name := scope.Host
-				if host := w.state.SSHHost(scope.Host); host != nil {
-					name = host.Name
-				}
-				if ui.Button(c, "SSH · "+name).Small().Disabled(view.pending || view.remoteHost == scope.Host).Clicked() {
-					view.remoteHost, view.remoteSession, view.remoteTab = scope.Host, scope.Session, scope.Tab
-					view.rows = nil
-					w.refreshAgentTools(false)
-				}
-			}
-		}, layout.Gap(6))
-		ui.Row(c, func() {
-			ui.Input(c, &view.query).A11yLabel("筛选 AI 工具").Placeholder("搜索 Agent 或命令").Layout(layout.Fill())
-			if ui.Button(c, "重新检测").Small().Disabled(view.pending).Clicked() {
-				w.refreshAgentTools(false)
-			}
-			if ui.Button(c, "检查更新").Small().Disabled(view.pending).Clicked() {
-				w.refreshAgentTools(true)
-			}
-		}, layout.Fill(), layout.Gap(6))
-		if view.pending {
-			ui.Text(c, "正在查询…").Secondary()
+	w.requestAgentToolPlan(item, action, func(plan agent.ToolPlan) {
+		w.agentTools.plan, w.agentTools.confirm = plan, true
+		w.agentTools.cleanup = make(map[string]*bool)
+		w.agentTools.cleanupConfirmed = false
+		for _, item := range plan.Data {
+			w.agentTools.cleanup[item.Key] = new(bool)
 		}
-		if view.status != "" {
-			ui.Text(c, view.status).Secondary()
-		}
-		if view.returnPicker && ui.Button(c, "返回新建选择").Small().Clicked() {
-			w.returnToAgentPicker()
-		}
-		for _, item := range pickerMatches(view.rows, view.query) {
-			ui.Key(c, "ai-tool-"+string(item.Tool.ID), func() { w.agentToolRow(c, item) })
-		}
-	}, layout.Fill(), layout.Gap(8))
-}
-func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory) {
-	selected := item.Selected()
-	description := "未检测到 CLI"
-	if selected.Path != "" {
-		version := selected.Version
-		if version == "" {
-			version = "版本未知"
-		}
-		source := map[string]string{"npm": "npm 全局", "brew": "Homebrew", "brew-cask": "Homebrew cask", "winget": "WinGet"}[selected.Source]
-		if source == "" {
-			source = "来源待确认"
-		}
-		description = version + " · " + source + " · " + selected.Path
-	}
-	if item.Update != "" {
-		description += " · 可更新至 " + item.Update
-	}
-	settingsRow(c, item.Tool.Name, description, func() {
-		ui.Row(c, func() {
-			if item.Tool.ID == "claude-agent-teams" {
-				if ui.Button(c, "管理 Claude").Small().Clicked() {
-					w.agentTools.query = "Claude"
-				}
-			} else if selected.Path == "" {
-				if ui.Button(c, "安装…").Small().Disabled(w.agentTools.pending).Clicked() {
-					w.previewAgentTool(item, "install")
-				}
-			} else {
-				if ui.Button(c, "更新…").Small().Disabled(w.agentTools.pending).Clicked() {
-					w.previewAgentTool(item, "update")
-				}
-				if ui.Button(c, "卸载…").Small().Disabled(w.agentTools.pending).Clicked() {
-					w.previewAgentTool(item, "uninstall")
-				}
-			}
-			if ui.Button(c, "PATH 诊断").Small().Clicked() {
-				w.agentTools.finding, w.agentTools.diagnose = item, true
-			}
-			if ui.Button(c, "文档 ↗").Small().Text().Clicked() {
-				w.manager.app.Post(func() {
-					if err := shell.OpenURL(w.manager.app, item.Tool.Docs); err != nil {
-						w.agentTools.status = err.Error()
-						w.invalidate()
-					}
-				})
-			}
-		}, layout.Gap(4))
 	})
 }
-func (w *Window) previewAgentTool(item agent.Inventory, action string) {
+
+func (w *Window) requestAgentToolPlan(item agent.Inventory, action string, done func(agent.ToolPlan)) {
 	request := agent.ToolRequest{AgentID: item.Tool.ID, Action: action, Path: item.Selected().Path}
 	call := ipc.Control{Op: "toolPreview", SessionID: w.view.session, Dir: w.defaultDirectory(), ToolRequest: request}
 	if view := w.agentTools; view.remoteHost != "" {
 		call.Op, call.SessionID, call.TabID = "remoteToolPreview", view.remoteSession, view.remoteTab
+	} else if session := w.state.Session(call.SessionID); session != nil && session.HostID != "local" {
+		call.SessionID, call.Dir = "", w.home
 	}
 	w.agentToolsCall(call, func(result ipc.Result) {
 		if result.ToolPlan != nil {
-			w.agentTools.plan, w.agentTools.confirm = *result.ToolPlan, true
-			w.agentTools.cleanup = make(map[string]*bool)
-			w.agentTools.cleanupConfirmed = false
-			for _, item := range result.ToolPlan.Data {
-				w.agentTools.cleanup[item.Key] = new(bool)
-			}
+			done(*result.ToolPlan)
 		}
 	})
 }
@@ -211,7 +154,10 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 					target = "SSH · " + host.Name
 				}
 				ui.Text(c, target+" · "+plan.Source)
-				ui.Scroll(c, func() { ui.Text(c, plan.Preview()) }, layout.H(84), layout.Fill())
+				ui.Scroll(c, func() {
+					ui.Text(c, plan.CommandLabel()).Weight(text.Medium)
+					ui.RichText(c, ui.Span{Text: plan.Preview(), Mono: true}).Size(12).Pre()
+				}, layout.H(84), layout.Fill())
 				if plan.Request.Action == "uninstall" {
 					ui.Text(c, "默认保留工具配置与对话历史。").Secondary()
 					for _, item := range plan.Data {
@@ -237,7 +183,8 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 				view.confirm = true
 				return
 			}
-			w.startAgentTool(plan, cleanup, w.finishToolStart, nil)
+			view.confirm = false
+			w.startAgentTool(plan, cleanup, false, nil)
 		}
 	}
 	if view.diagnose {
@@ -280,46 +227,85 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 		})
 	}
 }
-func (w *Window) startAgentTool(plan agent.ToolPlan, cleanup []string, done func(ipc.Result), failed func(error)) {
-	w.runAgentToolsCall(ipc.Control{Op: "toolStart", ToolPlanID: plan.ID, ToolFingerprint: plan.Fingerprint, ToolCleanup: cleanup}, done, failed)
+func (w *Window) startAgentTool(plan agent.ToolPlan, cleanup []string, picker bool, failed func(error)) {
+	view := &w.agentTools
+	w.runAgentToolsCall(ipc.Control{Op: "toolStart", ToolPlanID: plan.ID, ToolFingerprint: plan.Fingerprint, ToolCleanup: cleanup}, func(r ipc.Result) {
+		if r.ToolQueued {
+			view.queued = append(view.queued, queuedAgentTool{plan, cleanup, picker})
+			if picker {
+				w.agentPicker.open = false
+				view.returnPicker, view.pickerSession = true, w.view.session
+				w.openSettingsSection("AI 工具")
+			}
+			return
+		}
+		w.trackToolStart(plan, r, picker)
+		w.showAgentToolOperation(agentToolOperation{session: r.SessionID, tab: r.TabID, pane: r.PaneID})
+	}, failed)
 }
 
-func (w *Window) finishToolStart(r ipc.Result) {
-	w.closeSettings()
-	w.agentTools.operationSession, w.agentTools.operationPane = r.SessionID, r.PaneID
-	w.showSession(r.SessionID)
-	w.activateTabLocally(r.TabID)
-	w.setPane(r.PaneID)
-	w.checkToolOperation()
+func (w *Window) trackToolStart(plan agent.ToolPlan, r ipc.Result, picker bool) {
+	view := &w.agentTools
+	if view.operations == nil {
+		view.operations = make(map[string]trackedAgentTool)
+	}
+	view.operations[r.PaneID] = trackedAgentTool{r.SessionID, r.PaneID, plan.HostID, plan.Request.AgentID, picker}
+	if picker {
+		w.agentPicker.open = false
+		view.returnPicker, view.pickerSession = true, r.SessionID
+	}
 }
 
 func (w *Window) checkToolOperation() {
 	view := &w.agentTools
-	if view.operationPane == "" {
+	for id, job := range view.operations {
+		pane := w.state.Session(job.session).Pane(job.pane)
+		if pane != nil && pane.Status == model.Running {
+			continue
+		}
+		delete(view.operations, id)
+		if job.picker && pane != nil && pane.Status == model.Exited && pane.ExitCode == 0 && view.returnPicker {
+			w.returnToAgentPicker()
+		}
+		view.refresh = append(view.refresh, job)
+	}
+	if view.pending || !w.agentToolsSupported() {
 		return
 	}
-	session := w.state.Session(view.operationSession)
-	if session == nil {
-		view.operationPane = ""
+	for index, item := range view.queued {
+		if w.toolInstallerRunning(item.plan) {
+			continue
+		}
+		view.queued = slices.Delete(view.queued, index, index+1)
+		w.agentToolsCall(ipc.Control{Op: "toolStart", ToolPlanID: item.plan.ID, ToolFingerprint: item.plan.Fingerprint, ToolCleanup: item.cleanup}, func(r ipc.Result) {
+			if r.ToolQueued {
+				view.queued = append(view.queued, item)
+			} else {
+				w.trackToolStart(item.plan, r, item.picker)
+			}
+		})
 		return
 	}
-	pane := session.Pane(view.operationPane)
-	if pane == nil || pane.Status == model.Running {
-		return
-	}
-	view.operationPane = ""
-	if pane.Status == model.Exited && pane.ExitCode == 0 && view.returnPicker {
-		w.returnToAgentPicker()
-		return
-	}
-	w.refreshAgentTools(false)
-	view.status = "工具命令已结束，正在重新检测"
-	if pane.ExitCode != 0 || pane.Status == model.Interrupted {
-		view.status = "工具命令未完成，请查看终端输出"
+	for len(view.refresh) > 0 {
+		job := view.refresh[0]
+		view.refresh = view.refresh[1:]
+		if job.host == view.remoteHost && view.rows != nil {
+			w.detectAgentTools(job.agent, false, true)
+			return
+		}
 	}
 }
+
+func (w *Window) toolInstallerRunning(plan agent.ToolPlan) bool {
+	for _, job := range w.runningAgentTools(plan.HostID) {
+		if job.installer == "" || job.installer == plan.InstallerGroup() {
+			return true
+		}
+	}
+	return false
+}
 func (w *Window) renderToolOperationReturn(c *ui.Context) {
-	if w.agentTools.returnPicker && w.agentTools.operationSession == w.view.session &&
+	if w.agentTools.returnPicker && w.agentTools.pickerSession == w.view.session &&
 		ui.Button(c, "查看 AI 工具并返回新建选择").Small().Text().Clicked() {
 		w.openSettingsSection("AI 工具")
 		w.refreshAgentTools(false)

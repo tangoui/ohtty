@@ -11,14 +11,14 @@ import (
 
 func TestInstallPreservesHookIndexesAndNotify(t *testing.T) {
 	home := t.TempDir()
-	root := filepath.Join(home, "ohssh")
+	root := filepath.Join(home, "ohtty")
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
 	}
 	claudePath := filepath.Join(home, ".claude", "settings.json")
 	codexPath := filepath.Join(home, ".codex", "hooks.json")
 	configPath := filepath.Join(home, ".codex", "config.toml")
-	exec := filepath.Join(home, "Applications", "My App", "ohssh")
+	exec := filepath.Join(home, "Applications", "My App", "ohtty")
 	claude := `{"env":{"keep":true},"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"pre"}]}],"Notification":[{"hooks":[{"type":"command","command":"existing notify"}]}],"Stop":[{"hooks":[{"type":"command","command":"existing stop"}]}],"UserPromptSubmit":[],"SessionStart":[],"SessionEnd":[],"SubagentStart":[],"SubagentStop":[],"PostToolUse":[],"PreCompact":[],"PostCompact":[],"PermissionRequest":[]}}`
 	codex := `{"hooks":{"pre_tool_use":[{"hooks":[{"type":"command","command":"pre"}]}],"permission_request":[{"hooks":[{"type":"command","command":"existing approval A"}]},{"hooks":[{"type":"command","command":"existing approval B"}]}],"session_start":[],"user_prompt_submit":[],"stop":[]}}`
 	trust := `[hooks.state."/tmp/hooks.json:permission_request:1:0"]
@@ -106,7 +106,7 @@ func hookCommands(t *testing.T, data []byte, event string) []string {
 
 func TestApplyRejectsStalePreview(t *testing.T) {
 	home := t.TempDir()
-	c := Config{Home: home, Root: home, Executable: "/App/ohssh"}
+	c := Config{Home: home, Root: home, Executable: "/App/ohtty"}
 	changes, err := c.Preview(false)
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestApplyRejectsStalePreview(t *testing.T) {
 func TestClaudeQuestionHooksAddMatchedGroupsAndUndo(t *testing.T) {
 	original := []byte(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"existing"}]}]}}`)
 	events := []string{"PreToolUse", "PostToolUse", "PermissionRequest"}
-	added, err := editJSON(original, events, "ohssh notify claude", false, false)
+	added, err := editJSON(original, events, "ohtty notify claude", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +143,8 @@ func TestClaudeQuestionHooksAddMatchedGroupsAndUndo(t *testing.T) {
 		len(result.Hooks["PermissionRequest"]) != 1 || result.Hooks["PermissionRequest"][0].Matcher != "" {
 		t.Fatalf("unexpected hook groups: %+v", result.Hooks)
 	}
-	removed, err := editJSON(added, events, "ohssh notify claude", true, false)
-	if err != nil || strings.Contains(string(removed), "ohssh notify") || !strings.Contains(string(removed), "existing") {
+	removed, err := editJSON(added, events, "ohtty notify claude", true, false)
+	if err != nil || strings.Contains(string(removed), "ohtty notify") || !strings.Contains(string(removed), "existing") {
 		t.Fatalf("unexpected undo: %s, %v", removed, err)
 	}
 }

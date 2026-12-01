@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/daemon"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/store"
+	"github.com/tangoui/ohtty/internal/daemon"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 	"github.com/tangoui/tango"
 	"github.com/tangoui/tango/sys/appctl"
 	"github.com/tangoui/tango/sys/autostart"
@@ -165,6 +165,11 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 	updateMenu(service.State())
 	go func() {
 		lastLogin := service.State().Settings.StartAtLogin
+		if login.ID != "" && profile.LegacyRoot != "" {
+			if err := removeOldLoginItem(); err != nil {
+				log.Printf("移除旧登录项: %v", err)
+			}
+		}
 		if err := applyLogin(lastLogin); err != nil {
 			log.Printf("登录时启动: %v", err)
 		}

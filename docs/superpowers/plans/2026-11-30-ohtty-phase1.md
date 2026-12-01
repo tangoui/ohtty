@@ -1,8 +1,8 @@
-# ohssh 第一期实施计划
+# ohtty 第一期实施计划
 
 > 本任务按审查通过后的顺序在当前会话执行，逐项采用 TDD 及小提交。使用 `superpowers:executing-plans` 跟踪下方清单。
 
-**目标**　通过 macOS 上的 ohssh 窗口创建、拆分和重新接入本机终端。关闭窗口后后台继续持有会话，后台重启后恢复布局并允许重启已中断的命令。
+**目标**　通过 macOS 上的 ohtty 窗口创建、拆分和重新接入本机终端。关闭窗口后后台继续持有会话，后台重启后恢复布局并允许重启已中断的命令。
 
 **架构**　Tango 主应用显示窗体，嵌入的 `daemon.app` 独占会话、布局、PTY 和 VT 状态。每个窗口有独立 IPC 连接和视图状态，多个终端共用该连接。磁盘只保存元数据。
 
@@ -12,14 +12,14 @@
 
 ### 进程、窗口与菜单
 
-- Go 1.27，Tango 自绘 `ui` 模板，根目录 `main.go`，应用名 `ohssh`，ID `com.ohssh.desktop`，模块 `github.com/tangoui/ohssh`，本地依赖 `本地 Tango 检出`。审查时 Tango `main` 为 `52c2aa3d`。
-- 同一可执行文件按显式 `daemon` 参数或 macOS helper 路径识别后台角色，默认进入窗口角色。`tan.json` 声明 `macos.helperApps` 的 `daemon`，显示名 `ohssh`。后台从启动即为 accessory，生产 bundle 的 `LSUIElement=true`；主应用先尝试连接，确认后台尚未启动时才 `appctl.LaunchHelper("daemon", "daemon", …)`。后台用 `appctl.LaunchMain` 传入会话 ID 或打开窗体请求。Linux 和 Windows 由同一 API 再起带参数的可执行文件。macOS 开发自动化使用临时 bundle，或用显式测试二进制启动隔离后台。
-- `sys/single` 分别以 `com.ohssh.desktop.window` 和 `com.ohssh.desktop.daemon` 占位。主角色进程容纳多个 `Surface`，`⌘⇧N` 或转发 `--new-window` 创建新窗，菜单栏会话选择复用最后活跃窗口或在冷启动时创建首窗。转发始终由首进程处理，窗口连接各自关闭。最后一窗关闭以及 `⌘Q` 只退出主应用。进程启动后退出的错误与后台正在启动使用不同状态提示。
+- Go 1.27，Tango 自绘 `ui` 模板，根目录 `main.go`，应用名 `ohtty`，ID `com.ohtty.desktop`，模块 `github.com/tangoui/ohtty`，本地依赖 `本地 Tango 检出`。审查时 Tango `main` 为 `52c2aa3d`。
+- 同一可执行文件按显式 `daemon` 参数或 macOS helper 路径识别后台角色，默认进入窗口角色。`tan.json` 声明 `macos.helperApps` 的 `daemon`，显示名 `ohtty`。后台从启动即为 accessory，生产 bundle 的 `LSUIElement=true`；主应用先尝试连接，确认后台尚未启动时才 `appctl.LaunchHelper("daemon", "daemon", …)`。后台用 `appctl.LaunchMain` 传入会话 ID 或打开窗体请求。Linux 和 Windows 由同一 API 再起带参数的可执行文件。macOS 开发自动化使用临时 bundle，或用显式测试二进制启动隔离后台。
+- `sys/single` 分别以 `com.ohtty.desktop.window` 和 `com.ohtty.desktop.daemon` 占位。主角色进程容纳多个 `Surface`，`⌘⇧N` 或转发 `--new-window` 创建新窗，菜单栏会话选择复用最后活跃窗口或在冷启动时创建首窗。转发始终由首进程处理，窗口连接各自关闭。最后一窗关闭以及 `⌘Q` 只退出主应用。进程启动后退出的错误与后台正在启动使用不同状态提示。
 - `sys/tray` 提供会话列表、打开窗口、登录时启动开关、设置占位和「彻底退出（结束所有会话）」。最后一项使用系统确认框，默认按钮为「取消」。确认后停止接收修改，保存中断状态，关闭全部 PTY，等待或终止仍在运行的启动进程，再退出服务。登录自启动用 `sys/autostart` 指向已安装 helper 的 `Contents/MacOS/daemon`，设置可关闭。隔离测试以独立目录及标识验证登记和撤销。
 
 ### 本机 IPC
 
-- Unix 默认 `~/.ohssh/d.sock`，父目录仅用户可读写执行（`0700`），socket 权限 `0600`。打开前检查目录归属、权限及链接，只有持有 daemon 单实例且确认旧 socket 无监听后才清理旧端点。Windows 用 `go-winio` 创建 `\\.\pipe\ohssh-<用户 SID>-<配置目录摘要>`，DACL 只授予当前 SID，命名管道拒绝远程连接。测试使用独立数据根与单实例键。IPC 只绑定本机。
+- Unix 默认 `~/.ohtty/d.sock`，父目录仅用户可读写执行（`0700`），socket 权限 `0600`。打开前检查目录归属、权限及链接，只有持有 daemon 单实例且确认旧 socket 无监听后才清理旧端点。Windows 用 `go-winio` 创建 `\\.\pipe\ohtty-<用户 SID>-<配置目录摘要>`，DACL 只授予当前 SID，命名管道拒绝远程连接。测试使用独立数据根与单实例键。IPC 只绑定本机。
 - 帧头使用 `uint32` 大端长度，随后是 `uint8 kind`、`uint64 correlationID`、`uint64 streamID`、`uint64 sequence` 和数据。握手、控制、模型事件和流起始元数据用 JSON，`ReplayChunk`、`Output`、`Input` 保留原始字节。单帧上限 1 MiB，握手上限 4 KiB，5 秒握手时限。每个连接一个读泵和一个写泵。请求用 correlation ID 对应结果，终端流用 stream ID 区分，连接结束清理 pending requests 和流。慢观察者的待发增量累计超过 4 MiB 时关闭该连接，窗口重连后重新取状态。
 - 首帧 `Hello` 提供协议版本区间与能力集，服务端回复交集中的最高版本与共同能力。第一期协议版本 `1`，可选能力 `vt-replay-v1`。协议无重叠时报告明确的版本错误并保留旧后台和会话，VT 能力无交集、服务端无法编码或客户端拒绝重放时，客户端重新 attach 为 `live-only`，从空白网格接收后续增量。后台每次启动生成实例 ID。模型事件带单调 `sequence`，会话计划中的持久化事件确认留给提醒阶段。
 - 控制请求为 `list`、`create`、`split`、`resizeSplit`、`closePane`、`restartPane`、`attach`、`detach`、`focus`、`viewport` 和设置读写。窗口重连获取全量元数据及当前流，滞后的持久变更用 model revision 拒绝后刷新。重连退避从 100 ms 增到 2 s，退出时可取消。收到明确的失败结果后才允许再次提交修改，连接中断后先刷新服务端状态。
@@ -50,7 +50,7 @@
 
 ### 1. 项目骨架、会话模型和磁盘保存
 
-- [ ] 用本地 `tan init -yes -local 本地 Tango 检出 -name ohssh -id com.ohssh.desktop -module github.com/tangoui/ohssh -mobile=false -template ui` 生成骨架。`tan init` 要求空目标，计划提交已占用根目录，因此在仓库内临时空目录生成，再把骨架移到根目录；核对模块路径和本地 replace 后移除临时目录。用 `-template ui` 对应当前 CLI 的参数解析。
+- [ ] 用本地 `tan init -yes -local 本地 Tango 检出 -name ohtty -id com.ohtty.desktop -module github.com/tangoui/ohtty -mobile=false -template ui` 生成骨架。`tan init` 要求空目标，计划提交已占用根目录，因此在仓库内临时空目录生成，再把骨架移到根目录；核对模块路径和本地 replace 后移除临时目录。用 `-template ui` 对应当前 CLI 的参数解析。
 - [ ] 在 `internal/model/model_test.go` 添加 `TestSplitClosePreservesOrder`，断言左右与上下切分后的叶序，收缩兄弟、关闭末格、非法 ratio 与陈旧 revision。`internal/store/store_test.go` 的 `TestSaveLoadInterrupted` 断言完整树和命令恢复、运行状态变为中断、退出状态保持。`TestInvalidStoreIsPreserved` 和 `TestSaveFailureKeepsOldState` 校验错误数据及写入失败。
 - [ ] 运行 `go test ./internal/model ./internal/store` 验证失败。实现 `(*model.State).Validate() error`，以及 `*model.Session` 上的 `Split(targetID string, branchID string, direction Direction, pane Pane) error`、`ClosePane(paneID string) (empty bool, err error)`、`ResizeSplit(nodeID string, ratio float64) error`。持久化用 `store.Open(path string) (*Store, error)`、`Load() (model.State, error)`、`Save(model.State) error`。通过测试后提交。
 

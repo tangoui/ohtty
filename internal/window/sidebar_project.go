@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func (w *Window) readSidebarProjects() {

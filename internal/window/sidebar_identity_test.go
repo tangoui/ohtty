@@ -5,10 +5,29 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/icon/lucide"
 )
+
+func TestSidebarFormatsStoredCodexCompletion(t *testing.T) {
+	dir := t.TempDir()
+	session := model.Session{Dir: dir, Panes: []model.Pane{{ID: "p", Command: model.Command{Kind: model.Codex}}}}
+	w := Window{}
+	w.attention.Latest = map[string]model.AttentionEvent{
+		"p": {Reason: model.Done, Source: "codex", Unread: true, Summary: `{"title":"Reply with OK"}`},
+	}
+	short, _, _ := w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
+	if short != "Reply with OK" {
+		t.Fatalf("sidebar title = %q", short)
+	}
+	w.attention.Latest["p"] = model.AttentionEvent{Reason: model.Done, Source: "codex", Unread: true, Summary: `{"title":"truncated`}
+	short, _, _ = w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
+	if short != filepath.Base(dir) {
+		t.Fatalf("sidebar fallback = %q, want the directory", short)
+	}
+}
 
 func TestSidebarProjectBranchWithoutGitTab(t *testing.T) {
 	root := t.TempDir()

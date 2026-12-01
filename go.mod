@@ -1,4 +1,4 @@
-module github.com/tangoui/ohssh
+module github.com/tangoui/ohtty
 
 go 1.27
 
@@ -8,11 +8,13 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/pkg/sftp v1.13.11
 	github.com/pmezard/go-difflib v1.0.0
+	github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833
 	github.com/tangoui/tango v0.4.1-0.20261201004012-570bf98593db
 	golang.org/x/crypto v0.57.0
 	golang.org/x/image v0.47.0
 	golang.org/x/net v0.59.0
 	golang.org/x/sys v0.49.0
+	howett.net/plist v1.0.1
 )
 
 require (

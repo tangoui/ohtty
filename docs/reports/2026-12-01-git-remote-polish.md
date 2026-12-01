@@ -8,7 +8,7 @@
 
 历史分页以 Git HEAD 为准，HEAD 变化时重置分页。提交详情包含完整消息、作者、时间和文件行数统计。文件和 Git 菜单可进入指定仓库相对路径的历史。
 
-浅色和深色界面测试可通过 `OHSSH_SSH_EVIDENCE` 导出仓库发现、展开工作树、统一差异、并排差异、全部改动及提交详情。运行 `go test ./internal/window -run 'Test(GitDetailViews|GitDiscoveryView)' -count=1`，环境变量的值为已存在的导出目录。
+浅色和深色界面测试可通过 `OHTTY_SSH_EVIDENCE` 导出仓库发现、展开工作树、统一差异、并排差异、全部改动及提交详情。运行 `go test ./internal/window -run 'Test(GitDetailViews|GitDiscoveryView)' -count=1`，环境变量的值为已存在的导出目录。
 
 详情工具栏用分段控件显示统一与并排的选择状态，忽略空白使用有勾选态的控件。空分组收起为不可见。历史行显示相对日期，悬停可看完整提交首行、作者、日期和哈希。概览条宽 8pt，透明背景上只画增删标记。
 
@@ -24,4 +24,4 @@
 
 复现版本为 Tango `v0.4.1-0.20261201004012-570bf98593db`。创建两个 editor model，调用 `diffview.New`，立即修改 `state.Options.IgnoreTrimWhitespace`，随后在同一帧调用 `diffview.View`。循环运行 `go test -race ./internal/window -run '^TestGitDetailViews$' -count=10` 可捕获该竞态。若在已有绕行的版本中复现，把 `IgnoreTrimWhitespace` 的赋值移到第一次 `diffview.View` 前直接执行。
 
-`diffview.New` 会启动第一轮后台计算。首帧 `State.take` 调用 `runner.configure` 写入 `r.compute` 时，首轮 goroutine 可能同时在 `runner.start` 的闭包中读取它。写入持有的锁不覆盖闭包中的那次读取。ohssh 等到 `State.Result` 返回首轮结果后再改计算选项，避免这两个操作重叠。
+`diffview.New` 会启动第一轮后台计算。首帧 `State.take` 调用 `runner.configure` 写入 `r.compute` 时，首轮 goroutine 可能同时在 `runner.start` 的闭包中读取它。写入持有的锁不覆盖闭包中的那次读取。ohtty 等到 `State.Result` 返回首轮结果后再改计算选项，避免这两个操作重叠。

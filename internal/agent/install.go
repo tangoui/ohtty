@@ -121,7 +121,7 @@ func PlanToolOperation(request ToolRequest, current Instance, resolve func(strin
 		program = "bash"
 		curl := resolve("curl")
 		// Download completes before execution. Both executable paths and the URL are controlled by the planner.
-		result.Args = []string{"-c", "set -e\ninstaller=$(mktemp)\ntrap 'rm -f \"$installer\"' EXIT\n\"$1\" -fsSL \"$2\" -o \"$installer\"\nbash \"$installer\"", "ohssh-install", curl, download}
+		result.Args = []string{"-c", "set -e\ninstaller=$(mktemp)\ntrap 'rm -f \"$installer\"' EXIT\n\"$1\" -fsSL \"$2\" -o \"$installer\"\nbash \"$installer\"", "ohtty-install", curl, download}
 		result.Source = download
 	}
 	if program == "" {
@@ -151,6 +151,56 @@ func (p ToolPlan) Preview() string {
 		parts[index] = strconv.Quote(arg)
 	}
 	return strings.Join(parts, " ")
+}
+
+// CommandLabel is a short preview for the UI. Execution uses Executable and Args.
+func (p ToolPlan) CommandLabel() string {
+	if strings.HasPrefix(p.Source, "https://") {
+		return "官方安装脚本 · " + p.Source
+	}
+	name := path.Base(strings.ReplaceAll(p.Executable, "\\", "/"))
+	if p.Source == "npm" {
+		name = "npm"
+	}
+	parts := []string{name}
+	for _, arg := range p.Args {
+		if arg == "--global" && p.Source == "npm" {
+			arg = "-g"
+		}
+		if strings.ContainsAny(arg, " \t\r\n\"") {
+			arg = strconv.Quote(arg)
+		}
+		parts = append(parts, arg)
+	}
+	return strings.Join(parts, " ")
+}
+
+// InstallerGroup serializes operations that may share an installation root.
+func (p ToolPlan) InstallerGroup() string {
+	switch p.Source {
+	case "npm":
+		return "npm"
+	case "brew", "brew-cask":
+		return "brew"
+	default:
+		return "script"
+	}
+}
+
+func InstallHint(id ID) string {
+	if pkg := npmPackages[id]; pkg != "" {
+		return "npm install -g " + pkg
+	}
+	if formula := brewFormula[id]; formula != "" {
+		if id == "claude" || id == "droid" {
+			return "Homebrew cask 或官方安装渠道"
+		}
+		return "Homebrew · " + formula
+	}
+	if scripts[id] != "" {
+		return "官方安装脚本"
+	}
+	return "参阅官方文档"
 }
 
 func LatestVersion(ctx context.Context, client *http.Client, instance Instance) string {

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -23,7 +23,7 @@ func TestE2ETerminalContextMenu(t *testing.T) {
 				t.Fatal(err)
 			}
 			app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", appearance)
-			win := ohsshWindow(app)
+			win := ohttyWindow(app)
 			term := win.Find(a11y.RoleTextbox, "Terminal")
 			term.WaitState(a11y.Focused)
 			menu := func(label string) *automation.Locator { return win.Find(a11y.RoleMenuItem, label) }
@@ -34,7 +34,7 @@ func TestE2ETerminalContextMenu(t *testing.T) {
 			right()
 			menu("复制").WaitState(a11y.Disabled)
 			menu("最大化分屏").WaitState(a11y.Disabled)
-			if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+			if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 				time.Sleep(200 * time.Millisecond)
 				win.SaveScreenshot(filepath.Join(evidence, "terminal-context-"+appearance+".png"))
 			}

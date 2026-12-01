@@ -9,9 +9,51 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-type keychain string
+type keychain struct {
+	name string
+	ref  uintptr
+}
 
-func System(profile string) Store { return keychain("com.ohssh.desktop.ssh." + profile) }
+type migratingKeychain struct {
+	keychain
+	legacy keychain
+}
+
+func System(profile string, oldRoot ...string) Store {
+	legacyProfile := profile
+	if len(oldRoot) > 0 && oldRoot[0] != "" {
+		legacyProfile = oldRoot[0]
+	}
+	return keychainForProfile(0, profile, legacyProfile)
+}
+
+func keychainForProfile(ref uintptr, root, legacyRoot string) migratingKeychain {
+	return migratingKeychain{
+		keychain: keychain{name: "com.ohtty.desktop.ssh." + root, ref: ref},
+		legacy:   keychain{name: "com.ohssh.desktop.ssh." + legacyRoot, ref: ref},
+	}
+}
+
+func (k migratingKeychain) Read(id string) (string, error) {
+	value, err := k.keychain.Read(id)
+	if !errors.Is(err, ErrMissing) {
+		return value, err
+	}
+	value, err = k.legacy.Read(id)
+	if errors.Is(err, ErrAccess) {
+		return "", errors.New("请在 macOS 钥匙串提示中允许 ohtty 读取旧 SSH 凭据")
+	}
+	if err != nil {
+		return "", err
+	}
+	// Add only. An explicit credential save may have won the race.
+	if api := security(); api != nil {
+		if status := k.keychain.add(api, id, value); status == -25299 {
+			return k.keychain.Read(id)
+		}
+	}
+	return value, nil
+}
 
 var security = sync.OnceValue(func() *keychainAPI {
 	lib, err := purego.Dlopen("/System/Library/Frameworks/Security.framework/Security", purego.RTLD_LAZY)
@@ -48,7 +90,7 @@ func (k keychain) Read(id string) (string, error) {
 	}
 	var size uint32
 	var data unsafe.Pointer
-	status := api.find(0, uint32(len(k)), string(k), uint32(len(id)), id, &size, &data, nil)
+	status := api.find(k.ref, uint32(len(k.name)), k.name, uint32(len(id)), id, &size, &data, nil)
 	if status != 0 {
 		return "", keychainStatus(status)
 	}
@@ -65,9 +107,9 @@ func (k keychain) Save(id, value string) error {
 		return errors.New("凭据包含不可用字符或过长")
 	}
 	var item uintptr
-	status := api.find(0, uint32(len(k)), string(k), uint32(len(id)), id, nil, nil, &item)
+	status := api.find(k.ref, uint32(len(k.name)), k.name, uint32(len(id)), id, nil, nil, &item)
 	if status == -25300 {
-		return keychainStatus(api.add(0, uint32(len(k)), string(k), uint32(len(id)), id, uint32(len(value)), value, nil))
+		return keychainStatus(k.add(api, id, value))
 	}
 	if status != 0 {
 		return keychainStatus(status)
@@ -76,13 +118,17 @@ func (k keychain) Save(id, value string) error {
 	return keychainStatus(api.modify(item, 0, uint32(len(value)), value))
 }
 
+func (k keychain) add(api *keychainAPI, id, value string) int32 {
+	return api.add(k.ref, uint32(len(k.name)), k.name, uint32(len(id)), id, uint32(len(value)), value, nil)
+}
+
 func (k keychain) Delete(id string) error {
 	api := security()
 	if api == nil {
 		return ErrUnavailable
 	}
 	var item uintptr
-	status := api.find(0, uint32(len(k)), string(k), uint32(len(id)), id, nil, nil, &item)
+	status := api.find(k.ref, uint32(len(k.name)), k.name, uint32(len(id)), id, nil, nil, &item)
 	if status == -25300 {
 		return nil
 	}
@@ -99,6 +145,8 @@ func keychainStatus(status int32) error {
 		return nil
 	case -25300:
 		return ErrMissing
+	case -25293, -25308, -128:
+		return ErrAccess
 	default:
 		return ErrUnavailable
 	}

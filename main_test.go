@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func TestParseLaunchRole(t *testing.T) {
@@ -15,10 +15,10 @@ func TestParseLaunchRole(t *testing.T) {
 		args       []string
 		daemon     bool
 	}{
-		{"ohssh", nil, false}, {"ohssh", []string{"daemon"}, true},
-		{"/tmp/ohssh.app/Contents/MacOS/ohssh", nil, false},
-		{"/tmp/ohssh.app/Contents/Helpers/ohssh.app/Contents/MacOS/ohssh", nil, true},
-		{"/tmp/ohssh.app/Contents/Helpers/daemon.app/Contents/MacOS/daemon", nil, true},
+		{"ohtty", nil, false}, {"ohtty", []string{"daemon"}, true},
+		{"/tmp/ohtty.app/Contents/MacOS/ohtty", nil, false},
+		{"/tmp/ohtty.app/Contents/Helpers/ohtty.app/Contents/MacOS/ohtty", nil, true},
+		{"/tmp/ohtty.app/Contents/Helpers/daemon.app/Contents/MacOS/daemon", nil, true},
 	} {
 		got, err := parseLaunch(tc.args, tc.executable)
 		if err != nil || got.daemon != tc.daemon {
@@ -49,7 +49,7 @@ func TestSingleInstanceDuringHotReload(t *testing.T) {
 
 func TestRouteWindowRequest(t *testing.T) {
 	args := windowArgs(ipc.Profile{Root: "/tmp/profile", Scope: "test"}, "id")
-	got, err := parseLaunch(args, "ohssh")
+	got, err := parseLaunch(args, "ohtty")
 	if err != nil || got.daemon || got.session != "id" || got.profile.Root != "/tmp/profile" {
 		t.Fatalf("forwarded %v: %+v, %v", args, got, err)
 	}
@@ -72,9 +72,9 @@ func TestTrayQuitRequiresConfirmation(t *testing.T) {
 }
 
 func TestLoginItemTargetsHelper(t *testing.T) {
-	path := filepath.Join("/Applications", "ohssh.app", "Contents", "Helpers", "ohssh.app")
+	path := filepath.Join("/Applications", "ohtty.app", "Contents", "Helpers", "ohtty.app")
 	item := loginItem(path)
-	if item.Exec != filepath.Join(path, "Contents", "MacOS", "ohssh") || item.ID != appID+".daemon" || !reflect.DeepEqual(item.Args, []string{"daemon"}) {
+	if item.Exec != filepath.Join(path, "Contents", "MacOS", "ohtty") || item.ID != appID+".daemon" || !reflect.DeepEqual(item.Args, []string{"daemon"}) {
 		t.Fatalf("login target %+v", item)
 	}
 	item.Dir = t.TempDir()

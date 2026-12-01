@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/dialog"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/layout"
@@ -35,10 +35,18 @@ type chatView struct {
 	answerChoices                          map[string]*[]string
 	images                                 []string
 	expandedTools                          map[string]bool
-	notice, noticeID                       string
+	notice, noticeID, noticeDetail         string
+	noticeOpen                             bool
 	contextOpen, customModel               bool
 	focusComposer, composerFocused, submit bool
 	title                                  string
+	handoffCandidates                      []ipc.ChatCandidate
+	handoffCandidatesOpen                  bool
+	terminalHistory                        []agent.ChatEvent
+	terminalCursor                         uint64
+	terminalHistoryLoaded                  bool
+	terminalHistoryProblem                 string
+	terminalHistoryID                      string
 }
 
 func (w *Window) chatView(id string) *chatView {
@@ -58,10 +66,16 @@ func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
 	view.loading = true
 	remote := w.client
 	after := view.cursor
+	if view.terminalHistoryID != conversation.Key.NativeID {
+		view.terminalHistoryID = conversation.Key.NativeID
+		view.terminalHistory, view.terminalCursor = nil, 0
+		view.terminalHistoryLoaded = false
+	}
+	terminalAfter := view.terminalCursor
 	go func() {
 		ctx, cancel := context.WithTimeout(w.ctx, 3*time.Second)
 		defer cancel()
-		result, err := remote.Chat(ctx, "chatHistory", ipc.ChatRequest{ConversationID: conversation.ID, After: after}, "")
+		result, err := remote.Chat(ctx, "chatHistory", ipc.ChatRequest{ConversationID: conversation.ID, After: after, TerminalAfter: terminalAfter}, "")
 		w.post(func() {
 			view.loading = false
 			if remote != w.client {
@@ -73,7 +87,12 @@ func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
 				view.restoreChatDraft(result.Chat.Conversation)
 				view.merge(result.Chat.Events)
 				view.host = result.ChatHost
-				if result.Chat.More {
+				if result.Chat.Conversation.Owner.Surface == "terminal" {
+					view.terminalHistoryLoaded = true
+					view.terminalHistoryProblem = result.Chat.TerminalProblem
+					view.mergeTerminalHistory(result.Chat.TerminalEvents)
+				}
+				if result.Chat.More || result.Chat.TerminalMore {
 					view.next = time.Time{}
 					return
 				}
@@ -105,7 +124,11 @@ func (w *Window) operateChat(view *chatView, conversation model.Conversation, op
 	remote := w.client
 	sessionID := w.view.session
 	go func() {
-		ctx, cancel := context.WithTimeout(w.ctx, 22*time.Second)
+		timeout := 22 * time.Second
+		if operation == "chatWake" {
+			timeout = 40 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(w.ctx, timeout)
 		defer cancel()
 		result, err := remote.Chat(ctx, operation, request, sessionID)
 		w.post(func() {
@@ -267,6 +290,8 @@ func (w *Window) renderChatRequest(c *ui.Context, view *chatView, conversation m
 				button := ui.Button(c, label).Small().Disabled(view.sending)
 				if choice == "accept" || choice == "allow" {
 					button.Primary()
+				} else if c.Theme.Dark {
+					button.Ghost()
 				}
 				if button.Clicked() {
 					w.operateChat(view, conversation, "chatAnswer", ipc.ChatRequest{RequestID: event.Request, Decision: choice}, nil)

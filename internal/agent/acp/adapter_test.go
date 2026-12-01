@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 func TestACPProviderUpdates(t *testing.T) {

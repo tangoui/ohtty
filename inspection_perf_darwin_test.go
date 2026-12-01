@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
 
 func TestE2EInspectionPerformance(t *testing.T) {
-	dir := os.Getenv("OHSSH_PERF_REPO")
+	dir := os.Getenv("OHTTY_PERF_REPO")
 	if dir == "" {
-		t.Skip("set OHSSH_PERF_REPO to a large Git worktree")
+		t.Skip("set OHTTY_PERF_REPO to a large Git worktree")
 	}
 	profile, _, remote := workspaceFixture(t)
 	create := func(name, root string) string {
@@ -60,7 +60,7 @@ func TestE2EInspectionPerformance(t *testing.T) {
 	write(true)
 	create("大型差异", large)
 	app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", "light")
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.Find(a11y.RoleButton, "大型仓库").WaitState(a11y.Selected)
 	timings := func(name string, n int, run func() time.Duration) {
 		t.Helper()

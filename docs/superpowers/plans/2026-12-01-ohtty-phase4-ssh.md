@@ -1,4 +1,4 @@
-# ohssh 第 4 期 SSH 实施计划
+# ohtty 第 4 期 SSH 实施计划
 
 **目标**是在同一会话中打开可分屏的 SSH 终端、SFTP 文件和远程 Git 标签，提供主机管理、认证诊断、上传下载和端口转发。
 
@@ -6,7 +6,7 @@
 
 **实现依赖**为 Go、已发布的 Tango、MinCode OSS 的 SSH 和 SFTP 实现及其 Go 依赖。
 
-需求与验收以 T18 任务及其标签页更新为准。界面沿用 SSH 界面稿已认可的后六部分，并在当前 ohssh 标签条中承载连接状态。
+需求与验收以 T18 任务及其标签页更新为准。界面沿用 SSH 界面稿已认可的后六部分，并在当前 ohtty 标签条中承载连接状态。
 
 ## 三种断开情形
 
@@ -16,12 +16,12 @@
 | 网络短时中断，原 SSH 通道仍存活 | 标签进入「重连中」，恢复后继续原通道 | 恢复前后远程 Shell PID 一致，持续输出标记继续递增 |
 | SSH 通道关闭或宽限期到期 | 有可用连接时打开新 Shell 并插入断线分隔线，无法连接时保留历史并标为「已中断」 | 新旧 Shell PID 可区分，原布局和历史仍在，旧输入不会被自动重放 |
 
-MinCode OSS 的 `backend/terminal/ssh_grace.go` 会尝试在现存传输上新建 session，失败后再重拨。重新建立 SSH 通道无法保证原远程进程继续运行。第 4 期的断网测试会分别验证原通道存活和传输关闭两条路径。持久远程会话能力留作协议扩展，现阶段的 daemon 热更连续性由本机宿主提供。 [ohssh 宿主入口](../../../internal/daemon/pty_host.go)
+MinCode OSS 的 `backend/terminal/ssh_grace.go` 会尝试在现存传输上新建 session，失败后再重拨。重新建立 SSH 通道无法保证原远程进程继续运行。第 4 期的断网测试会分别验证原通道存活和传输关闭两条路径。持久远程会话能力留作协议扩展，现阶段的 daemon 热更连续性由本机宿主提供。 [ohtty 宿主入口](../../../internal/daemon/pty_host.go)
 
 ## 交付约束
 
-- 固定 MinCode OSS 本地参考提交 `5c6d22b2c406`。导入前核对可公开的来源、版权和许可头，记录文件清单与改动，并按需要更新归属声明。复用范围涵盖 `sshauth/`、`sshmanager/`、终端 SSH 与端口转发、SFTP 浏览及传输。存储用 ohssh 的 JSON model/store，凭据用系统凭据库。
-- 迁移覆盖现有本地终端、文件、Git 和 T22 宿主。第 4 期使用发布版 Tango，按任务约定在 ohssh 本地 `main` 提交，作者 `tango`，仓库改动与报告采用可公开的测试数据。
+- 固定 MinCode OSS 本地参考提交 `5c6d22b2c406`。导入前核对可公开的来源、版权和许可头，记录文件清单与改动，并按需要更新归属声明。复用范围涵盖 `sshauth/`、`sshmanager/`、终端 SSH 与端口转发、SFTP 浏览及传输。存储用 ohtty 的 JSON model/store，凭据用系统凭据库。
+- 迁移覆盖现有本地终端、文件、Git 和 T22 宿主。第 4 期使用发布版 Tango，按任务约定在 ohtty 本地 `main` 提交，作者 `tango`，仓库改动与报告采用可公开的测试数据。
 - Podman 验收只连接隔离的本机 sshd。测试数据、临时凭据、known_hosts 和应用 profile 单独创建。
 
 ## 分步实施

@@ -1,7 +1,7 @@
-export ZDOTDIR="$OHSSH_ORIGINAL_ZDOTDIR"
+export ZDOTDIR="${OHTTY_ORIGINAL_ZDOTDIR-${OHSSH_ORIGINAL_ZDOTDIR-}}"
 [[ -r "$ZDOTDIR/.zshrc" ]] && source "$ZDOTDIR/.zshrc"
 autoload -Uz add-zsh-hook
-_ohssh_osc7() {
+_ohtty_osc7() {
   local LC_ALL=C p=$PWD ch encoded= i
   for (( i=1; i<=${#p}; i++ )); do
     ch=$p[i]
@@ -10,37 +10,37 @@ _ohssh_osc7() {
   done
   printf '\033]7;file://%s\007' "$encoded"
 }
-_ohssh_preexec() {
+_ohtty_preexec() {
   local line=$1
   line=${line//\\/\\\\}
   line=${line//;/\\x3b}
   line=${line//$'\e'/\\x1b}
   line=${line//$'\a'/\\x07}
   printf '\033]633;E;%s\007\033]133;C\007' "$line"
-  _ohssh_active=1
+  _ohtty_active=1
 }
-_ohssh_precmd() {
+_ohtty_precmd() {
   local code=$?
-  if [[ $_ohssh_active == 1 ]]; then
+  if [[ $_ohtty_active == 1 ]]; then
     printf '\033]133;D;%d\007' "$code"
-    _ohssh_active=0
+    _ohtty_active=0
   fi
-  _ohssh_osc7
+  _ohtty_osc7
   printf '\033]133;A\007'
   return $code
 }
-add-zsh-hook preexec _ohssh_preexec
-precmd_functions=(_ohssh_precmd "${precmd_functions[@]}")
+add-zsh-hook preexec _ohtty_preexec
+precmd_functions=(_ohtty_precmd "${precmd_functions[@]}")
 PS1="${PS1}"$'%{\e]133;B\a%}'
-if [[ -n $OHSSH_RECOVERY_COMMAND ]]; then
-  _ohssh_recovery_line=$OHSSH_RECOVERY_COMMAND
-  unset OHSSH_RECOVERY_COMMAND
-  _ohssh_restore_line() {
-    [[ -z $_ohssh_recovery_line ]] && return
-    BUFFER=$_ohssh_recovery_line
+if [[ -n ${OHTTY_RECOVERY_COMMAND-${OHSSH_RECOVERY_COMMAND-}} ]]; then
+  _ohtty_recovery_line=${OHTTY_RECOVERY_COMMAND-${OHSSH_RECOVERY_COMMAND-}}
+  unset OHTTY_RECOVERY_COMMAND OHSSH_RECOVERY_COMMAND
+  _ohtty_restore_line() {
+    [[ -z $_ohtty_recovery_line ]] && return
+    BUFFER=$_ohtty_recovery_line
     CURSOR=${#BUFFER}
-    unset _ohssh_recovery_line
+    unset _ohtty_recovery_line
   }
   autoload -Uz add-zle-hook-widget
-  add-zle-hook-widget line-init _ohssh_restore_line
+  add-zle-hook-widget line-init _ohtty_restore_line
 fi

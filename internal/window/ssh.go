@@ -2,38 +2,18 @@ package window
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/ssh/auth"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
 )
 
-type sshEditor struct {
-	host         model.SSHHost
-	port, secret string
-	totp         string
-	known        []auth.KnownHostEntry
-	viewingKnown bool
-	open         bool
-	imported     []model.SSHHost
-	warnings     []string
-}
-
 func (w *Window) supportsSSH() bool {
 	return w.client != nil && w.client.Welcome.Capabilities&ipc.TerminalSSHV1 != 0
-}
-
-func (w *Window) beginSSHHost(host model.SSHHost) {
-	if host.Port == 0 {
-		host.Port, host.Auth, host.IntegrateShell = 22, "agent", true
-	}
-	w.sshForm = sshEditor{host: host, port: strconv.Itoa(host.Port), open: true}
 }
 
 func (w *Window) sshMenuItems(prefix string) []ui.MenuItem {
@@ -108,144 +88,6 @@ func (w *Window) openSFTPHost(host string) {
 		w.setPane(result.PaneID)
 		w.sftpAfterConnect = result.PaneID
 	})
-}
-
-func (w *Window) loadSSHKnown(request ipc.Control) {
-	w.call(request, func(result ipc.Result) {
-		w.sshForm.known = result.SSHKnown
-		w.sshForm.viewingKnown = true
-	})
-}
-func (w *Window) sshHostSettings(c *ui.Context) {
-	if !w.supportsSSH() {
-		return
-	}
-	state := &w.sshForm
-	ui.Row(c, func() {
-		if ui.Button(c, "已知主机").Small().Clicked() {
-			w.loadSSHKnown(ipc.Control{Op: "listSSHKnown"})
-		}
-		if ui.Button(c, "添加主机").Small().Icon(lucide.Plus).Clicked() {
-			w.beginSSHHost(model.SSHHost{})
-		}
-		if ui.Button(c, "导入 SSH 配置").Small().Clicked() {
-			w.call(ipc.Control{Op: "importSSH"}, func(result ipc.Result) { state.imported, state.warnings = result.SSHHosts, result.SSHWarnings })
-		}
-	}, layout.Gap(8))
-	if state.viewingKnown {
-		settingsGroup(c, "已知主机", func() {
-			if len(state.known) == 0 {
-				ui.Text(c, "还没有已知主机")
-			}
-			for _, entry := range state.known {
-				settingsRow(c, strings.Join(entry.Hosts, ", "), entry.Algorithm+" · "+entry.Fingerprint, func() {
-					if ui.Button(c, "删除信任记录").Small().Danger().Clicked() {
-						w.loadSSHKnown(ipc.Control{Op: "removeSSHKnown", Name: entry.ID})
-					}
-				})
-			}
-		})
-	}
-
-	for _, warning := range state.warnings {
-		ui.Text(c, warning).Secondary()
-	}
-	if len(state.imported) > 0 {
-		if ui.Button(c, "确认导入主机").Small().Primary().Clicked() {
-			w.call(ipc.Control{Op: "saveSSHImport", SSHImport: append([]model.SSHHost(nil), state.imported...)}, func(ipc.Result) {
-				state.imported, state.warnings = nil, nil
-			})
-		}
-	}
-	for _, host := range state.imported {
-		if ui.Button(c, "预览 "+host.Name).Small().Clicked() {
-			host.ID, host.JumpID = "", ""
-			w.beginSSHHost(host)
-		}
-	}
-	if state.open {
-		w.sshHostForm(c)
-	}
-	for _, host := range w.state.SSHHosts {
-		settingsRow(c, host.Name, host.User+" · "+host.Host, func() {
-			ui.Row(c, func() {
-				if ui.Button(c, "连接").Small().Clicked() {
-					w.closeSettings()
-					w.runSSHEntry("ssh-tab:" + host.ID)
-				}
-				if ui.Button(c, "编辑").Small().Clicked() {
-					w.beginSSHHost(host)
-				}
-				if ui.Button(c, "删除").Small().Danger().Clicked() {
-					w.call(ipc.Control{Op: "deleteSSHHost", Name: host.ID}, nil)
-				}
-			}, layout.Gap(5))
-		})
-	}
-}
-
-func (w *Window) sshHostForm(c *ui.Context) {
-	f := &w.sshForm
-	h := &f.host
-	field := func(title string, value *string, secret bool) func() {
-		return func() {
-			settingsRow(c, title, "", func() {
-				input := ui.Input(c, value).A11yLabel(title).Layout(layout.W(200), layout.MinW(80))
-				if secret {
-					input.Password()
-				}
-				input.Changed()
-			})
-		}
-	}
-	authLabels := map[string]string{"agent": "SSH Agent", "password": "密码", "key": "私钥", "interactive": "键盘交互 / MFA"}
-	authRow := func() {
-		settingsRow(c, "认证方式", "", func() {
-			menu := []ui.MenuItem{{Key: "agent", Label: authLabels["agent"]}, {Key: "password", Label: authLabels["password"]}, {Key: "key", Label: authLabels["key"]}, {Key: "interactive", Label: authLabels["interactive"]}}
-			if choice := ui.Dropdown(c, menu).Trigger(ui.TriggerClick).Body(func() { ui.Button(c, authLabels[h.Auth]).Small() }).Clicked(); choice != "" {
-				h.Auth = choice
-			}
-		})
-	}
-	jump := func() {
-		settingsRow(c, "跳板机", "", func() {
-			items := []ui.MenuItem{{Key: "none", Label: "直连"}}
-			title := "直连"
-			for _, host := range w.state.SSHHosts {
-				if host.ID != h.ID {
-					items = append(items, ui.MenuItem{Key: host.ID, Label: host.Name})
-				}
-				if host.ID == h.JumpID {
-					title = host.Name
-				}
-			}
-			if choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() { ui.Button(c, title).Small() }).Clicked(); choice != "" {
-				if choice == "none" {
-					choice = ""
-				}
-				h.JumpID = choice
-			}
-		})
-	}
-	settingsGroup(c, "SSH 主机", field("名称", &h.Name, false), field("地址", &h.Host, false), field("端口", &f.port, false), field("用户名", &h.User, false), authRow, field("私钥路径", &h.IdentityFile, false), field("保存密码或私钥口令到钥匙串", &f.secret, true), field("保存 TOTP 种子到钥匙串", &f.totp, true), jump, field("SOCKS5 地址（主机:端口）", &h.SOCKS, false),
-		func() {
-			settingsRow(c, "旧服务器算法兼容", "", func() { ui.Switch(c, &h.Legacy).A11yLabel("旧服务器算法兼容").Changed() })
-		},
-		func() {
-			settingsRow(c, "远程 Shell 集成", "用临时启动参数启用目录跟随和命令提醒。", func() { ui.Switch(c, &h.IntegrateShell).A11yLabel("远程 Shell 集成").Changed() })
-		},
-	)
-	ui.Row(c, func() {
-		if ui.Button(c, "保存主机").Small().Primary().Clicked() {
-			h.Port, _ = strconv.Atoi(strings.TrimSpace(f.port))
-			secret, totp := f.secret, f.totp
-			f.secret, f.totp = "", ""
-			w.call(ipc.Control{Op: "saveSSHHost", SSHHost: *h, SSHSecret: secret, SSHTOTP: totp}, func(ipc.Result) { *f = sshEditor{} })
-		}
-		if ui.Button(c, "取消").Small().Clicked() {
-			*f = sshEditor{}
-		}
-	}, layout.Gap(8))
 }
 
 type sshPaneView struct {

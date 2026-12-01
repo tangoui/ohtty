@@ -1,0 +1,168 @@
+package daemon
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/claude"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
+)
+
+func openConversationTranscript(conversation model.Conversation) (*os.File, error) {
+	key := conversation.Key
+	if !validAgentID(key.NativeID) {
+		return nil, os.ErrNotExist
+	}
+	profile, err := chatIdentity(key.AgentID)
+	if err != nil || profile != key.ProfileID {
+		return nil, errors.New("当前 CLI 登录目录与原对话不一致")
+	}
+	root, err := chatProviderRoot(key.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	if key.AgentID == "claude" {
+		return claude.OpenHistory(root, conversation.CWD, key.NativeID)
+	}
+	var found string
+	for _, folder := range []string{"sessions", "archived_sessions"} {
+		err := filepath.WalkDir(filepath.Join(root, folder), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "rollout-") &&
+				strings.HasSuffix(entry.Name(), "-"+key.NativeID+".jsonl") {
+				found = path
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if found != "" {
+			return os.Open(found)
+		}
+	}
+	return nil, os.ErrNotExist
+}
+
+type codexTranscriptRecord struct {
+	Type    string
+	Payload struct {
+		ID, Type, Role, Name, Phase string
+		Content                     []struct{ Type, Text string }
+	}
+}
+
+func codexTranscriptEvents(row codexTranscriptRecord, line uint64) []agent.ChatEvent {
+	record := row.Payload
+	if row.Type != "response_item" {
+		return nil
+	}
+	event := agent.ChatEvent{ID: fmt.Sprintf("codex-transcript:%d", line)}
+	switch {
+	case record.Type == "message" && (record.Role == "user" || record.Role == "assistant"):
+		var body strings.Builder
+		for _, block := range record.Content {
+			if (block.Type == "input_text" || block.Type == "output_text") &&
+				!strings.HasPrefix(block.Text, "# AGENTS.md instructions") &&
+				!strings.HasPrefix(block.Text, "<environment_context>") {
+				body.WriteString(block.Text)
+			}
+			if block.Type == "input_image" {
+				body.WriteString("\n[图片]")
+			}
+		}
+		if text := strings.TrimSpace(body.String()); text != "" {
+			event.Kind, event.Role, event.Text = "message", record.Role, text
+			return []agent.ChatEvent{event}
+		}
+	case record.Type == "function_call" || record.Type == "custom_tool_call":
+		if record.Name != "" {
+			event.Kind, event.Text = "tool", record.Name
+			return []agent.ChatEvent{event}
+		}
+	}
+	return nil
+}
+
+// walkTranscript keeps partial records from a still-running CLI out of the page.
+func walkTranscript(reader io.Reader, visit func([]byte, uint64) bool) error {
+	stream := bufio.NewReaderSize(reader, 1<<20)
+	for lineNo := uint64(1); ; lineNo++ {
+		line, err := stream.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = stream.ReadSlice('\n')
+			}
+			if err == nil {
+				continue
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !visit(line, lineNo) {
+			return nil
+		}
+	}
+}
+
+func readTerminalTranscript(conversation model.Conversation, after uint64, limit int) (store.ChatPage, error) {
+	page := store.ChatPage{Cursor: after}
+	file, err := openConversationTranscript(conversation)
+	if errors.Is(err, os.ErrNotExist) {
+		return page, nil
+	}
+	if err != nil {
+		return page, err
+	}
+	defer file.Close()
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 256)
+	sequence, size := uint64(0), 0
+	err = walkTranscript(file, func(line []byte, lineNo uint64) bool {
+		var events []agent.ChatEvent
+		if conversation.Key.AgentID == "claude" {
+			events = claude.HistoryLine(line)
+		} else {
+			var row codexTranscriptRecord
+			if json.Unmarshal(line, &row) == nil {
+				events = codexTranscriptEvents(row, lineNo)
+			}
+		}
+		for _, event := range events {
+			sequence++
+			if sequence <= after {
+				continue
+			}
+			if len(event.Text) > 64<<10 {
+				event.Text = strings.ToValidUTF8(event.Text[:64<<10], "�") + "\n…"
+			}
+			if len(page.Events) >= limit || size+len(event.Text) > 192<<10 {
+				page.More = true
+				return false
+			}
+			event.Seq = sequence
+			page.Events, page.Cursor = append(page.Events, event), sequence
+			size += len(event.Text)
+		}
+		return true
+	})
+	return page, err
+}

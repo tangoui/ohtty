@@ -1,7 +1,7 @@
 package daemon
 
 import (
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"os"
 	"testing"
 )

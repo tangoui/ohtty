@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -41,12 +41,14 @@ func testAIChatRoundTrip(t *testing.T, provider string) {
 	}
 	fixture := filepath.Join(root, provider)
 	data := `
-import json,sys
+import json,os,sys,time
 thread="12345678-1234-1234-1234-123456789012"
 fork="22345678-1234-1234-1234-123456789012"
 if sys.argv[1:2]==["resume"]:
     assert sys.argv[2] in (thread,fork), sys.argv
     print("FIXTURE TERMINAL "+sys.argv[2],flush=True)
+    while sys.argv[2]==thread and os.path.exists("hold-terminal"):
+        time.sleep(0.05)
     sys.exit(0)
 assert sys.argv[1]=="app-server",sys.argv
 def emit(obj):
@@ -70,7 +72,7 @@ for line in sys.stdin:
         result={"turn":{"id":"turn"}}
     emit({"id":req["id"],"result":result})
     if method=="thread/start":
-        emit({"method":"configWarning","params":{"summary":"Codex CLI 配置有一项需要检查"}})
+        emit({"method":"configWarning","params":{"summary":"Codex CLI 配置使用了旧的模型字段","details":"在 Codex 配置中将旧字段 default_model 改为 model。"}})
     if method=="turn/start":
         emit({"method":"item/agentMessage/delta","params":{"turnId":"turn","itemId":"assistant","delta":"FIXTURE CHAT · 我已经定位到标签切换的问题，先检查测试结果。"}})
         emit({"method":"item/completed","params":{"turnId":"turn","item":{"id":"cmd","type":"commandExecution","command":"git status --short","aggregatedOutput":"fixture tool output"}}})
@@ -100,7 +102,7 @@ for line in sys.stdin:
 	if err = os.WriteFile(fixture, []byte("#!"+python+"\n"+data), 0700); err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(root, "ohssh")
+	binary := filepath.Join(root, "ohtty")
 	if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, output)
 	}
@@ -170,13 +172,13 @@ for line in sys.stdin:
 	if provider == "codex" {
 		call(remote, ipc.Control{Op: "chatDraft", Chat: ipc.ChatRequest{ConversationID: conversation, Text: "来源：pi · 可见输出\n\nNew version 1.7.0 is available. Run pi update"}})
 		capture := func(window *automation.Window, state, appearance string) {
-			if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+			if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 				window.SaveScreenshot(filepath.Join(evidence, "t26-chat-"+state+"-"+appearance+".png"))
 			}
 		}
 		open := func(appearance string) (*automation.App, *automation.Window) {
 			app := automation.Launch(t, ".", "--data-dir", root, "--session", session, "--appearance", appearance)
-			return app, ohsshWindow(app)
+			return app, ohttyWindow(app)
 		}
 		checkEmpty := func(window *automation.Window, appearance string) {
 			window.Find(a11y.RoleTab, "新对话").WaitState(a11y.Selected)
@@ -192,8 +194,10 @@ for line in sys.stdin:
 		checkEmpty(darkWindow, "dark")
 		dark.Quit()
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", session, "--appearance", "light")
-		window := ohsshWindow(app)
+		window := ohttyWindow(app)
 		checkEmpty(window, "light")
+		window.Find(a11y.RoleButton, "查看").Click()
+		window.FindContains(a11y.RoleText, "将旧字段 default_model 改为 model").Wait()
 		window.Find(a11y.RoleButton, "移除上下文").Click()
 		wait("removed context was not persisted", func() bool {
 			draft := history(remote).Chat.Conversation
@@ -263,6 +267,9 @@ for line in sys.stdin:
 			t.Fatal("fork ancestry was not saved")
 		}
 		call(remote, ipc.Control{Op: "chatToTerminal", SessionID: session, TabID: child.TabID, Chat: ipc.ChatRequest{ConversationID: id, Generation: child.ChatHost.Generation, ClientID: "fork-cleanup"}})
+		if err := os.WriteFile(filepath.Join(root, "hold-terminal"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	terminal := call(remote, ipc.Control{Op: "chatToTerminal", SessionID: session, TabID: tab, Chat: ipc.ChatRequest{ConversationID: conversation, Generation: next.ChatHost.Generation, ClientID: "to-terminal"}})
 	stream, err := remote.Attach(t.Context(), terminal.PaneID, false)
@@ -271,6 +278,49 @@ for line in sys.stdin:
 	}
 	defer stream.Close()
 	requirePTYText(t, stream, "FIXTURE TERMINAL "+mockChatThread)
+	if provider == "codex" {
+		original := terminal.State.Session(session)
+		wantTabs := len(original.Tabs)
+		for _, appearance := range []string{"light", "dark"} {
+			app := automation.Launch(t, ".", "--data-dir", root, "--session", session, "--appearance", appearance)
+			win := ohttyWindow(app)
+			chat := win.FindContains(a11y.RoleTab, "fixture chat")
+			chat.Click()
+			jump := win.Find(a11y.RoleButton, "前往终端")
+			jump.Wait()
+			if win.Find(a11y.RoleTextbox, "聊天消息").Count() != 0 {
+				t.Fatal("terminal and chat exposed simultaneous writers")
+			}
+			capture := func(stage string) {
+				if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
+					win.SaveScreenshot(filepath.Join(evidence, "t26-handoff-"+stage+"-"+appearance+".png"))
+				}
+			}
+			capture("readonly")
+			jump.Click()
+			selected := win.FindContains(a11y.RoleTab, "codex").WithState(a11y.Selected)
+			bounds := selected.Bounds()
+			win.RightClick(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+			next := win.Find(a11y.RoleMenuItem, "在聊天中继续")
+			next.Wait()
+			if os.Getenv("OHTTY_EVIDENCE") != "" {
+				time.Sleep(180 * time.Millisecond)
+			}
+			capture("menu")
+			next.Click()
+			chat.WaitState(a11y.Selected)
+			jump.Wait()
+			state := call(remote, ipc.Control{Op: "list"}).State
+			if len(state.Session(session).Tabs) != wantTabs {
+				t.Fatal("continuing a running Agent duplicated its existing chat")
+			}
+			win.Find(a11y.RoleDialog, "终端上下文").WaitGone()
+			app.Quit()
+		}
+		if err := os.Remove(filepath.Join(root, "hold-terminal")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	wait("terminal did not exit", func() bool {
 		pane := call(remote, ipc.Control{Op: "list"}).State.Session(session).Pane(terminal.PaneID)
 		return pane != nil && pane.Status == model.Exited
@@ -290,4 +340,30 @@ for line in sys.stdin:
 		t.Fatalf("round trip identity changed: %+v", resumed)
 	}
 	call(remote, ipc.Control{Op: "chatToTerminal", SessionID: session, TabID: tab, Chat: ipc.ChatRequest{ConversationID: conversation, Generation: resumed.ChatHost.Generation, ClientID: "cleanup"}})
+	if provider == "codex" {
+		call(remote, ipc.Control{Op: "agentDefault", AgentName: "claude"})
+		shell := call(remote, ipc.Control{Op: "createTab", SessionID: session, Command: model.Command{Kind: model.Shell}})
+		count := len(shell.State.Session(session).Tabs)
+		app := automation.Launch(t, ".", "--data-dir", root, "--session", session)
+		win := ohttyWindow(app)
+		term := win.Find(a11y.RoleTextbox, "Terminal").WithState(a11y.Focused)
+		term.Wait()
+		win.Type("printf 'FIXTURE SHELL CONTEXT\\n'")
+		win.Press("Enter")
+		waitTerminalText(t, win, "FIXTURE SHELL CONTEXT")
+		bounds := term.Bounds()
+		win.RightClick(bounds.X+bounds.W/3, bounds.Y+20)
+		win.Find(a11y.RoleMenuItem, "交给 AI").Click()
+		win.Find(a11y.RoleTab, "新对话").WaitState(a11y.Selected)
+		win.Find(a11y.RoleButton, "信任目录并启动").Wait()
+		win.Find(a11y.RoleButton, "移除上下文").Wait()
+		win.Find(a11y.RoleDialog, "终端上下文").WaitGone()
+		result := call(remote, ipc.Control{Op: "list"}).State
+		current := result.Session(session)
+		entry := result.Conversations[current.Tab(current.ActiveTab).ConversationID]
+		if len(current.Tabs) != count+1 || entry.Key.AgentID != "claude" || !strings.Contains(entry.DraftContext, "FIXTURE SHELL CONTEXT") {
+			t.Fatal("one shell handoff did not create exactly one draft for the remembered Agent")
+		}
+		app.Quit()
+	}
 }

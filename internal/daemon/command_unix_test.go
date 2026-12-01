@@ -9,19 +9,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func TestLoginPathCachesSuccessAndReportsTimeout(t *testing.T) {
 	shell := filepath.Join(t.TempDir(), "login")
-	t.Setenv("OHSSH_TEST_LOGIN_PATH", "/first")
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'ohssh-login-path=%s\\n' \"$OHSSH_TEST_LOGIN_PATH\"\n"), 0700); err != nil {
+	t.Setenv("OHTTY_TEST_LOGIN_PATH", "/first")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nprintf 'ohtty-login-path=%s\\n' \"$OHTTY_TEST_LOGIN_PATH\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := loginPath(shell, false); err != nil || got != "/first" {
 		t.Fatalf("initial path %q: %v", got, err)
 	}
-	t.Setenv("OHSSH_TEST_LOGIN_PATH", "/second")
+	t.Setenv("OHTTY_TEST_LOGIN_PATH", "/second")
 	if got, err := loginPath(shell, false); err != nil || got != "/first" {
 		t.Fatalf("cached path %q: %v", got, err)
 	}
@@ -43,7 +43,7 @@ func TestAgentLookupUsesLoginShell(t *testing.T) {
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\nprintf '\\nohssh-login-path=%s\\n' \"$OHSSH_TEST_LOGIN_PATH\"\n"), 0700); err != nil {
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nprintf '\\nohtty-login-path=%s\\n' \"$OHTTY_TEST_LOGIN_PATH\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	codex := filepath.Join(bin, "codex")
@@ -52,7 +52,7 @@ func TestAgentLookupUsesLoginShell(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	t.Setenv("SHELL", shell)
-	t.Setenv("OHSSH_TEST_LOGIN_PATH", bin)
+	t.Setenv("OHTTY_TEST_LOGIN_PATH", bin)
 	opts, display, err := commandOptions(dir, model.Command{Kind: model.Codex})
 	if err != nil || opts.Path != codex || display != "codex" {
 		t.Fatalf("login PATH unresolved: %+v, %q, %v", opts, display, err)

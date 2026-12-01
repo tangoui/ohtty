@@ -6,7 +6,7 @@
 
 | 方案 | 后台服务崩溃 | 机器重启 | 跨平台影响 |
 | --- | --- | --- | --- |
-| 每个分屏一个 `ohssh pty-host` | 持有进程继续读写 PTY，新后台服务通过本机 IPC 接回 | 读取持久化快照并按分屏恢复命令 | macOS、Linux 用独立进程会话及私有 Unix socket，Windows 用脱离后台进程树的宿主及当前用户限定的命名管道 |
+| 每个分屏一个 `ohtty pty-host` | 持有进程继续读写 PTY，新后台服务通过本机 IPC 接回 | 读取持久化快照并按分屏恢复命令 | macOS、Linux 用独立进程会话及私有 Unix socket，Windows 用脱离后台进程树的宿主及当前用户限定的命名管道 |
 | 向下一进程交接 PTY 文件描述符与 VT 状态 | 旧后台收到交接请求时可续跑，突然崩溃会失去交接端 | 仍需另外落盘 | Unix 需 `SCM_RIGHTS`，Windows ConPTY 需专门的句柄与生命周期交接 |
 | tmux | 由 tmux server 维持终端 | 仍需恢复内容和命令 | 引入外部服务并改变当前 PTY 和终端交互模型，用户此前已否决 |
 
@@ -16,8 +16,8 @@
 
 - `internal/daemon/terminal.go` 现已拥有 PTY 读写、`vt.Terminal`、输出序号、附着和重放，宿主沿用这些实现。窗口继续使用现有 `AttachStart → ReplayChunk → ReplayEnd → Output` 协议。
 - `store.Load` 现在把所有运行中分屏标为中断，`Daemon.shutdown` 随后关停终端。改为启动后逐个接回宿主并确认实际状态，daemon 关闭时仅断开它自己的连接。显式关闭分屏、标签或会话才终止对应进程。
-- 目前安装版的 PTY 已在旧 daemon 内，旧协议无文件描述符交接入口。首次切换前可让新包的迁移工具以只读方式附着旧 daemon，保存其可重放的历史、当前目录及已记录的 Agent 会话 ID，并核对所有分屏的迁移清单。切换后按清单恢复分屏。第一次迁移的旧进程 PID 会改变，后续已由宿主持有的进程可跨 daemon 更新保持原 PID。当前任务约定在批准并验证隔离迁移前暂停替换 `/Applications/ohssh.app`。
-- macOS 本机 Claude Code 2.1.333 已确认支持 `claude --resume <id>` 和 `claude --continue`。Codex CLI 0.172.0 已确认支持 `codex resume <id>` 和按目录筛选的 `codex resume --last`。恢复参数用 argv 传递，复用既有 UUID 校验和 `OHSSH_PANE_INSTANCE`，每次真正重建进程时轮换实例标识。
+- 目前安装版的 PTY 已在旧 daemon 内，旧协议无文件描述符交接入口。首次切换前可让新包的迁移工具以只读方式附着旧 daemon，保存其可重放的历史、当前目录及已记录的 Agent 会话 ID，并核对所有分屏的迁移清单。切换后按清单恢复分屏。第一次迁移的旧进程 PID 会改变，后续已由宿主持有的进程可跨 daemon 更新保持原 PID。当前任务约定在批准并验证隔离迁移前暂停替换 `/Applications/ohtty.app`。
+- macOS 本机 Claude Code 2.1.333 已确认支持 `claude --resume <id>` 和 `claude --continue`。Codex CLI 0.172.0 已确认支持 `codex resume <id>` 和按目录筛选的 `codex resume --last`。恢复参数用 argv 传递，复用既有 UUID 校验和 `OHTTY_PANE_INSTANCE`，每次真正重建进程时轮换实例标识。
 
 ## 实施顺序
 

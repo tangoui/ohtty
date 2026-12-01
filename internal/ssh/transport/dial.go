@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/ssh/auth"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/ssh/auth"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -192,6 +192,9 @@ func (p *Process) verifyKey(ctx context.Context, o Options, addr string, key ssh
 	if !errors.As(first, &missing) || len(missing.Want) > 0 {
 		return errors.New("主机指纹不匹配。请到已知主机设置核对 " + addr + " · " + ssh.FingerprintSHA256(key))
 	}
+	if p.probe {
+		return errors.New("主机指纹尚未信任，请先通过 SSH 终端连接并确认指纹 · " + ssh.FingerprintSHA256(key))
+	}
 	answer, err := p.prompt(ctx, "trust", addr+" · "+key.Type()+" · "+ssh.FingerprintSHA256(key), []string{"确认信任此主机"})
 	if err != nil || answer[0] != "yes" {
 		return errors.New("主机指纹未获批准")
@@ -210,7 +213,7 @@ func (p *Process) verifyKey(ctx context.Context, o Options, addr string, key ssh
 	if err != nil {
 		return errors.New("无法保存主机指纹")
 	}
-	_, err = file.WriteString(knownhosts.Line([]string{knownhosts.Normalize(addr)}, key) + "\n")
+	_, err = file.WriteString(knownhosts.Line([]string{knownhosts.Normalize(addr)}, key) + " " + auth.TrustTimestampPrefix + time.Now().UTC().Format(time.RFC3339) + "\n")
 	if errors.Join(err, file.Close()) != nil {
 		return errors.New("无法保存主机指纹")
 	}

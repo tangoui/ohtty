@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-import "github.com/tangoui/ohssh/internal/ipc"
+import "github.com/tangoui/ohtty/internal/ipc"
 
 func (repo gitRepository) addSubmoduleStatus(ctx context.Context, status *ipc.GitStatus) error {
 	// Most repositories have no submodules. Avoid a Git index walk for them.

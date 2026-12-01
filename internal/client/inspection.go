@@ -1,6 +1,6 @@
 package client
 
-import "github.com/tangoui/ohssh/internal/ipc"
+import "github.com/tangoui/ohtty/internal/ipc"
 
 type pendingResult struct {
 	progress   func(ipc.GitRepositoryEntry)

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func (d *Daemon) forkChat(request ipc.Control) ipc.Result {
@@ -46,5 +46,5 @@ func (d *Daemon) forkChat(request ipc.Control) ipc.Result {
 	if err != nil {
 		return fail(err)
 	}
-	return d.openChat(request.SessionID, conversation.CWD, key, command, conversation.ID)
+	return d.openChat(request.SessionID, conversation.CWD, key, command, conversation.ID, ipc.ChatRequest{})
 }

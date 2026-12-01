@@ -3,9 +3,22 @@ package window
 import (
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/model"
 )
+
+func (v *chatView) mergeTerminalHistory(events []agent.ChatEvent) {
+	if v.title == "" {
+		v.title = model.ChatHistoryTitle(events)
+	}
+	for _, event := range events {
+		if event.Seq > v.terminalCursor {
+			event.Kind = strings.TrimPrefix(event.Kind, "history-")
+			v.terminalHistory = append(v.terminalHistory, event)
+			v.terminalCursor = event.Seq
+		}
+	}
+}
 
 func (v *chatView) merge(events []agent.ChatEvent) {
 	for _, event := range events {
@@ -14,13 +27,14 @@ func (v *chatView) merge(events []agent.ChatEvent) {
 		}
 		v.cursor = event.Seq
 		event.Kind = strings.TrimPrefix(event.Kind, "history-")
-		if v.title == "" && event.Role == "user" && (event.Kind == "user" || event.Kind == "message") {
-			v.title = model.ChatTitle(event.Text)
+		if v.title == "" {
+			v.title = model.ChatHistoryTitle([]agent.ChatEvent{event})
 		}
 		switch event.Kind {
 		case "notice":
 			if event.ID != v.noticeID {
 				v.notice, v.noticeID = model.SafeSummary(event.Text), event.ID
+				v.noticeDetail, v.noticeOpen = strings.TrimSpace(event.Detail), false
 			}
 			continue
 		case "approval", "question":

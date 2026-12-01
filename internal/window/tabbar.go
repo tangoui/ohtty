@@ -7,8 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/sys/clipboard"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/geom"
@@ -73,25 +74,13 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 		w.wheelTabs(c, tabs)
 		w.scrollActiveTab(tabs, bounds)
 		w.finishTabDrag(c, tabs, bounds)
-		w.tabOverflow(c)
 		session = w.state.Session(w.view.session)
 		if session != nil {
+			w.tabOverflow(c)
 			w.tabCreationControls(c)
 			if current := w.currentTab(session); current != nil && current.Kind == model.SSHTab && w.remoteToolsAvailable() {
 				toolButton(c, lucide.ArrowLeftRight, "SSH 端口转发", false, w.showForwards)
 			}
-			dir := homePath(w.home, w.sessionDirectory(*session))
-			title := w.sessionTitle(*session)
-			if dir != title {
-				title += " · " + dir
-			}
-			if branch := w.sessionBranch(*session); branch != "" {
-				title += " · ⎇ " + branch
-			}
-			ui.Tooltip(c, w.sessionLocation(*session), func() {
-				ui.Text(c, title).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Ellipsis().
-					Layout(layout.MinW(0), layout.MaxW(148), layout.Margin(geom.Insets{Right: 8}))
-			})
 		}
 	}, layout.H(workspaceTitleHeight), layout.Gap(4), layout.Middle(),
 		layout.Padding(geom.Insets{Left: 12, Right: 12, Bottom: titleControlBottomInset()}))
@@ -193,6 +182,7 @@ func (w *Window) tabTitles(session model.Session) map[string]string {
 
 func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title string) tabBounds {
 	state := w.sessionAppearance(model.Session{Panes: entry.Panes})
+	chatPane := w.tabChatPane(entry)
 	id := entry.ID
 	editing := w.renameTabID == id
 	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.MinW(72), layout.MaxW(164), layout.Shrink(0), layout.Middle(), layout.Gap(6))
@@ -212,6 +202,9 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			node.Description = strconv.Itoa(w.gitSummaries[id].count) + " 项改动"
 		} else if entry.IsTerminal() {
 			node.Description = state.label
+			if chatPane != "" {
+				node.Description += " · 可转聊天"
+			}
 		}
 	})
 	interaction := tab.Focusable(input.CursorPointer)
@@ -230,6 +223,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			return
 		}
 		ui.Icon(c, tabKindIcon(entry.Kind)).Size(14).Color(c.Theme.TextSecondary)
+		w.sshHostDot(c, entry.HostID)
 		// Center the x-height within the pill instead of the font line box.
 		label := ui.Text(c, title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
 			layout.Margin(geom.Insets{Bottom: 2}))
@@ -240,6 +234,11 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		}
 		if state.projectBadge() {
 			state.marker(c)
+		}
+		if chatPane != "" {
+			ui.Tooltip(c, "可转聊天", func() {
+				ui.Icon(c, lucide.MessageCircle).Size(12).Color(c.Theme.Primary.Base)
+			})
 		}
 		if count := w.gitSummaries[id].count; entry.Kind == model.GitTab && count > 0 {
 			ui.Tag(c, strconv.Itoa(count)).Size(ui.Small).Color("secondary")
@@ -285,6 +284,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 	}
 	tab.Radius(7)
 	if point, ok := c.ContextMenuFor(tab.ID()); ok {
+		directory := w.tabDirectory(s, entry)
 		items := []ui.MenuItem{
 			{Key: "rename", Label: "重命名"},
 			{Key: "duplicate", Label: "复制为新标签页", Disabled: entry.Kind == model.GitTab || entry.Kind == model.SSHTab || entry.Kind == model.ChatTab},
@@ -292,9 +292,23 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			{Key: "other", Label: "关闭其他标签", Disabled: len(w.tabs.ids) < 2},
 			{Key: "right", Label: "关闭右侧标签", Disabled: slices.Index(w.tabs.ids, id) == len(w.tabs.ids)-1},
 			{Key: "locate", Label: "在侧栏中定位会话"},
+			{Key: "copyDirectory", Label: "复制标签目录", Disabled: directory == "" || w.manager == nil},
+		}
+		if chatPane != "" {
+			items = append([]ui.MenuItem{
+				{Key: "chat", Label: "在聊天中继续", Icon: lucide.MessageCircle, Shortcut: "⌘⇧J"},
+				{Key: "quote", Label: "引用到新聊天…", Icon: lucide.Quote},
+				{Divider: true},
+			}, items...)
 		}
 		ui.ContextMenuAt(c, tab.ID(), point, items, func(key string) {
 			switch key {
+			case "chat":
+				w.confirmTerminalHandoff(chatPane)
+			case "quote":
+				if draft, ok := w.terminalContextQuote(chatPane, title, ""); ok {
+					w.openChatContext("", chatPane, s.Dir, "", draft)
+				}
 			case "rename":
 				w.beginTabRename(id, title)
 			case "duplicate":
@@ -310,6 +324,10 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 				w.closeTabsRight(id)
 			case "locate":
 				w.revealSession(s)
+			case "copyDirectory":
+				if w.manager != nil && directory != "" {
+					_ = clipboard.WriteText(w.manager.app, directory)
+				}
 			}
 		})
 	}
@@ -323,6 +341,24 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		}
 	}
 	return tabBounds{id: id, rect: bounds}
+}
+
+func (w *Window) tabDirectory(session model.Session, tab model.Tab) string {
+	if pane := session.Pane(w.view.pane); pane != nil && tab.ID == w.view.tab && pane.CurrentDir != "" {
+		return pane.CurrentDir
+	}
+	if tab.Directory != "" {
+		return tab.Directory
+	}
+	for _, pane := range tab.Panes {
+		if pane.CurrentDir != "" {
+			return pane.CurrentDir
+		}
+	}
+	if tab.HostID != "" {
+		return ""
+	}
+	return session.Dir
 }
 
 const (
@@ -474,7 +510,11 @@ func (w *Window) tabOverflow(c *ui.Context) {
 		}
 	}
 	selection := ui.Dropdown(c, items).Trigger(ui.TriggerClick).MaxHeight(max(100, c.Size().H-workspaceTitleHeight-24)).Body(func() {
-		ui.Disabled(c, len(items) == 0, func() { ui.IconButton(c, icon.Down, "全部打开的标签").Size(26, 13) })
+		tabActionGroup(c, func() {
+			ui.Disabled(c, len(items) == 0, func() {
+				tabActionHalf(c, lucide.ChevronDown, "全部打开的标签", "全部打开的标签", 26)
+			})
+		})
 	}).Clicked()
 	if selection != "" {
 		w.selectTab(selection)
@@ -483,22 +523,52 @@ func (w *Window) tabOverflow(c *ui.Context) {
 
 func (w *Window) tabCreationControls(c *ui.Context) {
 	disabled := w.client == nil || w.busy
-	toolButton(c, lucide.Plus, "新建标签页", disabled, w.repeatAgentChoice)
-	if w.agentToolsSupported() {
+	tabActionGroup(c, func() {
 		ui.Disabled(c, disabled, func() {
-			if ui.IconButton(c, lucide.ChevronDown, "新建标签页选项").Size(18, 11).Clicked() {
-				w.openAgentPicker(w.tabPickerScope())
+			if tabActionHalf(c, lucide.Plus, "新建标签页", "新建标签（⌘T）", 28) {
+				w.repeatAgentChoice()
 			}
+			ui.Div(c, layout.Size(1, 14), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
+			choose := func() bool {
+				return tabActionHalf(c, lucide.ChevronDown, "新建标签页选项", "选择 Shell 或 Agent…", 22)
+			}
+			if w.agentToolsSupported() {
+				if choose() {
+					w.openAgentPicker(w.tabPickerScope())
+				}
+				return
+			}
+			choice := ui.Dropdown(c, w.tabCreationItems()).Trigger(ui.TriggerClick).Body(func() {
+				choose()
+			}).Clicked()
+			w.runTabCreation(choice)
 		})
-		return
+	})
+}
+
+func tabActionGroup(c *ui.Context, render func()) {
+	group := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.Shrink(0), layout.Middle()).
+		Border(1, c.Theme.BorderSecondary).Radius(7)
+	if group.Hovered() {
+		group.Bg(c.Theme.ItemHoverBg)
 	}
-	items := w.tabCreationItems()
-	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
-		ui.Disabled(c, disabled, func() {
-			ui.Tooltip(c, "新建标签页选项", func() { ui.IconButton(c, lucide.ChevronDown, "新建标签页选项").Size(18, 11) })
-		})
-	}).Clicked()
-	w.runTabCreation(choice)
+	group.Body(render)
+}
+
+func tabActionHalf(c *ui.Context, glyph *icon.Icon, name, tip string, width float32) bool {
+	clicked := false
+	ui.Tooltip(c, tip, func() {
+		box := ui.Row(c, func() {
+			ui.Icon(c, glyph).Size(14).Color(c.Theme.TextSecondary)
+		}, layout.Size(width, tabPillHeight), layout.Center(), layout.Shrink(0)).
+			Semantics(a11y.RoleButton, name)
+		action := box.Focusable(input.CursorPointer)
+		if action.FocusVisible {
+			box.Border(1, c.Theme.FocusRing).Radius(6)
+		}
+		clicked = action.Clicked
+	}).Placement("bottom")
+	return clicked
 }
 
 func (w *Window) tabCreationItems() []ui.MenuItem {

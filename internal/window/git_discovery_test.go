@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/geom"
@@ -33,9 +33,9 @@ func TestDiscoveredRepositoriesGroupAndSort(t *testing.T) {
 }
 
 func TestGitDiscoveryView(t *testing.T) {
-	repo := ipc.GitRepositoryEntry{Path: []byte("projects/ohssh"), Kind: "repository", Branch: "main", Changes: 2}
-	linked := ipc.GitRepositoryEntry{Path: []byte("projects/ohssh-ui"), Kind: "worktree", Branch: "ui/sidebar"}
-	child := ipc.GitRepositoryEntry{Path: []byte("projects/ohssh/fixture"), Kind: "submodule", Branch: "HEAD"}
+	repo := ipc.GitRepositoryEntry{Path: []byte("projects/ohtty"), Kind: "repository", Branch: "main", Changes: 2}
+	linked := ipc.GitRepositoryEntry{Path: []byte("projects/ohtty-ui"), Kind: "worktree", Branch: "ui/sidebar"}
+	child := ipc.GitRepositoryEntry{Path: []byte("projects/ohtty/fixture"), Kind: "submodule", Branch: "HEAD"}
 	for _, name := range []string{"light", "dark"} {
 		t.Run(name, func(t *testing.T) {
 			th := theme.Shadcn()
@@ -57,7 +57,7 @@ func TestGitDiscoveryView(t *testing.T) {
 				t.Fatal("discovery list not visible")
 			}
 			writeRemoteToolsEvidence(t, "git-discovery-"+name, git)
-			button, ok := git.A11yFind(a11y.RoleButton, "工作树 · projects/ohssh")
+			button, ok := git.A11yFind(a11y.RoleButton, "工作树 · projects/ohtty")
 			if !ok {
 				t.Fatal("missing worktree toggle")
 			}

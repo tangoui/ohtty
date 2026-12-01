@@ -16,6 +16,9 @@ import (
 type appearancePanel struct {
 	slot, filter string
 	draft        *terminalScheme
+	imported     []terminalScheme
+	importIndex  string
+	importError  string
 }
 
 func (w *Window) appearanceDarkSlot(effectiveDark bool) bool {
@@ -69,6 +72,7 @@ func (w *Window) drawAppearanceSettings(c *ui.Context) {
 		}, options...)
 	})
 	w.appearanceSidebarSettings(c)
+	w.drawTerminalSchemeImport(c, dark)
 }
 
 func (w *Window) windowAppearanceControls(c *ui.Context) {
@@ -124,11 +128,18 @@ func (w *Window) terminalSchemeGallery(c *ui.Context, dark bool) {
 	schemes := prefs.schemes()
 	ui.Row(c, func() {
 		ui.Text(c, "终端配色").Size(16).Weight(text.Medium).Layout(layout.Grow(1))
+		if ui.Button(c, "导入…").Small().Disabled(w.manager == nil).Clicked() {
+			w.pickTerminalScheme()
+		}
 		if ui.Button(c, "＋ 新建").Small().Clicked() {
 			w.openSchemeEditor(active, true)
 		}
 	}, layout.Middle(), layout.Gap(8))
+	if w.appearanceView.importError != "" {
+		ui.Text(c, w.appearanceView.importError).Color(c.Theme.Error.Base).Size(12)
+	}
 	w.schemeSlots(c, schemes, prefs, dark)
+	ui.Text(c, "已运行的 Claude、Codex 等程序需重开标签后适配新配色。").Size(11).Secondary()
 	filter := w.appearanceView.filter
 	if ui.RadioGroup(c, &filter, []ui.Option{{Label: "全部"}, {Label: "浅色", Value: "light"}, {Label: "深色", Value: "dark"}}).
 		Buttons().Size(ui.Small).Changed() {
@@ -222,12 +233,12 @@ func (w *Window) terminalSchemeCard(c *ui.Context, scheme terminalScheme, select
 func terminalSchemePreview(c *ui.Context, scheme terminalScheme, threshold float64, cursor terminal.CursorShape) {
 	colors := scheme.rendered(threshold)
 	ui.Column(c, func() {
-		ui.Text(c, ">_  zsh · ohssh").Code().Size(11).Color(colors.Foreground)
-		ui.Text(c, "~/ohssh ❯ git status -s").Code().Size(13).Color(colors.Palette[4]).NoWrap().Ellipsis()
+		ui.Text(c, ">_  zsh · ohtty").Code().Size(11).Color(colors.Foreground)
+		ui.Text(c, "~/ohtty ❯ git status -s").Code().Size(13).Color(colors.Palette[4]).NoWrap().Ellipsis()
 		ui.Text(c, " M  README.md").Code().Size(13).Color(colors.Palette[2])
 		ui.Text(c, "??  settings.json").Code().Size(13).Color(colors.Palette[1])
 		ui.Row(c, func() {
-			ui.Text(c, "~/ohssh ❯").Code().Size(13).Color(colors.Foreground)
+			ui.Text(c, "~/ohtty ❯").Code().Size(13).Color(colors.Foreground)
 			ui.Column(c, func() {
 				width, height := float32(7), float32(14)
 				switch cursor {

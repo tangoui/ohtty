@@ -1,7 +1,7 @@
 package store
 
 import (
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 	"os"
 	"testing"
 )

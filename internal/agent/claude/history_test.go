@@ -10,7 +10,7 @@ func TestClaudeSavedHistory(t *testing.T) {
 	root := t.TempDir()
 	project := t.TempDir()
 	id := "12345678-1234-1234-1234-123456789012"
-	folder := filepath.Join(root, "projects", encodedProject(project))
+	folder := filepath.Join(root, "projects", EncodedProject(project))
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)
 	}

@@ -2,9 +2,9 @@ package daemon
 
 import (
 	"context"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/store"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 	"path/filepath"
 	"testing"
 )

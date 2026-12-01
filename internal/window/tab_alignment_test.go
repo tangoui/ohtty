@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/input"
@@ -71,8 +71,8 @@ func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 			t.Errorf("titlebar button %q does not share the center", name)
 		}
 	}
-	if location, ok := driver.FindText("Workspace"); !ok || math.Abs(float64(location.Y+location.H/2)-center) > 1 {
-		t.Error("workspace caption does not share the titlebar center")
+	if _, ok := driver.FindText("Workspace"); ok {
+		t.Error("workspace caption is still in the titlebar")
 	}
 	for _, title := range []string{"xxxx", "xxxxx"} {
 		tab, ok := driver.A11yFind(a11y.RoleTab, title)

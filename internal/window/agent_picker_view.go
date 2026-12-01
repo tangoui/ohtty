@@ -2,14 +2,16 @@ package window
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/shell"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
@@ -24,7 +26,7 @@ import (
 
 const (
 	pickerRowHeight     = 36
-	pickerInstallHeight = 126
+	pickerInstallHeight = 102
 )
 
 type agentPickerRow struct {
@@ -149,12 +151,13 @@ func (w *Window) renderAgentPicker(c *ui.Context) {
 	base := c.Theme
 	c.Theme = &localTheme
 	defer func() { c.Theme = base }()
-	ui.Modal(c, &p.open, title).Width(580).Centered().NoFooter().Closable(false).MaskClosable(true).Header(func() {}).Body(func() {
-		ui.Column(c, func() { w.agentPickerBody(c, p) }).Radius(12).Clip()
+	top := min(float32(70), c.Size().H/6)
+	ui.Modal(c, &p.open, title).Width(580).Top(top).NoFooter().Closable(false).MaskClosable(true).Header(func() {}).Body(func() {
+		ui.Column(c, func() { w.agentPickerBody(c, p, top) }).Radius(12).Clip()
 	})
 }
 
-func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
+func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 	var field *ui.InputW
 	ui.Row(c, func() {
 		field = ui.Input(c, &p.query).A11yLabel("搜索 AI 工具").Placeholder("搜索 Shell、Agent 或命令").
@@ -206,10 +209,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	if !chat && p.selected == selected.key {
 		p.choice.Surface = "terminal"
 	}
-	if open && index >= 0 && !w.busy {
-		if p.loading && p.query == "" && p.selected != selected.key {
-			return
-		}
+	if open && index >= 0 && !w.busy && !(p.loading && p.query == "" && p.selected != selected.key) {
 		p.selectRow(selected)
 		w.activatePickerRow(p, selected, alternate && chat)
 		if !p.open {
@@ -228,8 +228,24 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	if selected.missing {
 		height += pickerInstallHeight
 	}
-	if p.loading || p.problem != "" || len(rows) == 0 {
+	if p.problem != "" || len(rows) == 0 && !p.loading && p.inventoryError == "" {
 		height += 30
+	}
+	cold := p.loading && len(p.items) == 0
+	inventoryAt := slices.IndexFunc(rows, func(row agentPickerRow) bool { return row.group == "已安装的 Agent" })
+	if (cold || p.inventoryError != "") && inventoryAt < 0 {
+		if p.query == "" {
+			inventoryAt = min(1, len(rows))
+		} else {
+			inventoryAt = 0
+		}
+		height += 22
+	}
+	if cold {
+		height += 3 * pickerRowHeight
+	}
+	if p.inventoryError != "" {
+		height += pickerRowHeight
 	}
 	extra := float32(0)
 	if chat && p.choice.Surface == "chat" && p.choice.AgentID == "claude" {
@@ -238,7 +254,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	if p.scope.NewSession {
 		extra += 35
 	}
-	height = max(64, min(height, 408-extra, c.Size().H-108-extra))
+	height = max(48, min(height, 408-extra, c.Size().H-2*top-92-extra))
 	var listY, revealY float64
 	installedCount := 0
 	for _, row := range rows {
@@ -259,12 +275,15 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 			}
 			group := ""
 			for i, row := range rows {
+				if i == inventoryAt {
+					listY += w.drawPickerInventoryStatus(c, p, installedCount, cold)
+					if row.group == "已安装的 Agent" {
+						group = row.group
+					}
+				}
 				if row.group != "" && row.group != group {
 					ui.Row(c, func() {
 						ui.Text(c, row.group).Size(11.5).Weight(text.Semibold).Secondary()
-						if row.group == "已安装的 Agent" {
-							ui.Text(c, fmt.Sprintf("· %d", installedCount)).Size(11.5).Secondary()
-						}
 					}, layout.H(22), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
 					listY += 22
 				}
@@ -273,7 +292,14 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 					revealY = listY
 				}
 				ui.Key(c, "picker-row-"+row.key, func() {
-					if w.drawPickerRow(c, row, i == index, p.choice.Surface, p.query) && !w.busy {
+					clicked := false
+					rowBox := ui.Column(c, func() {
+						clicked = w.drawPickerRow(c, row, i == index, p.choice.Surface, p.query)
+					})
+					if !row.missing && p.newlyInstalled[row.item.Tool.ID] {
+						rowBox.Opacity(c.AnimFrom(rowBox.ID(), "inventory-row", .3, 1, 150*time.Millisecond))
+					}
+					if clicked && !w.busy {
 						p.selectRow(row)
 						if !row.missing {
 							w.activatePickerRow(p, row, false)
@@ -290,10 +316,10 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 					listY += pickerInstallHeight
 				}
 			}
-			switch {
-			case p.loading:
-				ui.Text(c, "正在检测已安装的 Agent…").Size(12).Secondary().Layout(layout.PadVH(6, 10))
-			case len(rows) == 0:
+			if inventoryAt == len(rows) {
+				w.drawPickerInventoryStatus(c, p, installedCount, cold)
+			}
+			if len(rows) == 0 && !p.loading && p.inventoryError == "" {
 				ui.Text(c, "没有匹配的工具或命令").Size(12).Secondary().Layout(layout.PadVH(6, 10))
 			}
 		}, layout.Pad(6), layout.MinW(0))
@@ -329,6 +355,51 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 			ui.Text(c, "终端").Size(12).Secondary()
 		}
 	}, layout.H(38), layout.Middle(), layout.Gap(10), layout.PadVH(0, 12)).Bg(c.Theme.ItemHoverBg)
+}
+
+func (w *Window) drawPickerInventoryStatus(c *ui.Context, p *agentPicker, count int, cold bool) float64 {
+	ui.Row(c, func() {
+		ui.Text(c, "已安装的 Agent").Size(11.5).Weight(text.Semibold).Secondary()
+		if count > 0 {
+			ui.Text(c, fmt.Sprintf("· %d", count)).Size(11.5).Secondary()
+		}
+		if p.loading {
+			ui.Row(c, func() {}, layout.Grow(1))
+			ui.Spin(c).IndicatorSize(12).Wrap(nil)
+			ui.Text(c, "检测中").Size(11.5).Secondary()
+		}
+	}, layout.H(22), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
+	switch {
+	case cold:
+		fill := c.Theme.ItemHoverBg
+		if !c.ReduceMotion() {
+			now := c.Now()
+			phase := float64(now.UnixMilli()%1600) / 1600
+			fill = theme.Mix(fill, c.Theme.BorderSecondary, .26+.18*math.Sin(phase*2*math.Pi))
+			c.WakeAt(now.Add(40 * time.Millisecond))
+		}
+		for range 3 {
+			ui.Row(c, func() {
+				ui.Row(c, func() {}, layout.W(24), layout.H(24)).Bg(fill).Radius(6)
+				ui.Row(c, func() {}, layout.W(94), layout.H(10)).Bg(fill).Radius(4)
+				ui.Row(c, func() {}, layout.W(48), layout.H(10)).Bg(fill).Radius(4)
+			}, layout.H(pickerRowHeight), layout.Middle(), layout.Gap(10), layout.PadVH(0, 10)).
+				Semantics(a11y.RoleStatus, "Agent 检测占位")
+		}
+		return 22 + 3*pickerRowHeight
+	case p.inventoryError != "":
+		ui.Row(c, func() {
+			ui.Text(c, "检测失败").Size(12).Secondary()
+			ui.Tooltip(c, p.inventoryError, func() {
+				ui.Text(c, p.inventoryError).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+			})
+			if ui.Button(c, "重试").Small().Text().Clicked() {
+				w.requestAgentPickerInventory(true)
+			}
+		}, layout.H(pickerRowHeight), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
+		return 22 + pickerRowHeight
+	}
+	return 22
 }
 
 func (w *Window) pickerLocation(c *ui.Context, p *agentPicker) {
@@ -521,16 +592,20 @@ func (w *Window) drawPickerInstall(c *ui.Context, p *agentPicker, row agentPicke
 	if preview.problem != "" {
 		message = preview.problem
 	} else if preview.plan != nil {
-		message = preview.plan.Preview()
+		message = preview.plan.CommandLabel()
 	}
 	ui.Column(c, func() {
 		ui.Text(c, "未检测到 "+row.item.Tool.Program+"。安装会在新终端标签页执行，成功后回到这里。").
 			Size(12).Secondary()
-		ui.Scroll(c, func() {
-			ui.RichText(c, ui.Span{Text: message, Mono: preview.plan != nil}).Size(12).Color(c.Theme.TextSecondary).Pre()
-		}, layout.H(46), layout.Fill())
+		if preview.plan == nil {
+			ui.Text(c, message).Size(12).Secondary().NoWrap().Ellipsis()
+		} else {
+			ui.Tooltip(c, preview.plan.Preview(), func() {
+				ui.RichText(c, ui.Span{Text: message, Mono: true}).Size(12).Color(c.Theme.TextSecondary).Pre()
+			})
+		}
 		ui.Row(c, func() {
-			if ui.Button(c, "⏎ 安装").Small().Primary().Disabled(preview.plan == nil || w.agentTools.pending || w.agentTools.operationPane != "").Clicked() {
+			if ui.Button(c, "⏎ 安装").Small().Primary().Disabled(preview.plan == nil || w.agentTools.pending).Clicked() {
 				w.installToolFromPicker(p, row.item.Tool.ID)
 			}
 			if ui.Button(c, "打开文档").Small().Clicked() && w.manager != nil {

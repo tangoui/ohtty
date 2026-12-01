@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/theme"
 )
 
@@ -34,8 +36,12 @@ func TestTerminalSchemePreferencesAndPresets(t *testing.T) {
 		t.Fatal("enabled contrast did not adjust the ANSI palette")
 	}
 	p.DarkID = "missing"
-	if p.scheme(true).ID != "ohssh-dark" {
+	if p.scheme(true).ID != "ohtty-dark" {
 		t.Fatal("unknown scheme did not fall back to the dark default")
+	}
+	p.DarkID, p.LightID = "ohssh-light", "ohssh-dark"
+	if p.scheme(true).ID != "ohtty-light" || p.scheme(false).ID != "ohtty-dark" {
+		t.Fatal("renaming builtins dropped the explicit cross-appearance selection")
 	}
 }
 
@@ -52,5 +58,31 @@ func TestWorkspaceAppearanceKeepsTerminalAndWindowIndependent(t *testing.T) {
 	tinted := configuredWorkspaceTheme(true, prefs)
 	if tinted.BgLayout == plain.BgLayout || plain.Dark != tinted.Dark || prefs.effectiveScheme(true).Background != theme.Hex("#282a36") {
 		t.Fatal("window tint changed appearance mode or terminal background")
+	}
+}
+
+func TestHostTerminalPaletteUsesTheSameOverrideAsTheView(t *testing.T) {
+	w := Window{state: model.State{SSHHosts: []model.SSHHost{{ID: "host", TerminalScheme: "nord"}}}}
+	request := ipc.Control{Op: "createSSHTab", Name: "host"}
+	w.stampTerminalPalette(&request)
+	want := wireTerminalPalette(w.terminalViewScheme(false, "host"))
+	if request.TerminalPalette == nil || *request.TerminalPalette != want || want.Background != 0x2e3440 {
+		t.Fatalf("SSH palette = %v, want Nord %v", request.TerminalPalette, want)
+	}
+}
+
+func TestLegacyPaletteNoticeOnlyAppearsForRunningAgentsOnOldHosts(t *testing.T) {
+	w := Window{paletteSync: terminalPaletteSync{legacy: map[string]bool{"old": true}}}
+	pane := model.Pane{ID: "old", Status: model.Running, Command: model.Command{Kind: model.Codex}}
+	if !w.showLegacyPaletteNotice(pane) {
+		t.Fatal("old host running Codex did not receive the palette notice")
+	}
+	pane.ID = "current"
+	if w.showLegacyPaletteNotice(pane) {
+		t.Fatal("current host received the legacy palette notice")
+	}
+	pane.ID, pane.Status = "old", model.Exited
+	if w.showLegacyPaletteNotice(pane) {
+		t.Fatal("exited pane received the legacy palette notice")
 	}
 }

@@ -18,7 +18,7 @@ func TestHookHealthDetectsMissingOrRewrittenChain(t *testing.T) {
 	if err := os.WriteFile(configPath, append([]byte("notify = "), tomlArgv([]string{original, "turn-ended"})...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	config := Config{Home: home, Root: home, Executable: filepath.Join(home, "ohssh")}
+	config := Config{Home: home, Root: home, Executable: filepath.Join(home, "ohtty")}
 	changes, err := config.Preview(false)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestHookHealthDetectsMissingOrRewrittenChain(t *testing.T) {
 
 func TestHookJSONFormatsWithTrailingCommaAndStableOrder(t *testing.T) {
 	in := []byte("{\n  \"hooks\": {\n    \"Stop\": [\n      {\"hooks\":[{\"type\":\"command\",\"command\":\"existing\"}]}\n    ]\n  }\n}\n")
-	out, err := editJSON(in, []string{"Stop"}, "/app/ohssh notify claude", false, false)
+	out, err := editJSON(in, []string{"Stop"}, "/app/ohtty notify claude", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

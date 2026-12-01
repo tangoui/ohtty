@@ -1,24 +1,38 @@
 package model
 
 import (
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
 )
 
 type SSHHost struct {
+	DefaultDir                        string       `json:",omitempty"`
+	TerminalScheme                    string       `json:"terminalScheme,omitempty"`
+	Color                             string       `json:"color,omitempty"`
+	Production                        bool         `json:"production,omitempty"`
 	ForwardRules                      []SSHForward `json:",omitempty"`
 	ID, Name, Host, User              string
 	Port                              int
 	Auth, IdentityFile, JumpID, SOCKS string
 	Legacy, IntegrateShell            bool
+	DisableReconnect                  bool `json:",omitempty"`
 }
 
 func (h SSHHost) Validate() error {
 	if h.ID == "" || strings.TrimSpace(h.Name) == "" || h.Host == "" || h.User == "" ||
 		strings.ContainsAny(h.Host, " \t\r\n\x00/") || strings.ContainsAny(h.User, " \t\r\n\x00") ||
-		h.Port < 1 || h.Port > 65535 || h.JumpID == h.ID {
+		h.Port < 1 || h.Port > 65535 || h.JumpID == h.ID || strings.ContainsRune(h.DefaultDir, 0) {
 		return errors.New("请检查主机名、用户名和端口")
+	}
+	if h.Color != "" {
+		if len(h.Color) != 7 || h.Color[0] != '#' {
+			return errors.New("主机颜色必须为六位 RGB 十六进制色值")
+		}
+		if _, err := hex.DecodeString(h.Color[1:]); err != nil {
+			return errors.New("主机颜色必须为六位 RGB 十六进制色值")
+		}
 	}
 	switch h.Auth {
 	case "agent", "password", "interactive":

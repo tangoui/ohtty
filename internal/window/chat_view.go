@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
@@ -29,7 +29,11 @@ func (w *Window) chatPage(c *ui.Context, tab model.Tab) {
 	provider, _ := agent.Lookup(conversation.Key.AgentID)
 	ui.Key(c, "chat-"+conversation.ID, func() {
 		ui.Column(c, func() {
-			w.chatHeader(c, tab, conversation, view, provider)
+			if conversation.Owner.Surface == "terminal" {
+				w.chatTerminalBanner(c, conversation)
+			} else {
+				w.chatHeader(c, tab, conversation, view, provider)
+			}
 			w.chatTimeline(c, conversation, view, provider)
 			chatColumn(c, func() {
 				w.chatFooter(c, conversation, view, provider)
@@ -46,11 +50,23 @@ func chatColumn(c *ui.Context, body func()) {
 
 func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
 	location := homePath(w.home, conversation.CWD)
-	meta := location + " · " + chatModelLabel(view.model) + " · 当前 CLI 登录"
+	meta := compactDirectoryLabel(location) + " · " + chatModelLabel(view.model) + " · 当前 CLI 登录"
 	ui.Row(c, func() {
 		pickerIcon(c, agentPickerRow{key: string(provider.ID), label: provider.Name})
-		ui.Text(c, provider.Name).Weight(text.Semibold).NoWrap()
-		ui.Text(c, meta).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		if view.title == "" && conversation.Title == "" && len(view.rows) == 0 {
+			switch choice := chatDropdown(c, provider.Name, []ui.MenuItem{
+				{Key: "claude", Label: "Claude Code", Disabled: provider.ID == "claude"},
+				{Key: "codex", Label: "Codex", Disabled: provider.ID == "codex"},
+			}); choice {
+			case "claude", "codex":
+				w.openChatContext(agent.ID(choice), "", conversation.CWD, view.draft, view.context)
+			}
+		} else {
+			ui.Text(c, provider.Name).Weight(text.Semibold).NoWrap()
+		}
+		ui.Tooltip(c, location, func() {
+			ui.Text(c, meta).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		})
 		blocked := conversation.Owner.Surface != "chat" || conversation.Key.NativeID == "" || conversation.PendingHandoff.ID != "" ||
 			view.sending || view.host != nil && (view.host.Working || len(view.host.Pending) > 0)
 		if ui.Button(c, "在终端中继续").Icon(lucide.Terminal).Small().Disabled(blocked).Clicked() {
@@ -69,7 +85,7 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 		case "fork":
 			w.forkFromChat(view, conversation, provider.ID != "codex" || view.host == nil)
 		case "context":
-			w.openChatContext("原对话", chatForkDraft(view))
+			w.openChatContext(provider.ID, "", conversation.CWD, "", chatForkDraft(view))
 		case "id":
 			w.manager.app.Post(func() {
 				if err := clipboard.WriteText(w.manager.app, conversation.Key.NativeID); err != nil {
@@ -85,7 +101,25 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 }
 
 func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
-	if len(view.rows) == 0 && (view.host == nil || len(view.host.Pending) == 0) {
+	rows := view.rows
+	if conversation.Owner.Surface == "terminal" && len(view.terminalHistory) > 0 {
+		rows = view.terminalHistory
+	}
+	if len(rows) == 0 && conversation.Owner.Surface == "terminal" {
+		if conversation.Key.NativeID != "" {
+			message := "正在读取终端对话历史…"
+			if view.terminalHistoryLoaded {
+				message = "原对话暂无已保存的消息"
+			}
+			if view.terminalHistoryProblem != "" {
+				message = view.terminalHistoryProblem
+			}
+			ui.Row(c, func() { ui.Text(c, message).Secondary() }, layout.Center(), layout.PadVH(20, 14))
+		}
+		ui.Column(c, func() {}, layout.Grow(1), layout.MinH(0))
+		return
+	}
+	if len(rows) == 0 && (view.host == nil || len(view.host.Pending) == 0) {
 		ui.Column(c, func() {
 			ui.Scroll(c, func() {
 				chatColumn(c, func() { w.chatWelcome(c, conversation, view, provider) })
@@ -96,7 +130,7 @@ func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, vi
 	scroll := ui.Scroll(c, func() {
 		ui.Column(c, func() {
 			chatColumn(c, func() {
-				for _, event := range view.rows {
+				for _, event := range rows {
 					ui.Key(c, "chat-event-"+event.ID, func() { chatMessage(c, view, event) })
 				}
 				if view.host != nil {
@@ -147,8 +181,8 @@ func chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent) {
 	case event.Role == "user":
 		ui.Row(c, func() {
 			ui.Column(c, func() {
-				if event.Text != "" {
-					ui.Text(c, event.Text)
+				if message := strings.TrimSpace(event.Text); message != "" {
+					ui.Text(c, message)
 				}
 				if event.Context != "" {
 					chatContextPreview(c, event.Context, view.expandedTools[event.ID], func() {
@@ -172,10 +206,21 @@ func (w *Window) chatWelcome(c *ui.Context, conversation model.Conversation, vie
 		badge := agentPickerRow{key: string(provider.ID), label: provider.Name}
 		pickerIconSized(c, badge, 44, 24)
 		ui.Text(c, "和 "+provider.Name+" 开始对话").Size(20).Weight(text.Semibold)
-		ui.Text(c, homePath(w.home, conversation.CWD)+" · "+chatModelLabel(view.model)).Size(12).Secondary().NoWrap().Ellipsis()
+		location := homePath(w.home, conversation.CWD)
+		ui.Tooltip(c, location, func() {
+			ui.Text(c, compactDirectoryLabel(location)+" · "+chatModelLabel(view.model)).Size(12).Secondary().NoWrap().Ellipsis()
+		})
 	}, layout.Middle(), layout.Gap(8), layout.PadVH(0, 10))
 	if conversation.Owner.Surface != "chat" {
 		return
+	}
+	if provider.ID == "claude" && !conversation.Trusted && conversation.Key.NativeID == "" {
+		ui.Row(c, func() {
+			ui.Text(c, "允许 Claude Code 在这个目录运行后即可发送。").Size(12).Secondary().Layout(layout.Grow(1), layout.MinW(0))
+			if ui.Button(c, "信任目录并启动").Small().Disabled(view.sending).Clicked() {
+				w.operateChat(view, conversation, "chatWake", ipc.ChatRequest{Trusted: true}, nil)
+			}
+		}, layout.Middle(), layout.Gap(6))
 	}
 	suggestions := []struct{ title, detail, draft string }{
 		{"解释这个目录", "看看结构和关键文件", "解释这个目录的结构和关键文件。"},
@@ -232,6 +277,15 @@ func chatModelLabel(modelName string) string {
 	return modelName
 }
 
+func compactDirectoryLabel(location string) string {
+	runes := []rune(location)
+	const limit = 38
+	if len(runes) <= limit {
+		return location
+	}
+	return string(runes[:13]) + "…" + string(runes[len(runes)-(limit-14):])
+}
+
 func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
 	if message := view.problem; message != "" {
 		ui.Text(c, message).Size(12).Secondary()
@@ -241,7 +295,6 @@ func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view
 	}
 	if conversation.Owner.Surface != "chat" {
 		view.composerFocused = false
-		ui.Text(c, "当前对话由终端持有").Size(12).Secondary().Layout(layout.PadVH(8, 0))
 		return
 	}
 	if view.host == nil && !view.loading && conversation.Key.NativeID != "" {
@@ -253,14 +306,31 @@ func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view
 		ui.Text(c, view.host.Failure).Size(12).Secondary()
 	}
 	if view.notice != "" {
-		ui.Row(c, func() {
-			ui.Icon(c, lucide.Info).Size(14).Color(c.Theme.TextSecondary)
-			ui.Text(c, view.notice).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-			if ui.IconButton(c, lucide.X, "关闭 CLI 提示").Size(22, 13).Clicked() {
-				view.notice = ""
-				c.Invalidate()
+		ui.Column(c, func() {
+			ui.Row(c, func() {
+				ui.Icon(c, lucide.Info).Size(14).Color(c.Theme.TextSecondary)
+				ui.Text(c, view.notice).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+				if view.noticeDetail != "" {
+					label := "查看"
+					if view.noticeOpen {
+						label = "收起"
+					}
+					if ui.Button(c, label).Small().Text().Clicked() {
+						view.noticeOpen = !view.noticeOpen
+						c.Invalidate()
+					}
+				}
+				if ui.IconButton(c, lucide.X, "关闭 CLI 提示").Size(22, 13).Clicked() {
+					view.notice = ""
+					c.Invalidate()
+				}
+			}, layout.H(30), layout.Middle(), layout.Gap(7), layout.PadVH(0, 8))
+			if view.noticeOpen {
+				ui.Scroll(c, func() {
+					ui.Text(c, view.noticeDetail).Size(12).Secondary().Layout(layout.PadVH(4, 8))
+				}, layout.H(66))
 			}
-		}, layout.H(30), layout.Middle(), layout.Gap(7), layout.PadVH(0, 8)).
+		}).
 			Bg(c.Theme.ItemHoverBg).Border(1, c.Theme.BorderSecondary).Radius(7)
 	}
 	w.chatComposer(c, conversation, view, provider)

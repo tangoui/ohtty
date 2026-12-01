@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -18,12 +18,12 @@ func TestE2EAIToolManagement(t *testing.T) {
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "npm")
 	marker := filepath.Join(dir, "installed")
-	t.Setenv("OHSSH_FIXTURE_TOOL_MARKER", marker)
-	if err := os.WriteFile(fixture, []byte("#!/bin/sh\nif [ \"$1\" = \"install\" ]; then printf done > \"$OHSSH_FIXTURE_TOOL_MARKER\"; printf 'OHSSH-TOOL-INSTALL\\n'; fi\n"), 0700); err != nil {
+	t.Setenv("OHTTY_FIXTURE_TOOL_MARKER", marker)
+	if err := os.WriteFile(fixture, []byte("#!/bin/sh\nif [ \"$1\" = \"install\" ]; then printf done > \"$OHTTY_FIXTURE_TOOL_MARKER\"; printf 'OHTTY-TOOL-INSTALL\\n'; fi\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	login := filepath.Join(dir, "login")
-	if err := os.WriteFile(login, []byte("#!/bin/sh\nif [ \"$1\" = '-l' ]; then printf '\\nohssh-login-path=%s\\n' \"${PATH%%:*}\"; else exec /bin/sh \"$@\"; fi\n"), 0700); err != nil {
+	if err := os.WriteFile(login, []byte("#!/bin/sh\nif [ \"$1\" = '-l' ]; then printf '\\nohtty-login-path=%s\\n' \"${PATH%%:*}\"; else exec /bin/sh \"$@\"; fi\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -34,7 +34,7 @@ func TestE2EAIToolManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", profile)
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.Press("CmdOrCtrl+,")
 	win.Find(a11y.RoleButton, "设置 AI 工具").Click()
 	field := win.Find(a11y.RoleTextbox, "筛选 AI 工具")
@@ -47,7 +47,7 @@ func TestE2EAIToolManagement(t *testing.T) {
 		t.Fatalf("install ran before confirmation: %v", err)
 	}
 	confirm.Click()
-	waitTerminalText(t, win, "OHSSH-TOOL-INSTALL")
+	waitTerminalText(t, win, "OHTTY-TOOL-INSTALL")
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "done" {
 		t.Fatalf("fake npm: %q %v", data, err)
 	}

@@ -2,7 +2,7 @@ package client
 
 import (
 	"context"
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func (c *Client) Chat(ctx context.Context, op string, request ipc.ChatRequest, session string) (ipc.Result, error) {

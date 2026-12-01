@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/shell"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
@@ -30,15 +30,20 @@ type settingsSection struct {
 
 var settingsSections = []settingsSection{
 	{"通用", lucide.Settings2}, {"外观", lucide.Palette}, {"提醒", lucide.Bell},
-	{"钩子", lucide.Code}, {"快捷键", lucide.Keyboard}, {"主机", lucide.Server}, {"关于", lucide.Info},
+	{"钩子", lucide.Code}, {"快捷键", lucide.Keyboard}, {"关于", lucide.Info},
 	{"AI 工具", lucide.Terminal},
 }
+
+var remoteSettingsSections = []settingsSection{{"主机", lucide.Server}, {"已知主机", lucide.KeyRound}}
 
 func (w *Window) openSettingsSection(section string) {
 	if !w.settingsOpen {
 		w.openSettings()
 	}
 	w.settingsSection = section
+	if section == "已知主机" {
+		w.sshSettings.knownLoaded = false
+	}
 	w.invalidate()
 }
 
@@ -46,6 +51,8 @@ func (w *Window) closeSettings() {
 	w.flushSettingsSave()
 	w.settingsOpen = false
 	w.settingsSearch = ""
+	w.sshForm = sshEditor{}
+	w.sshSettings.importOpen = false
 	w.focusPending = true
 	w.invalidate()
 }
@@ -58,14 +65,14 @@ func shortcutSettings(c *ui.Context) {
 	}{
 		{"窗口与会话", []shortcut{
 			{"新建会话", "以登录 shell 创建会话", "⌘ N"},
-			{"新建窗口", "打开另一个 ohssh 窗口", "⌘ ⇧ N"},
+			{"新建窗口", "打开另一个 ohtty 窗口", "⌘ ⇧ N"},
 			{"命令面板", "查找会话并执行命令", "⌘ K"},
 			{"切换侧栏", "展开或收起会话列表", "⌘ B"},
 			{"设置", "打开通用设置", "⌘ ,"},
 			{"搜索设置", "聚焦设置页的搜索框", "⌘ F"},
 		}},
 		{"标签", []shortcut{
-			{"新建标签页", "在当前会话中打开登录 shell", "⌘ T"},
+			{"新建标签页", "在当前会话中使用上次选择", "⌘ T"},
 			{"按位置切换标签", "打开当前会话的前九个标签之一", "⌘ 1–9"},
 			{"向左切换标签", "向左循环切换", "⌘ ⇧ ["},
 			{"向右切换标签", "向右循环切换", "⌘ ⇧ ]"},
@@ -134,32 +141,8 @@ func (w *Window) settingsWorkspace(c *ui.Context) {
 					search.Focus()
 					w.settingsSearchFocus = false
 				}
-				ui.Text(c, "应用设置").Size(c.Theme.FontSizeSM).Secondary().
-					Layout(layout.Margin(geom.Insets{Left: 8, Top: 12, Bottom: 3}))
-				for _, section := range settingsSections {
-					if query := strings.TrimSpace(w.settingsSearch); query != "" && !strings.Contains(section.title, query) {
-						continue
-					}
-					button := ui.Row(c, func() {
-						ui.Icon(c, section.icon).Size(16).Color(c.Theme.TextSecondary)
-						ui.Text(c, section.title).NoWrap()
-					}, layout.H(34), layout.PadVH(0, 8), layout.Gap(8), layout.Middle()).
-						Radius(c.Theme.RadiusSM).Semantics(a11y.RoleButton, "设置 "+section.title)
-					action := button.Focusable(input.CursorPointer)
-					if section.title == w.settingsSection {
-						button.Bg(c.Theme.ItemSelectedBg).A11yState(a11y.Selected)
-					} else if action.Hovered {
-						button.Bg(c.Theme.ItemHoverBg)
-					}
-					if action.FocusVisible {
-						button.Border(1, c.Theme.FocusRing)
-					}
-					if action.Clicked {
-						w.settingsSection = section.title
-						w.settingsSearch = ""
-						c.Invalidate()
-					}
-				}
+				w.settingsNavigationGroup(c, "应用设置", settingsSections)
+				w.settingsNavigationGroup(c, "远程", remoteSettingsSections)
 			}, layout.Fill(), layout.PadVH(0, 12), layout.Gap(5))
 		})
 		ui.SplitterPanel(c).Min(480).Body(func() {
@@ -181,7 +164,43 @@ func (w *Window) settingsWorkspace(c *ui.Context) {
 				Bg(workspaceCard(c.Theme)).Border(1, c.Theme.BorderSecondary).Radius(10).Clip()
 		})
 	})
+	if w.settingsSection == "主机" {
+		w.sshHostDrawer(c)
+		w.sshImportDrawer(c)
+	}
 	w.queueSettingsSave()
+}
+
+func (w *Window) settingsNavigationGroup(c *ui.Context, label string, sections []settingsSection) {
+	query := strings.TrimSpace(w.settingsSearch)
+	shown := false
+	for _, section := range sections {
+		if !strings.Contains(section.title, query) {
+			continue
+		}
+		if !shown {
+			ui.Text(c, label).Size(c.Theme.FontSizeSM).Secondary().Layout(layout.Margin(geom.Insets{Left: 8, Top: 12, Bottom: 3}))
+			shown = true
+		}
+		button := ui.Row(c, func() {
+			ui.Icon(c, section.icon).Size(16).Color(c.Theme.TextSecondary)
+			ui.Text(c, section.title).NoWrap()
+		}, layout.H(34), layout.PadVH(0, 8), layout.Gap(8), layout.Middle()).Radius(c.Theme.RadiusSM).Semantics(a11y.RoleButton, "设置 "+section.title)
+		action := button.Focusable(input.CursorPointer)
+		if section.title == w.settingsSection {
+			button.Bg(c.Theme.ItemSelectedBg).A11yState(a11y.Selected)
+		} else if action.Hovered {
+			button.Bg(c.Theme.ItemHoverBg)
+		}
+		if action.FocusVisible {
+			button.Border(1, c.Theme.FocusRing)
+		}
+		if action.Clicked {
+			w.openSettingsSection(section.title)
+			w.settingsSearch = ""
+			c.Invalidate()
+		}
+	}
 }
 
 func (w *Window) queueSettingsSave() {
@@ -280,13 +299,10 @@ func (w *Window) settingsContent(c *ui.Context) {
 		shortcutSettings(c)
 	case "主机":
 		w.sshHostSettings(c)
-		settingsGroup(c, "会话主机",
-			func() {
-				settingsRow(c, "本机", "会话和终端运行在此设备的后台服务中", func() { ui.Tag(c, w.connection).Color("outline") })
-			},
-		)
+	case "已知主机":
+		w.sshKnownSettings(c)
 	case "关于":
-		settingsGroup(c, "ohssh",
+		settingsGroup(c, "ohtty",
 			func() {
 				settingsRow(c, "项目文档", "查看使用说明与源代码", func() {
 					if ui.Button(c, "GitHub ↗").Small().Text().Clicked() {
@@ -295,6 +311,7 @@ func (w *Window) settingsContent(c *ui.Context) {
 				})
 			},
 		)
+		w.legacyEntrySettings(c)
 	default:
 		settingsGroup(c, "启动与目录",
 			func() {
@@ -391,7 +408,7 @@ func (w *Window) alertSettings(c *ui.Context) {
 			})
 		},
 		func() {
-			settingsRow(c, "系统权限", "允许 ohssh 发送系统通知", func() {
+			settingsRow(c, "系统权限", "允许 ohtty 发送系统通知", func() {
 				if ui.Button(c, "开启系统通知权限").Small().Text().Disabled(w.manager == nil || w.manager.requestPermission == nil).Clicked() {
 					go w.manager.requestPermission()
 				}
@@ -442,7 +459,7 @@ func (w *Window) alertSettings(c *ui.Context) {
 func (w *Window) hookSettings(c *ui.Context) {
 	settingsGroup(c, "Agent 钩子",
 		func() {
-			settingsRow(c, "Claude 与 Codex", "预览钩子修改，安装后在 Codex /hooks 中信任 ohssh 命令", func() {
+			settingsRow(c, "Claude 与 Codex", "预览钩子修改，安装后在 Codex /hooks 中信任 ohtty 命令", func() {
 				if ui.Button(c, "预览安装钩子").Small().Text().Clicked() {
 					w.previewHooks(false)
 				}
@@ -478,7 +495,7 @@ func (w *Window) hookSettings(c *ui.Context) {
 func (w *Window) openProjectPage(suffix string) {
 	if w.manager != nil {
 		w.manager.app.Post(func() {
-			if err := shell.OpenURL(w.manager.app, "https://github.com/tangoui/ohssh"+suffix); err != nil {
+			if err := shell.OpenURL(w.manager.app, "https://github.com/tangoui/ohtty"+suffix); err != nil {
 				w.problem = fmt.Sprint(err)
 				w.invalidate()
 			}

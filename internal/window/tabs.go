@@ -3,8 +3,8 @@ package window
 import (
 	"slices"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 type sessionTabs struct {
@@ -195,7 +195,7 @@ func (w *Window) closeTabs(ids []string) {
 	if session == nil || len(ids) == 0 {
 		return
 	}
-	if len(ids) == len(session.Tabs) {
+	if len(ids) == len(session.Tabs) && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool { return !w.emptyChatTab(tab) }) {
 		w.closeSession, w.closeID = true, session.ID
 		return
 	}
@@ -211,6 +211,19 @@ func (w *Window) closeTabs(ids []string) {
 		}
 	}
 	w.call(ipc.Control{Op: "closeTabs", SessionID: session.ID, IDs: ids}, nil)
+}
+
+func (w *Window) emptyChatTab(tab model.Tab) bool {
+	if tab.Kind != model.ChatTab {
+		return false
+	}
+	entry, ok := w.state.Conversations[tab.ConversationID]
+	if !ok || entry.Owner.Surface != "chat" || entry.Title != "" || entry.Draft != "" || entry.DraftContext != "" || entry.ParentID != "" {
+		return false
+	}
+	view := w.chats[tab.ConversationID]
+	return view != nil && view.draftLoaded && view.title == "" && len(view.rows) == 0 &&
+		view.draft == "" && view.context == "" && len(view.images) == 0 && !view.sending
 }
 
 func (w *Window) tabNumber(n int) {

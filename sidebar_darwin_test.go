@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -30,7 +30,7 @@ func TestE2ESidebarPresentation(t *testing.T) {
 	create := func(name, dir, group string, command model.Command) ipc.Result {
 		return call(ipc.Control{Op: "create", Name: name, GroupID: group, Dir: dir, Command: command})
 	}
-	repo := filepath.Join(root, "ohssh")
+	repo := filepath.Join(root, "ohtty")
 	api := filepath.Join(repo, "api")
 	if err := os.MkdirAll(api, 0700); err != nil {
 		t.Fatal(err)
@@ -47,14 +47,14 @@ func TestE2ESidebarPresentation(t *testing.T) {
 		return file
 	}
 	shell := model.Command{Kind: model.Shell}
-	active := create("ohssh · zsh", repo, "", shell)
+	active := create("ohtty · zsh", repo, "", shell)
 	state := daemon.State()
 	project := state.Session(active.SessionID).GroupID
 	for _, name := range []string{"构建终端", "测试终端"} {
 		result := call(ipc.Control{Op: "createTab", SessionID: active.SessionID, Command: shell})
 		call(ipc.Control{Op: "renameTab", SessionID: active.SessionID, TabID: result.TabID, Name: name})
 	}
-	claude := script("claude", `printf 'T24-INSTANCE:%s\n' "$OHSSH_PANE_INSTANCE"; exec sleep 60`)
+	claude := script("claude", `printf 'T24-INSTANCE:%s\n' "$OHTTY_PANE_INSTANCE"; exec sleep 60`)
 	pending := create("侧栏验收 · Claude", repo, project, model.Command{Kind: model.Custom, Text: claude})
 	pnpm := script("pnpm", "exec sleep 60")
 	create("", api, project, model.Command{Kind: model.Custom, Text: pnpm + " dev"})
@@ -74,13 +74,13 @@ func TestE2ESidebarPresentation(t *testing.T) {
 	}
 	saveEvidence := func(win *automation.Window, state string) {
 		t.Helper()
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "sidebar-"+state+".png"))
 		}
 	}
 	for _, appearance := range []string{"light", "dark"} {
 		app := automation.Launch(t, ".", "--data-dir", root, "--appearance", appearance, "--session", active.SessionID)
-		win := ohsshWindow(app)
+		win := ohttyWindow(app)
 		if appearance == "light" {
 			// Read the isolated shell's own hook instance through its terminal view.
 			win.Find(a11y.RoleButton, "侧栏验收 · Claude").Click()
@@ -96,17 +96,17 @@ func TestE2ESidebarPresentation(t *testing.T) {
 			if match == nil {
 				t.Fatal("fixture shell did not expose its notification instance")
 			}
-			win.Find(a11y.RoleButton, "ohssh · zsh").Click()
+			win.Find(a11y.RoleButton, "ohtty · zsh").Click()
 			call(ipc.Control{Op: "notifyEvent", SessionID: pending.SessionID, PaneID: pending.PaneID, Hook: ipc.HookReport{
 				Agent: model.Claude, Instance: match[1], Reason: model.Answer, Summary: "是否先验证紧凑布局？",
 			}})
 			win.Find(a11y.RoleButton, "需要处理 · 1").Wait()
-			if open := win.Find(a11y.RoleButton, "展开 ohssh · zsh"); open.Count() > 0 {
+			if open := win.Find(a11y.RoleButton, "展开 ohtty · zsh"); open.Count() > 0 {
 				open.Click()
 			}
 		}
 
-		row := win.Find(a11y.RoleButton, "ohssh · zsh")
+		row := win.Find(a11y.RoleButton, "ohtty · zsh")
 		row.WaitState(a11y.Selected)
 		if appearance == "dark" {
 			if got := row.Bounds().H; got != 44 {

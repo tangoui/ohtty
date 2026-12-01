@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 const pendingTTL = 10 * time.Minute

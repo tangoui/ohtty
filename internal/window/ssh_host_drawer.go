@@ -1,0 +1,371 @@
+package window
+
+import (
+	"crypto/rand"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/text"
+)
+
+type sshEditor struct {
+	host               model.SSHHost
+	port, secret, totp string
+	page, message      string
+	open, busy, failed bool
+	appearanceOnly     bool
+	confirmDelete      bool
+	forward            *sshForwardDraft
+}
+
+type sshForwardDraft struct {
+	rule                 model.SSHForward
+	bindPort, targetPort string
+}
+
+func (w *Window) beginSSHHost(host model.SSHHost) {
+	if host.Port == 0 {
+		host.Port, host.Auth, host.IntegrateShell = 22, "agent", true
+	}
+	host.ForwardRules = slices.Clone(host.ForwardRules)
+	w.sshForm = sshEditor{host: host, port: strconv.Itoa(host.Port), page: "连接", open: true}
+}
+
+func (w *Window) sshHostDrawer(c *ui.Context) {
+	f := &w.sshForm
+	if !f.open {
+		return
+	}
+	title := "添加主机"
+	if f.host.ID != "" {
+		title = "编辑主机 · " + f.host.Name
+	}
+	drawer := ui.Drawer(c, &f.open, title).Size(470).Placement(ui.DrawerRight).MaskClosable(false).Keyboard(!f.busy).Closable(!f.busy)
+	drawer.Footer(func() {
+		ui.Row(c, func() {
+			if !f.appearanceOnly {
+				if ui.Button(c, "测试连接").Small().Text().Disabled(f.busy || !w.supportsSSH()).Clicked() {
+					w.submitSSHHost("testSSHHost")
+				}
+				if f.host.ID != "" && ui.Button(c, "连接").Small().Text().Disabled(f.busy || !w.supportsSSH()).Clicked() {
+					id := f.host.ID
+					w.closeSettings()
+					w.runSSHEntry("ssh-tab:" + id)
+				}
+			}
+			ui.Div(c, layout.Grow(1))
+			if ui.Button(c, "取消").Small().Disabled(f.busy).Clicked() {
+				*f = sshEditor{}
+			}
+			if ui.Button(c, "保存").Small().Primary().Disabled(f.busy || !w.supportsSSH()).Clicked() {
+				w.submitSSHHost("saveSSHHost")
+			}
+		}, layout.W(438), layout.Middle(), layout.Gap(8))
+	}).Body(func() {
+		if f.message != "" {
+			label := ui.Text(c, f.message).Secondary()
+			if f.failed {
+				label.Color(c.Theme.Error.Text)
+			}
+		}
+		if f.appearanceOnly {
+			w.sshAppearanceSettings(c, &f.host)
+			return
+		}
+		ui.Segmented(c, &f.page, []ui.Option{{Value: "连接", Label: "连接"}, {Value: "认证", Label: "认证"}, {Value: "网络", Label: "网络"}, {Value: "端口转发", Label: "端口转发"}}).
+			Block().A11yLabel("主机设置分类").Changed()
+		ui.Div(c, layout.H(14))
+		switch f.page {
+		case "认证":
+			w.sshAuthSettings(c)
+		case "网络":
+			w.sshNetworkSettings(c)
+		case "端口转发":
+			w.sshForwardSettings(c)
+		default:
+			w.sshConnectionSettings(c)
+		}
+	})
+	if !f.open {
+		*f = sshEditor{}
+		return
+	}
+	if f.confirmDelete {
+		dialog := ui.Modal(c, &f.confirmDelete, "删除主机？").Danger().OkText("确认删除").CancelText("取消删除")
+		dialog.Body(func() { ui.Text(c, fmt.Sprintf("将从主机列表删除「%s」及其配置。", f.host.Name)) })
+		if dialog.Ok() {
+			f.confirmDelete = false
+			w.submitSSHHost("deleteSSHHost")
+		}
+	}
+}
+
+func sshDraftRow(c *ui.Context, title, description string, draw func()) {
+	ui.Row(c, func() {
+		ui.Column(c, func() {
+			ui.Text(c, title).Weight(text.Medium)
+			if description != "" {
+				ui.Text(c, description).Size(12).Secondary()
+			}
+		}, layout.Grow(1), layout.MinW(0), layout.Gap(3))
+		ui.Row(c, draw, layout.W(184), layout.Shrink(0), layout.End(), layout.Middle(), layout.Gap(5))
+	}, layout.MinH(54), layout.PadVH(8, 12), layout.Middle(), layout.Gap(12))
+}
+
+func sshDraftCard(c *ui.Context, rows ...func()) {
+	sshSettingsCard(c, func() {
+		for i, row := range rows {
+			if i > 0 {
+				sshCardDivider(c)
+			}
+			row()
+		}
+	})
+}
+
+func sshInputRow(c *ui.Context, label, description, placeholder string, value *string, disabled, secret bool) func() {
+	return func() {
+		sshDraftRow(c, label, description, func() {
+			input := ui.Input(c, value).A11yLabel(label).Placeholder(placeholder).Disabled(disabled).Layout(layout.Fill(), layout.MinW(0))
+			if secret {
+				input.Password()
+			}
+			input.Changed()
+		})
+	}
+}
+
+func (w *Window) sshConnectionSettings(c *ui.Context) {
+	f, h := &w.sshForm, &w.sshForm.host
+	locked := h.ID != ""
+	sshDraftCard(c,
+		sshInputRow(c, "名称", "在会话和设置中显示", "例如 dev-server", &h.Name, false, false),
+		func() {
+			sshDraftRow(c, "地址", "主机名或 IP", func() {
+				ui.Input(c, &h.Host).A11yLabel("地址").Placeholder("host.example.org").Disabled(locked).Layout(layout.Grow(1), layout.MinW(0)).Changed()
+				ui.Input(c, &f.port).A11yLabel("端口").Disabled(locked).Layout(layout.W(76), layout.Shrink(0)).Changed()
+			})
+		},
+		sshInputRow(c, "用户名", "远程登录账号", "用户名", &h.User, locked, false),
+		sshInputRow(c, "默认目录", "新建 SSH 终端时进入", "~（主目录）", &h.DefaultDir, false, false),
+	)
+	if locked {
+		ui.Div(c, layout.H(12))
+		ui.Text(c, "要变更连接身份，请添加新的主机配置。现有 SSH 会话仍使用自己的连接。").Size(12).Secondary()
+	}
+	ui.Div(c, layout.H(12))
+	w.sshAppearanceSettings(c, h)
+	if locked {
+		ui.Column(c, func() {
+			ui.Text(c, "危险操作").Size(14).Weight(text.Medium)
+			sshDraftCard(c, func() {
+				sshDraftRow(c, "删除主机配置", "从主机列表移除此配置。", func() {
+					if ui.Button(c, "删除主机").Small().Primary().Ghost().Danger().Disabled(f.busy || !w.supportsSSH()).Clicked() {
+						f.confirmDelete = true
+					}
+				})
+			})
+		}, layout.PadVH(16, 0), layout.Gap(8))
+	}
+}
+
+func sshChoice(c *ui.Context, title, label string, items []ui.MenuItem, disabled bool) string {
+	return ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
+		ui.Button(c, label).Small().Disabled(disabled).A11yLabel(title).IconRight(lucide.ChevronDown).Layout(layout.Fill())
+	}).Clicked()
+}
+
+func (w *Window) sshAuthSettings(c *ui.Context) {
+	f, h := &w.sshForm, &w.sshForm.host
+	items := []ui.MenuItem{{Key: "agent", Label: "SSH Agent"}, {Key: "key", Label: "私钥"}, {Key: "password", Label: "密码"}, {Key: "interactive", Label: "键盘交互 / MFA"}}
+	var rows []func()
+	rows = append(rows, func() {
+		sshDraftRow(c, "认证方式", "选择登录 SSH 使用的凭据", func() {
+			label := h.Auth
+			for _, item := range items {
+				if item.Key == h.Auth {
+					label = item.Label
+				}
+			}
+			if choice := sshChoice(c, "认证方式", label, items, h.ID != ""); choice != "" {
+				h.Auth = choice
+			}
+		})
+	})
+	if h.Auth == "key" || h.Auth == "interactive" {
+		rows = append(rows, sshInputRow(c, "私钥路径", "本机私钥的绝对路径", "选择私钥文件", &h.IdentityFile, h.ID != "", false))
+	}
+	if h.Auth != "agent" {
+		rows = append(rows, sshInputRow(c, "密码或私钥口令", "保存到系统钥匙串", "留空则不更新", &f.secret, false, true))
+	}
+	if h.Auth == "interactive" {
+		rows = append(rows, sshInputRow(c, "两步验证", "TOTP 种子保存在系统钥匙串", "留空则按连接提示输入", &f.totp, false, true))
+	}
+	sshDraftCard(c, rows...)
+}
+
+func (w *Window) sshNetworkSettings(c *ui.Context) {
+	h := &w.sshForm.host
+	sshDraftCard(c, func() {
+		sshDraftRow(c, "跳板机", "先连接跳板机，再访问目标", func() {
+			items := []ui.MenuItem{{Key: "direct", Label: "直连"}}
+			label := "直连"
+			for _, host := range w.state.SSHHosts {
+				if host.ID != h.ID {
+					items = append(items, ui.MenuItem{Key: host.ID, Label: host.Name})
+				}
+				if host.ID == h.JumpID {
+					label = host.Name
+				}
+			}
+			if choice := sshChoice(c, "跳板机", label, items, false); choice != "" {
+				h.JumpID = choice
+				if choice == "direct" {
+					h.JumpID = ""
+				}
+			}
+		})
+	}, sshInputRow(c, "SOCKS5 代理", "按需填写代理地址和端口", "主机:端口", &h.SOCKS, false, false),
+		func() {
+			sshDraftRow(c, "旧服务器兼容", "为旧版服务器启用兼容算法", func() { ui.Switch(c, &h.Legacy).A11yLabel("旧服务器兼容").Changed() })
+		},
+		func() {
+			sshDraftRow(c, "保活与自动重连", "网络波动时尝试接回原会话", func() {
+				on := !h.DisableReconnect
+				if ui.Switch(c, &on).A11yLabel("保活与自动重连").Changed() {
+					h.DisableReconnect = !on
+				}
+			})
+		},
+		func() {
+			sshDraftRow(c, "远程 Shell 集成", "识别终端目录与命令完成状态", func() { ui.Switch(c, &h.IntegrateShell).A11yLabel("远程 Shell 集成").Changed() })
+		},
+	)
+}
+
+func (w *Window) sshForwardSettings(c *ui.Context) {
+	f := &w.sshForm
+	if len(f.host.ForwardRules) == 0 && f.forward == nil {
+		sshSettingsEmpty(c, "此主机尚未配置端口转发。", nil)
+	}
+	var rows []func()
+	for i, rule := range f.host.ForwardRules {
+		rows = append(rows, func() {
+			label := rule.BindHost
+			if label == "" {
+				label = "127.0.0.1"
+			}
+			sshDraftRow(c, fmt.Sprintf("%s  ·  %s:%d", rule.Kind, label, rule.BindPort), fmt.Sprintf("%s:%d", rule.TargetHost, rule.TargetPort), func() {
+				if ui.Button(c, "编辑").Small().Text().Clicked() {
+					f.forward = &sshForwardDraft{rule: rule, bindPort: strconv.Itoa(rule.BindPort), targetPort: strconv.Itoa(rule.TargetPort)}
+				}
+				if ui.Button(c, "移除").Small().Text().Clicked() {
+					f.host.ForwardRules = slices.Delete(f.host.ForwardRules, i, i+1)
+					f.forward = nil
+				}
+			})
+		})
+	}
+	if len(rows) != 0 {
+		sshDraftCard(c, rows...)
+	}
+	if f.forward == nil {
+		if ui.Button(c, "添加规则").Icon(lucide.Plus).Small().Text().Clicked() {
+			f.forward = &sshForwardDraft{rule: model.SSHForward{Kind: "L", BindHost: "127.0.0.1", Saved: true}}
+		}
+		return
+	}
+	draft := f.forward
+	sshDraftCard(c, func() {
+		sshDraftRow(c, "转发类型", "", func() {
+			if choice := sshChoice(c, "转发类型", draft.rule.Kind, []ui.MenuItem{{Key: "L", Label: "本地"}, {Key: "R", Label: "远程"}, {Key: "D", Label: "动态 SOCKS5"}}, false); choice != "" {
+				draft.rule.Kind = choice
+			}
+		})
+	}, sshInputRow(c, "监听地址", "默认仅监听本机", "127.0.0.1", &draft.rule.BindHost, false, false),
+		sshInputRow(c, "监听端口", "", "端口", &draft.bindPort, false, false))
+	if draft.rule.Kind != "D" {
+		sshDraftCard(c, sshInputRow(c, "目标主机", "", "主机名", &draft.rule.TargetHost, false, false), sshInputRow(c, "目标端口", "", "端口", &draft.targetPort, false, false))
+	}
+	ui.Row(c, func() {
+		if ui.Button(c, "取消规则编辑").Small().Text().Clicked() {
+			f.forward = nil
+		}
+		if ui.Button(c, "应用规则").Small().Clicked() {
+			f.applyForwardDraft()
+		}
+	}, layout.Middle(), layout.Gap(8))
+}
+
+func (f *sshEditor) applyForwardDraft() bool {
+	if f.forward == nil {
+		return true
+	}
+	rule := f.forward.rule
+	rule.BindPort, _ = strconv.Atoi(strings.TrimSpace(f.forward.bindPort))
+	rule.TargetPort, _ = strconv.Atoi(strings.TrimSpace(f.forward.targetPort))
+	if rule.ID == "" {
+		rule.ID = rand.Text()
+	}
+	if err := rule.Validate(); err != nil {
+		f.message, f.failed = err.Error(), true
+		return false
+	}
+	if i := slices.IndexFunc(f.host.ForwardRules, func(old model.SSHForward) bool { return old.ID == rule.ID }); i >= 0 {
+		f.host.ForwardRules[i] = rule
+	} else {
+		f.host.ForwardRules = append(f.host.ForwardRules, rule)
+	}
+	f.forward = nil
+	f.message, f.failed = "", false
+	return true
+}
+
+func (w *Window) submitSSHHost(op string) {
+	f := &w.sshForm
+	if f.busy {
+		return
+	}
+	if op == "saveSSHHost" && !f.applyForwardDraft() {
+		return
+	}
+	host := f.host
+	host.ForwardRules = slices.Clone(host.ForwardRules)
+	host.Port, _ = strconv.Atoi(strings.TrimSpace(f.port))
+	host.Name, host.Host, host.User = strings.TrimSpace(host.Name), strings.TrimSpace(host.Host), strings.TrimSpace(host.User)
+	req := ipc.Control{Op: op, Name: host.ID}
+	if f.appearanceOnly {
+		req.Op = "saveSSHHostAppearance"
+		req.SSHHost = model.SSHHost{ID: host.ID, Color: host.Color, Production: host.Production, TerminalScheme: host.TerminalScheme}
+	} else if op != "deleteSSHHost" {
+		req.SSHHost, req.SSHSecret, req.SSHTOTP = host, f.secret, f.totp
+	}
+	f.busy, f.failed = true, false
+	f.message = "正在保存…"
+	if op == "testSSHHost" {
+		f.message = "正在测试连接…"
+	}
+	w.sshSettingsRequest(req, 11*time.Second, func(_ ipc.Result, err error) {
+		if !f.open || !f.busy {
+			return
+		}
+		f.busy = false
+		if err != nil {
+			f.message, f.failed = err.Error(), true
+			return
+		}
+		if op == "testSSHHost" {
+			f.message = "SSH 连接和认证成功"
+			return
+		}
+		*f = sshEditor{}
+	})
+}

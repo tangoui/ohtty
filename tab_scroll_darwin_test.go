@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -33,7 +33,7 @@ func TestE2ETabBarScrollAndRename(t *testing.T) {
 		call(ipc.Control{Op: "renameTab", SessionID: session.SessionID, TabID: last, Name: fmt.Sprintf("Shell %02d", i)})
 	}
 	app := automation.Launch(t, ".", "--data-dir", root, "--session", session.SessionID)
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	list := win.Find(a11y.RoleTabList, "会话标签")
 	find := func(name string) *automation.Locator { return win.Find(a11y.RoleTab, name) }
 	jump := func(name string) {
@@ -63,7 +63,7 @@ func TestE2ETabBarScrollAndRename(t *testing.T) {
 	viewport := list.Bounds()
 	x, y := viewport.X+viewport.W-30, viewport.Y+viewport.H-2
 	win.Move(x, y)
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "tabbar-scroll-fixed.png"))
 	}
 	win.Drag(x, y, x-35, y)
@@ -98,7 +98,7 @@ func TestE2ETabBarScrollAndRename(t *testing.T) {
 		win.Type(value)
 	}
 	rename("重新命名后的测试终端")
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "tabbar-rename-fixed.png"))
 	}
 	win.Press("Escape")

@@ -16,13 +16,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/agent/claude"
-	"github.com/tangoui/ohssh/internal/agent/codex"
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/store"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/claude"
+	"github.com/tangoui/ohtty/internal/agent/codex"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 )
 
 type chatHostConfig struct {
@@ -357,6 +357,8 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 	}
 	command := exec.Command(executable, "chat-host", profile.Root, config.ConversationID)
 	command.Stdin = bytes.NewReader(data)
+	var diagnostic bytes.Buffer
+	command.Stderr = &diagnostic
 	detachHost(command)
 	if err := command.Start(); err != nil {
 		return ipc.ChatHostSnapshot{}, err
@@ -374,7 +376,10 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 		}
 		select {
 		case <-stopped:
-			return ipc.ChatHostSnapshot{}, errors.New("chat host exited during startup")
+			if detail := strings.TrimSpace(diagnostic.String()); detail != "" {
+				return ipc.ChatHostSnapshot{}, errors.New(detail)
+			}
+			return ipc.ChatHostSnapshot{}, errors.New("聊天进程在启动时退出")
 		case <-ctx.Done():
 			_ = command.Process.Kill()
 			return ipc.ChatHostSnapshot{}, ctx.Err()

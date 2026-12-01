@@ -39,9 +39,9 @@ const (
 )
 
 var (
-	ErrFrameSize = errors.New("invalid ohssh frame length")
-	ErrVersion   = errors.New("incompatible ohssh protocol version")
-	ErrProtocol  = errors.New("invalid ohssh protocol message")
+	ErrFrameSize = errors.New("invalid ohtty frame length")
+	ErrVersion   = errors.New("incompatible ohtty protocol version")
+	ErrProtocol  = errors.New("invalid ohtty protocol message")
 )
 
 type Frame struct {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/store"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 )
 
 type testNotifier struct {

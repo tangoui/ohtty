@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func markChatClosed(state *model.State, tab *model.Tab) (model.Conversation, error) {
@@ -68,7 +68,7 @@ func protectHiddenChat(session *model.Session, request ipc.Control) error {
 	if request.Op == "closeSession" && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool { return tab.Kind == model.ChatTab }) ||
 		chatTab(request.TabID) || (request.Op == "moveTab" && chatTab(request.NodeID)) ||
 		(request.Op == "closeTabs" && slices.ContainsFunc(request.IDs, chatTab)) {
-		return errors.New("a newer ohssh window is needed to manage this chat")
+		return errors.New("a newer ohtty window is needed to manage this chat")
 	}
 	return nil
 }
@@ -84,7 +84,16 @@ func (d *Daemon) chatHistory(request ipc.ChatRequest) ipc.Result {
 	if err != nil {
 		return fail(err)
 	}
-	return ipc.Result{Chat: &ipc.ChatResult{Conversation: conversation, Events: page.Events, Cursor: page.Cursor, More: page.More}}
+	result := &ipc.ChatResult{Conversation: conversation, Events: page.Events, Cursor: page.Cursor, More: page.More}
+	if conversation.Owner.Surface == "terminal" {
+		history, err := readTerminalTranscript(conversation, request.TerminalAfter, request.Limit)
+		if err != nil {
+			result.TerminalProblem = err.Error()
+		} else {
+			result.TerminalEvents, result.TerminalMore = history.Events, history.More
+		}
+	}
+	return ipc.Result{Chat: result}
 }
 
 func (d *Daemon) saveChatDraft(request ipc.ChatRequest) ipc.Result {

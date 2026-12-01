@@ -17,17 +17,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/proxy"
 )
 
 func TestPodmanSSHHostedTerminal(t *testing.T) {
-	if os.Getenv("OHSSH_PODMAN_SSH") == "" {
-		t.Skip("set OHSSH_PODMAN_SSH=1")
+	if os.Getenv("OHTTY_PODMAN_SSH") == "" {
+		t.Skip("set OHTTY_PODMAN_SSH=1")
 	}
 	podman := func(args ...string) string {
 		t.Helper()
@@ -37,12 +37,12 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	image := os.Getenv("OHSSH_PODMAN_IMAGE")
+	image := os.Getenv("OHTTY_PODMAN_IMAGE")
 	if image == "" {
-		image = "localhost/ohssh-phase4-sshd:fixture"
+		image = "localhost/ohtty-phase4-sshd:fixture"
 	}
 	id := podman("run", "-d", "-p", "127.0.0.1::22", image, "/bin/sh", "-c",
-		"set -e; id ohsshqa >/dev/null 2>&1 || adduser -D -s /bin/bash ohsshqa; echo 'ohsshqa:fixture-password' | chpasswd; mkdir -p /run/sshd; ssh-keygen -A; exec /usr/sbin/sshd -D -e -o PasswordAuthentication=yes -o PermitRootLogin=no -o AllowTcpForwarding=yes -o PermitOpen=any")
+		"set -e; id ohttyqa >/dev/null 2>&1 || adduser -D -s /bin/bash ohttyqa; echo 'ohttyqa:fixture-password' | chpasswd; mkdir -p /run/sshd; ssh-keygen -A; exec /usr/sbin/sshd -D -e -o PasswordAuthentication=yes -o PermitRootLogin=no -o AllowTcpForwarding=yes -o PermitOpen=any")
 	t.Cleanup(func() {
 		if t.Failed() {
 			if logs, err := exec.Command("podman", "logs", id).CombinedOutput(); err == nil {
@@ -78,7 +78,7 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
-	binary := filepath.Join(root, "ohssh")
+	binary := filepath.Join(root, "ohtty")
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("fixture build: %v %s", err, output)
 	}
@@ -133,11 +133,19 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		return result
 	}
 	name := "fixture"
+	host := model.SSHHost{ID: name, Name: name, Host: "127.0.0.1", Port: port, User: "ohttyqa", Auth: "password", IntegrateShell: true}
 	settings := call(ipc.Control{Op: "list"}).State.Settings
 	settings.Notifications.Disabled = true
 	settings.Notifications.CompletionSeconds = 1
 	call(ipc.Control{Op: "settings", Settings: settings})
-	call(ipc.Control{Op: "saveSSHHost", SSHHost: model.SSHHost{ID: name, Name: name, Host: "127.0.0.1", Port: port, User: "ohsshqa", Auth: "password", IntegrateShell: true}})
+	call(ipc.Control{Op: "saveSSHHost", SSHHost: host})
+	probe := ipc.Control{Op: "testSSHHost", SSHHost: host, SSHSecret: "fixture-password"}
+	if err := remote.Call(t.Context(), probe, nil); err == nil || !strings.Contains(err.Error(), "主机指纹尚未信任") {
+		t.Fatalf("connection probe accepted an unknown key: %v", err)
+	}
+	if len(call(ipc.Control{Op: "listSSHKnown"}).SSHKnown) != 0 {
+		t.Fatal("connection probe persisted the unknown key")
+	}
 	created := call(ipc.Control{Op: "createSSHTab", Name: name})
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -168,6 +176,11 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 	reply("trust", "yes")
 	reply("auth", "fixture-password")
 	waitStage("ready")
+	known := call(ipc.Control{Op: "listSSHKnown"}).SSHKnown
+	if len(known) != 1 || known[0].TrustedAt == nil {
+		t.Fatalf("confirmed fingerprint is missing its trust timestamp: %+v", known)
+	}
+	call(probe)
 	testRemoteAIToolOperation(t, podman, id, created, remote)
 	attach := func() *client.Stream {
 		t.Helper()
@@ -178,7 +191,7 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		return stream
 	}
 	stream := attach()
-	if _, err := stream.Write([]byte("OHSSH_TOKEN=fixture-continuity; printf 'REMOTE_%s\\n' START; printf 'FIXTURE_PID=%s\\n' \"$$\"; printf 'PID_%s\\n' READY\ncd /tmp\nsleep 3\n")); err != nil {
+	if _, err := stream.Write([]byte("OHTTY_TOKEN=fixture-continuity; printf 'REMOTE_%s\\n' START; printf 'FIXTURE_PID=%s\\n' \"$$\"; printf 'PID_%s\\n' READY\ncd /tmp\nsleep 3\n")); err != nil {
 		t.Fatal(err)
 	}
 	first := requirePTYText(t, stream, "REMOTE_START", "FIXTURE_PID=", "PID_READY")
@@ -215,7 +228,7 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 	_, remote, _ = launch()
 	waitStage("ready")
 	stream = attach()
-	if _, err := stream.Write([]byte("printf 'PRESERVED=%s\\n' \"$OHSSH_TOKEN\"; printf 'AFTER_%s=%s\\n' FIXTURE_PID \"$$\"\n")); err != nil {
+	if _, err := stream.Write([]byte("printf 'PRESERVED=%s\\n' \"$OHTTY_TOKEN\"; printf 'AFTER_%s=%s\\n' FIXTURE_PID \"$$\"\n")); err != nil {
 		t.Fatal(err)
 	}
 	requirePTYText(t, stream, "PRESERVED=fixture-continuity", "AFTER_"+pid)
@@ -241,16 +254,16 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 	reply("auth", "fixture-password")
 	waitStage("ready")
 	stream = attach()
-	if _, err := stream.Write([]byte("printf 'RESTARTED_%s=%s\\n' TOKEN \"$OHSSH_TOKEN\"\n")); err != nil {
+	if _, err := stream.Write([]byte("printf 'RESTARTED_%s=%s\\n' TOKEN \"$OHTTY_TOKEN\"\n")); err != nil {
 		t.Fatal(err)
 	}
 	requirePTYText(t, stream, "已打开新 Shell", "RESTARTED_TOKEN=")
 
-	if os.Getenv("OHSSH_PODMAN_TOOLS") != "" {
-		podman("exec", "--user", "ohsshqa", id, "/bin/sh", "-c",
-			"set -e; mkdir -p /home/ohsshqa/tools-fixture; cd /home/ohsshqa/tools-fixture; git init -b main; printf 'old\\n' > sample.txt; git add sample.txt; git -c user.name=Fixture -c user.email=fixture@example.invalid commit -m fixture; printf 'new\\n' > sample.txt")
+	if os.Getenv("OHTTY_PODMAN_TOOLS") != "" {
+		podman("exec", "--user", "ohttyqa", id, "/bin/sh", "-c",
+			"set -e; mkdir -p /home/ohttyqa/tools-fixture; cd /home/ohttyqa/tools-fixture; git init -b main; printf 'old\\n' > sample.txt; git add sample.txt; git -c user.name=Fixture -c user.email=fixture@example.invalid commit -m fixture; printf 'new\\n' > sample.txt")
 		remoteToolFixture(t, call, created, root, func(remotePort int) string {
-			return podman("exec", "--user", "ohsshqa", id, "nc", "-w", "2", "127.0.0.1", fmt.Sprint(remotePort))
+			return podman("exec", "--user", "ohttyqa", id, "sh", "-c", `printf '%s\n' fixture-request | nc -w 4 127.0.0.1 "$1"`, "sh", fmt.Sprint(remotePort))
 		}, func(paused bool) {
 			if paused {
 				podman("pause", id)
@@ -277,10 +290,10 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	podman("exec", id, "/bin/sh", "-c",
-		"set -e; d=/home/ohsshqa/.ssh; mkdir -p \"$d\"; chmod 700 \"$d\"; printf '%s' \"$1\" > \"$d/authorized_keys\"; chmod 600 \"$d/authorized_keys\"; chown -R ohsshqa \"$d\"",
+		"set -e; d=/home/ohttyqa/.ssh; mkdir -p \"$d\"; chmod 700 \"$d\"; printf '%s' \"$1\" > \"$d/authorized_keys\"; chmod 600 \"$d/authorized_keys\"; chown -R ohttyqa \"$d\"",
 		"fixture", string(ssh.MarshalAuthorizedKey(public)))
 	keyHost := model.SSHHost{ID: "key-fixture", Name: "key-fixture", Host: "127.0.0.1", Port: port,
-		User: "ohsshqa", Auth: "key", IdentityFile: keyPath}
+		User: "ohttyqa", Auth: "key", IdentityFile: keyPath}
 	call(ipc.Control{Op: "saveSSHHost", SSHHost: keyHost})
 	original := created
 	created = call(ipc.Control{Op: "createSSHTab", Name: keyHost.ID, SessionID: original.SessionID})
@@ -312,13 +325,13 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 func testRemoteAIToolOperation(t *testing.T, podman func(...string) string, container string, source ipc.Result, remote *client.Client) {
 	t.Helper()
 	const prepare = `set -e
-ln -s /tmp/ohssh-ai-fixture/node_modules/@openai/codex/bin/codex /usr/local/bin/codex
+ln -s /tmp/ohtty-ai-fixture/node_modules/@openai/codex/bin/codex /usr/local/bin/codex
 cat >/usr/local/bin/npm <<'SH'
 #!/bin/sh
 set -e
-target=/tmp/ohssh-ai-fixture/node_modules/@openai/codex/bin/codex
+target=/tmp/ohtty-ai-fixture/node_modules/@openai/codex/bin/codex
 case "$1" in
-root) printf '%s\n' /tmp/ohssh-ai-fixture/node_modules ;;
+root) printf '%s\n' /tmp/ohtty-ai-fixture/node_modules ;;
 install)
   mkdir -p "$(dirname "$target")"
   cat >"$target" <<'COD'
@@ -403,7 +416,7 @@ func remoteToolFixture(t *testing.T, call func(ipc.Control) ipc.Result, created 
 	}
 	open = do("openRemoteTab", files.TabID)
 	open.TabKind = model.SFTPTab
-	if !strings.HasSuffix(files.Inspect.Root.Path, "/ohsshqa") {
+	if !strings.HasSuffix(files.Inspect.Root.Path, "/ohttyqa") {
 		t.Fatalf("fixture shell did not open in its home: %q", files.Inspect.Root.Path)
 	}
 	open.Inspect.Path = []byte("tools-fixture")
@@ -667,11 +680,23 @@ func remoteToolFixture(t *testing.T, call func(ipc.Control) ipc.Result, created 
 		t.Fatal(err)
 	}
 	defer target.Close()
+	targetResult := make(chan error, 1)
 	go func() {
-		if connection, err := target.Accept(); err == nil {
-			_, _ = io.WriteString(connection, "remote-forward\n")
-			connection.Close()
+		connection, err := target.Accept()
+		if err != nil {
+			targetResult <- err
+			return
 		}
+		defer connection.Close()
+		_ = connection.SetDeadline(time.Now().Add(4 * time.Second))
+		body, err := io.ReadAll(io.LimitReader(connection, 128))
+		if err == nil && string(body) != "fixture-request\n" {
+			err = fmt.Errorf("reverse forward target received %q", body)
+		}
+		if err == nil {
+			_, err = io.WriteString(connection, "remote-forward\n")
+		}
+		targetResult <- err
 	}()
 	request.Op = "sshForwardStart"
 	request.ForwardRule = model.SSHForward{ID: "fixture-remote", Kind: "R", BindPort: bind, TargetHost: "127.0.0.1", TargetPort: target.Addr().(*net.TCPAddr).Port}
@@ -679,7 +704,10 @@ func remoteToolFixture(t *testing.T, call func(ipc.Control) ipc.Result, created 
 		t.Fatalf("remote forward setup: %+v", rules)
 	}
 	if banner := readRemote(bind); banner != "remote-forward" {
-		t.Fatalf("remote forward received %q", banner)
+		t.Fatalf("reverse forward received %q after request EOF", banner)
+	}
+	if err := <-targetResult; err != nil {
+		t.Fatal(err)
 	}
 	request.Op = "sshForwardStop"
 	call(request)

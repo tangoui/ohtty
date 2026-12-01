@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
 
@@ -36,6 +36,7 @@ type terminal struct {
 	replies                  [][]byte
 	retired                  bool
 	stopped                  bool
+	takeover                 bool
 	reaped                   chan struct{}
 	exitCode                 int
 	paneID                   string
@@ -267,6 +268,9 @@ func (t *terminal) input(peer *ipc.Peer, id uint64, b []byte) error {
 	defer t.mu.Unlock()
 	if t.stopped || t.retired {
 		return io.ErrClosedPipe
+	}
+	if t.takeover {
+		return nil
 	}
 	if err := t.focusLocked(streamKey{peer, id}); err != nil {
 		return err

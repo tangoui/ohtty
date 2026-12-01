@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func gitFixture(t *testing.T) string {

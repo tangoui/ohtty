@@ -1,16 +1,21 @@
 package ipc
 
 import (
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/model"
+	"time"
 )
 
 type ChatRequest struct {
 	ContextOnly    bool
 	TabID          string
 	Trusted        bool
+	DeferTrust     bool   `json:",omitempty"`
+	Takeover       bool   `json:",omitempty"`
+	NativeID       string `json:",omitempty"`
 	ConversationID string
 	After          uint64
+	TerminalAfter  uint64 `json:",omitempty"`
 	Limit          int
 	AgentID        agent.ID
 	Text           string
@@ -25,6 +30,11 @@ type ChatRequest struct {
 	Images         []string
 }
 
+type ChatCandidate struct {
+	ID, Title string
+	Updated   time.Time
+}
+
 type ChatHostSnapshot struct {
 	ProcessKey                  string
 	Instance, NativeID, Failure string
@@ -35,8 +45,11 @@ type ChatHostSnapshot struct {
 }
 
 type ChatResult struct {
-	Conversation model.Conversation
-	Events       []agent.ChatEvent
-	Cursor       uint64
-	More         bool
+	Conversation    model.Conversation
+	Events          []agent.ChatEvent
+	Cursor          uint64
+	More            bool
+	TerminalEvents  []agent.ChatEvent `json:",omitempty"`
+	TerminalMore    bool              `json:",omitempty"`
+	TerminalProblem string            `json:",omitempty"`
 }

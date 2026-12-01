@@ -2,12 +2,12 @@ package window
 
 var builtinTerminalSchemes = []terminalScheme{
 	{
-		ID: "ohssh-light", Name: "ohssh 浅灰", Dark: false,
+		ID: "ohtty-light", Name: "ohtty 浅灰", Dark: false,
 		Background: "#fafafa", Foreground: "#27272a", Cursor: "#27272a", Selection: "#d4d4d8",
 		Palette: [16]string{"#27272a", "#c2410c", "#15803d", "#a16207", "#1d4ed8", "#a21caf", "#0e7490", "#d4d4d8", "#71717a", "#ea580c", "#16a34a", "#ca8a04", "#2563eb", "#c026d3", "#0891b2", "#f4f4f5"},
 	},
 	{
-		ID: "ohssh-dark", Name: "ohssh 深灰", Dark: true,
+		ID: "ohtty-dark", Name: "ohtty 深灰", Dark: true,
 		Background: "#1e1f22", Foreground: "#d4d4d8", Cursor: "#e4e4e7", Selection: "#3f3f46",
 		Palette: [16]string{"#27272a", "#f87171", "#4ade80", "#facc15", "#60a5fa", "#e879f9", "#22d3ee", "#d4d4d8", "#52525b", "#fca5a5", "#86efac", "#fde047", "#93c5fd", "#f0abfc", "#67e8f9", "#fafafa"},
 	},

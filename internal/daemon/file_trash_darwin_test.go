@@ -8,7 +8,7 @@ import (
 )
 
 func TestFileTrashMovesItemAndKeepsItsContents(t *testing.T) {
-	source := filepath.Join(t.TempDir(), "ohssh-trash-test.txt")
+	source := filepath.Join(t.TempDir(), "ohtty-trash-test.txt")
 	if err := os.WriteFile(source, []byte("recoverable contents"), 0600); err != nil {
 		t.Fatal(err)
 	}

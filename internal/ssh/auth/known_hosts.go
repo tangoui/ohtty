@@ -9,18 +9,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
 type KnownHostEntry struct {
-	ID          string   `json:"id"`
-	Hosts       []string `json:"hosts"`
-	Marker      string   `json:"marker,omitempty"`
-	Algorithm   string   `json:"algorithm"`
-	Fingerprint string   `json:"fingerprint"`
-	Line        int      `json:"line"`
+	ID          string     `json:"id"`
+	Hosts       []string   `json:"hosts"`
+	Marker      string     `json:"marker,omitempty"`
+	Algorithm   string     `json:"algorithm"`
+	Fingerprint string     `json:"fingerprint"`
+	Line        int        `json:"line"`
+	TrustedAt   *time.Time `json:"trustedAt,omitempty"`
 }
+
+const TrustTimestampPrefix = "ohtty-trusted="
 
 func ListKnownHosts(path string) (string, []KnownHostEntry, error) {
 	raw, err := os.ReadFile(path)
@@ -40,14 +44,24 @@ func ListKnownHosts(path string) (string, []KnownHostEntry, error) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		marker, hosts, key, _, _, parseErr := ssh.ParseKnownHosts([]byte(line + "\n"))
+		marker, hosts, key, comment, _, parseErr := ssh.ParseKnownHosts([]byte(line + "\n"))
 		if parseErr != nil || key == nil {
 			continue
 		}
-		entries = append(entries, KnownHostEntry{
+		entry := KnownHostEntry{
 			ID: knownHostEntryID(path, lineNo, line), Hosts: hosts, Marker: marker,
 			Algorithm: key.Type(), Fingerprint: ssh.FingerprintSHA256(key), Line: lineNo,
-		})
+		}
+		value, ok := strings.CutPrefix(strings.TrimSpace(comment), TrustTimestampPrefix)
+		if !ok {
+			value, ok = strings.CutPrefix(strings.TrimSpace(comment), "ohssh-trusted=")
+		}
+		if ok {
+			if at, err := time.Parse(time.RFC3339, value); err == nil {
+				entry.TrustedAt = &at
+			}
+		}
+		entries = append(entries, entry)
 	}
 	if err := scanner.Err(); err != nil {
 		return "", nil, fmt.Errorf("scan known_hosts: %w", err)

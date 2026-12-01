@@ -7,6 +7,7 @@ type ChatEvent struct {
 	Role      string
 	Text      string
 	Context   string `json:",omitempty"`
+	Detail    string `json:",omitempty"`
 	Turn      string
 	Item      string
 	Request   string

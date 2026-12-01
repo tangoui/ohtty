@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 type Direction string
@@ -45,6 +45,7 @@ type Command struct {
 	Model       string      `json:"model,omitempty"`
 	Effort      string      `json:"effort,omitempty"`
 	OperationID string      `json:"operationId,omitempty"`
+	Installer   string      `json:"installer,omitempty"`
 }
 
 func (c Command) Valid() bool {
@@ -76,6 +77,9 @@ func (c Command) AgentKind() CommandKind {
 
 type Pane struct {
 	AgentProfile     string      `json:"agentProfile,omitempty"`
+	AgentDirectory   string      `json:"agentDirectory,omitempty"`
+	AgentStartedAt   time.Time   `json:"agentStartedAt,omitzero"`
+	AgentStoppedAt   time.Time   `json:"agentStoppedAt,omitzero"`
 	ConversationID   string      `json:"conversationId,omitempty"`
 	ID               string      `json:"id"`
 	Name             string      `json:"name,omitempty"`

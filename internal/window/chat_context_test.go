@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func TestChatContextDraft(t *testing.T) {

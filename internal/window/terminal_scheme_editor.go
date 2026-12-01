@@ -28,8 +28,7 @@ func (w *Window) saveSchemeDraft(dark bool) {
 	if !scheme.valid() {
 		return
 	}
-	scheme.Dark = theme.ContrastRatio(theme.Hex("#ffffff"), theme.Hex(scheme.Background)) >
-		theme.ContrastRatio(theme.Hex("#000000"), theme.Hex(scheme.Background))
+	scheme.Dark = darkSchemeBackground(theme.Hex(scheme.Background))
 	prefs := w.terminalAppearance()
 	prefs.Custom = putTerminalScheme(prefs.Custom, scheme)
 	if dark {

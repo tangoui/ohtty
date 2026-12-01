@@ -11,7 +11,7 @@ import (
 
 func writeRemoteToolsEvidence(t *testing.T, name string, d *ui.Driver) {
 	t.Helper()
-	if dir := os.Getenv("OHSSH_SSH_EVIDENCE"); dir != "" {
+	if dir := os.Getenv("OHTTY_SSH_EVIDENCE"); dir != "" {
 		f, err := os.Create(filepath.Join(dir, name+".png"))
 		if err != nil {
 			t.Fatal(err)

@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func (p *Process) AgentInventory(ctx context.Context, id agent.ID, version bool) (ipc.RemoteOutput, error) {
@@ -38,7 +38,7 @@ probe() {
     fi
     identity=$(stat -Lc '%d:%i:%s:%Y' "$found" 2>/dev/null || stat -Lf '%d:%i:%z:%m' "$found" 2>/dev/null)
     [ -n "$identity" ] || identity=unknown
-    printf 'OHSSH_AGENT\t%s\t%s\t%s\t%s\t%s\n' "$identifier" "$found" "$real" "$ver" "$identity"
+    printf 'OHTTY_AGENT\t%s\t%s\t%s\t%s\t%s\n' "$identifier" "$found" "$real" "$ver" "$identity"
     return
   done
 }
@@ -57,7 +57,7 @@ probe() {
 		for _, name := range []string{"npm", "brew", "bash", "curl"} {
 			script.WriteString("probe " + quote("manager:"+name) + " " + quote(name) + "\n")
 		}
-		script.WriteString("if npmroot=$(npm root --global 2>/dev/null); then printf 'OHSSH_AGENT\\tmanager:npmroot\\t%s\\t%s\\t\\troot\\n' \"$npmroot\" \"$npmroot\"; fi\n")
+		script.WriteString("if npmroot=$(npm root --global 2>/dev/null); then printf 'OHTTY_AGENT\\tmanager:npmroot\\t%s\\t%s\\t\\troot\\n' \"$npmroot\" \"$npmroot\"; fi\n")
 	} else {
 		for _, item := range agent.Catalog() {
 			writeAgentProbe(&script, item)

@@ -7,7 +7,7 @@ import (
 
 func TestCodexConfigWarningIsNotice(t *testing.T) {
 	event := decode(message{Method: "configWarning", Params: []byte(`{"summary":"Codex configuration warning","details":"Details"}`)})
-	if event.Kind != "notice" || event.Text != "Codex configuration warning" || event.Role != "" {
+	if event.Kind != "notice" || event.Text != "Codex configuration warning" || event.Detail != "Details" || event.Role != "" {
 		t.Fatalf("warning rendered as a conversation event: %+v", event)
 	}
 }

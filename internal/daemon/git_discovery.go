@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 const (

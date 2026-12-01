@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
 

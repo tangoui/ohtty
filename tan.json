@@ -1,11 +1,11 @@
 {
   "$schema": "https://tangoui.github.io/tango/schema/tan.schema.json",
-  "name": "ohssh",
-  "id": "com.ohssh.desktop",
+  "name": "ohtty",
+  "id": "com.ohtty.desktop",
   "version": "0.1.0",
   "icon": "icon.png",
   "permissions": [],
   "macos": {
-    "helperApps": [{ "name": "ohssh", "id": "com.ohssh.desktop.daemon", "displayName": "ohssh" }]
+    "helperApps": [{ "name": "ohtty", "id": "com.ohtty.desktop.daemon", "displayName": "ohtty" }]
   }
 }

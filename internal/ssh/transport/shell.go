@@ -34,8 +34,12 @@ func (p *Process) shell(conn *connection, options Options) (int, bool) {
 	p.stage("ready", "")
 	done := make(chan error, 1)
 	go func() { done <- session.Wait() }()
-	ticker := time.NewTicker(4 * time.Second)
-	defer ticker.Stop()
+	var keepalive <-chan time.Time
+	if !options.Chain[len(options.Chain)-1].DisableReconnect {
+		ticker := time.NewTicker(4 * time.Second)
+		defer ticker.Stop()
+		keepalive = ticker.C
+	}
 	for {
 		select {
 		case <-p.ctx.Done():
@@ -53,7 +57,7 @@ func (p *Process) shell(conn *connection, options Options) (int, bool) {
 				return exit.ExitStatus(), false
 			}
 			return 1, true
-		case <-ticker.C:
+		case <-keepalive:
 			ping := make(chan error, 1)
 			go func() { _, _, err := conn.target.SendRequest("keepalive@openssh.com", true, nil); ping <- err }()
 			timeout := time.NewTimer(3 * time.Second)
@@ -103,6 +107,10 @@ func (p *Process) openShell(client *ssh.Client, options Options) (*ssh.Session, 
 		p.mu.Lock()
 		cols, rows := p.cols, p.rows
 		p.mu.Unlock()
+		_ = session.Setenv("COLORTERM", "truecolor")
+		if options.ColorFGBG != "" {
+			_ = session.Setenv("COLORFGBG", options.ColorFGBG)
+		}
 		if err := session.RequestPty("xterm-256color", rows, cols, nil); err != nil {
 			session.Close()
 			return nil, err
@@ -163,12 +171,12 @@ func initialCommand(directory, rc string) string {
 		}
 		return command.String() + "exec \"${SHELL:-/bin/sh}\" -il"
 	}
-	if strings.Contains(rc, "\nOHSSH_SHELL_RC\n") {
+	if strings.Contains(rc, "\nOHTTY_SHELL_RC\n") {
 		return ""
 	}
-	command.WriteString("if command -v bash >/dev/null 2>&1 && test -r /dev/fd/0; then\nexec bash --rcfile /dev/fd/3 -i 3<<'OHSSH_SHELL_RC'\n")
+	command.WriteString("if command -v bash >/dev/null 2>&1 && test -r /dev/fd/0; then\nexec bash --rcfile /dev/fd/3 -i 3<<'OHTTY_SHELL_RC'\n")
 	command.WriteString(rc)
-	command.WriteString("\nOHSSH_SHELL_RC\nfi\nexec \"${SHELL:-/bin/sh}\" -il")
+	command.WriteString("\nOHTTY_SHELL_RC\nfi\nexec \"${SHELL:-/bin/sh}\" -il")
 	return "sh -c " + quote(command.String())
 }
 

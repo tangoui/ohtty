@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/icon"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/theme"
@@ -185,7 +185,11 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 		meta += recent
 		location += " · " + recent
 	}
-	if summary := model.SafeSummary(latest.Summary); summary != "" && state.attention {
+	summary := model.SafeSummary(latest.Summary)
+	if latest.Source == "codex" && latest.Reason == model.Done {
+		summary = model.CodexCompletionSummary(latest.Summary)
+	}
+	if summary != "" && state.attention {
 		meta = summary
 	}
 	status = state.label
@@ -193,7 +197,7 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 		status = ""
 	}
 	full = location + " · " + id.program + " · " + state.label
-	if summary := model.SafeSummary(latest.Summary); summary != "" {
+	if summary != "" {
 		full += " · " + summary
 	}
 	return meta, full, status

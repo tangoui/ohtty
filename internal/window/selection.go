@@ -3,7 +3,7 @@ package window
 import (
 	"slices"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 type selection struct {

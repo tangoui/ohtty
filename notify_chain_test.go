@@ -12,10 +12,10 @@ import (
 )
 
 func TestChainKeepsOriginalArgvEnvironmentAndStatus(t *testing.T) {
-	if os.Getenv("OHSSH_CHAIN_TEST") == "child" {
+	if os.Getenv("OHTTY_CHAIN_TEST") == "child" {
 		marker := os.Args[len(os.Args)-1]
 		if marker == "chain" {
-			os.Exit(notifyChain([]string{"/bin/sh", "-c", `printf '%s|%s|%s' "$1" "$2" "$OHSSH_TEST_ORIGINAL"; printf 'original stderr' >&2; exit 7`, "original", "a b", "{ event }"}))
+			os.Exit(notifyChain([]string{"/bin/sh", "-c", `printf '%s|%s|%s' "$1" "$2" "$OHTTY_TEST_ORIGINAL"; printf 'original stderr' >&2; exit 7`, "original", "a b", "{ event }"}))
 		}
 	}
 	exe, err := os.Executable()
@@ -23,7 +23,7 @@ func TestChainKeepsOriginalArgvEnvironmentAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := exec.Command(exe, "-test.run", "^TestChainKeepsOriginalArgvEnvironmentAndStatus$", "--", "chain")
-	env := []string{"OHSSH_CHAIN_TEST=child", "OHSSH_TEST_ORIGINAL=preserved", "OHSSH_IPC_ENDPOINT=" + filepath.Join(t.TempDir(), "unavailable")}
+	env := []string{"OHTTY_CHAIN_TEST=child", "OHTTY_TEST_ORIGINAL=preserved", "OHTTY_IPC_ENDPOINT=" + filepath.Join(t.TempDir(), "unavailable")}
 	c.Env = append(os.Environ(), env...)
 	var stderr bytes.Buffer
 	c.Stderr = &stderr

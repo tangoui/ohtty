@@ -11,7 +11,7 @@ func ParseRemoteInventory(catalog []Descriptor, data string) ([]Inventory, map[s
 	instances := make(map[string]Instance)
 	for _, line := range strings.Split(data, "\n") {
 		fields := strings.Split(line, "\t")
-		if len(fields) != 6 || fields[0] != "OHSSH_AGENT" || !path.IsAbs(fields[2]) || !path.IsAbs(fields[3]) ||
+		if len(fields) != 6 || fields[0] != "OHTTY_AGENT" || !path.IsAbs(fields[2]) || !path.IsAbs(fields[3]) ||
 			strings.ContainsAny(fields[2]+fields[3], "\x00\r") {
 			continue
 		}

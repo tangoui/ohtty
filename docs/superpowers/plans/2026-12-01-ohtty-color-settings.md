@@ -10,7 +10,7 @@
 
 ## 约束
 
-- 在 ohssh-colors 的 feat/color-settings 上实现，从 618e318 开始。先送审这份计划，再实施。
+- 在 ohtty-colors 的 feat/color-settings 上实现，从 618e318 开始。先送审这份计划，再实施。
 - settings_view.go 只接触 appearanceSettings 及其外观辅助函数。主体移入独立源文件，方便并行的 AI 工具与聊天改动合并。
 - 用户配置使用 JSON，导入文件只读解析。通过现有宿主恢复流程验证终端持续运行。公开仓库版本使用相对路径，提交作者为 tango，提交消息无尾注。
 - 先复用已发布 Tango 的接口。如验证出必须扩展 Tango 的部分，按 T27 约定通过 Orca 单独请求批准。
@@ -29,7 +29,7 @@
 文件建议为 internal/window/terminal_schemes.go、terminal_schemes_test.go 与 settings.go。
 
 - [ ] 写默认配置、旧 window.json 读取保全及浅深模式解析测试。断言浅灰背景为 #fafafa、深灰为 #1e1f22，预置恰有 12 套，每套恰有 16 个 ANSI 色。校验自定义配色保存后再次读取的 ID 与名称。
-- [ ] 实现稳定的预置 ID、配色值与偏好 JSON。沿用原来的 appearance 和字号字段，增加浅色配色 ID、深色配色 ID、强调色、窗口跟随开关、自定义配色和终端细节。未设置值使用默认值，丢失的 ID 回退到对应的 ohssh 灰色配色。保存采用现有的原子写入与多窗口失效机制。
+- [ ] 实现稳定的预置 ID、配色值与偏好 JSON。沿用原来的 appearance 和字号字段，增加浅色配色 ID、深色配色 ID、强调色、窗口跟随开关、自定义配色和终端细节。未设置值使用默认值，丢失的 ID 回退到对应的 ohtty 灰色配色。保存采用现有的原子写入与多窗口失效机制。
 - [ ] 运行配置、配色和侧栏设置单测，提交数据模型及回归测试。
 
 ## 2. 一次改动让窗口与终端即时生效
@@ -56,7 +56,7 @@
 新建 internal/window/terminal_scheme_import.go 与表驱动测试。
 
 - [ ] 为 .itermcolors 写 XML 和 binary plist 样例，为 Ghostty 写注释、重复 palette 行和使用 # 的 RGB 值样例，为 Windows Terminal 写单个方案及 settings.json 多方案样例。各格式覆盖非法数值、截断和部分缺色。测试失败导入后 JSON 保持原值。
-- [ ] 文件选择器读取限长输入并本地解析。iTerm2 按颜色分量读前景／背景／光标／选区和 ANSI Color 0–15。Ghostty 读取主题颜色键及 palette 索引。Windows Terminal 读 schemes 数组或单个方案，允许常见设置文件中的注释及尾逗号。缺少可选颜色时按导入背景亮暗从对应 ohssh 灰色预置补齐。多方案先选择再保存，合法方案沿用自定义 ID 规则。
+- [ ] 文件选择器读取限长输入并本地解析。iTerm2 按颜色分量读前景／背景／光标／选区和 ANSI Color 0–15。Ghostty 读取主题颜色键及 palette 索引。Windows Terminal 读 schemes 数组或单个方案，允许常见设置文件中的注释及尾逗号。缺少可选颜色时按导入背景亮暗从对应 ohtty 灰色预置补齐。多方案先选择再保存，合法方案沿用自定义 ID 规则。
 - [ ] 验证同格式边界输入、已有自定义同名方案、打开后切换及重启恢复，再提交。
 
 ## 5. SSH 主机覆盖、色点和生产标记

@@ -12,10 +12,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/hookconfig"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/hookconfig"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/text"
@@ -102,7 +103,7 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 	w.appearanceSetting = appearance
 	w.settingsSection = "通用"
 	runner, surface, err := uihost.Open(m.app, uihost.Options{Surface: tango.SurfaceOptions{
-		Title: "ohssh", Width: 1140, Height: 720, MinWidth: 900, MinHeight: 510, Resizable: true, Centered: true,
+		Title: "ohtty", Width: 1140, Height: 720, MinWidth: 900, MinHeight: 510, Resizable: true, Centered: true,
 		Appearance: windowAppearance(), AcceptFiles: true,
 	}, Theme: themeMode, Flavor: func(dark bool, _ *theme.Color) *theme.Theme {
 		return configuredWorkspaceTheme(dark, m.sidebar.TerminalAppearance)
@@ -122,6 +123,7 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 	m.active = w
 	surface.OnFocused(func() {
 		m.active = w
+		w.paletteSync.client, w.paletteSync.panes = nil, nil
 		w.inputFocused = true
 		w.focusPending = true
 		w.invalidate()
@@ -193,8 +195,10 @@ func workspaceTheme(dark bool, _ *theme.Color) *theme.Theme {
 }
 
 type Window struct {
+	legacyEntry                        legacyEntrySettings
 	forward                            forwardView
 	sshForm                            sshEditor
+	sshSettings                        sshSettingsView
 	sshPanes                           map[string]*sshPaneView
 	sftpAfterConnect                   string
 	sftpTransfers                      map[string]int
@@ -267,16 +271,15 @@ type Window struct {
 	inspection                         inspectionView
 	settingsSection                    string
 	agentPicker                        agentPicker
+	agentPickerInventory               map[string][]agent.Inventory
 	chats                              map[string]*chatView
-	chatHandoffOpen                    bool
-	chatHandoffPane                    string
-	chatContext                        chatContextView
 	agentTools                         agentToolsView
 	settingsSearch                     string
 	settingsSearchFocus                bool
 	appearanceSetting                  string
 	appearanceView                     appearancePanel
 	appearancePrefs                    terminalAppearance
+	paletteSync                        terminalPaletteSync
 	confirmDaemonQuit                  bool
 	sessionTitles                      map[string]string
 	sessionTitleSelection              selection
@@ -366,20 +369,6 @@ func (w *Window) connect() {
 			err = remote.Call(ctx, ipc.Control{Op: "list"}, &result)
 			cancel()
 			if err == nil && result.State != nil {
-				attention := result.State.Attention
-				if remote.Welcome.Capabilities&ipc.AttentionV1 != 0 {
-					var synced ipc.Result
-					syncCtx, stop := context.WithTimeout(w.ctx, time.Second)
-					if remote.Call(syncCtx, ipc.Control{Op: "attentionSync"}, &synced) == nil && synced.Attention != nil {
-						attention = *synced.Attention
-					}
-					stop()
-				}
-				if remote.Welcome.Capabilities&ipc.GitV1 != 0 {
-					watchCtx, stop := context.WithTimeout(w.ctx, time.Second)
-					_ = remote.Call(watchCtx, ipc.Control{Op: "gitWatch"}, nil)
-					stop()
-				}
 				backoff = 100 * time.Millisecond
 				autoLaunch = false
 				w.post(func() {
@@ -390,11 +379,28 @@ func (w *Window) connect() {
 					w.client = remote
 					w.connection = "运行中"
 					w.update(*result.State)
-					w.updateAttention(attention)
 					if w.settingsOpen {
 						w.openSettings()
 					}
 				})
+				if remote.Welcome.Capabilities&ipc.AttentionV1 != 0 {
+					var synced ipc.Result
+					syncCtx, stop := context.WithTimeout(w.ctx, time.Second)
+					err := remote.Call(syncCtx, ipc.Control{Op: "attentionSync"}, &synced)
+					stop()
+					if err == nil && synced.Attention != nil {
+						w.post(func() {
+							if w.client == remote {
+								w.updateAttention(*synced.Attention)
+							}
+						})
+					}
+				}
+				if remote.Welcome.Capabilities&ipc.GitV1 != 0 {
+					watchCtx, stop := context.WithTimeout(w.ctx, time.Second)
+					_ = remote.Call(watchCtx, ipc.Control{Op: "gitWatch"}, nil)
+					stop()
+				}
 				wait := true
 				for wait {
 					select {
@@ -538,6 +544,7 @@ func (w *Window) call(request ipc.Control, done func(ipc.Result)) {
 		return
 	}
 	remote := w.client
+	w.stampTerminalPalette(&request)
 	revision := w.state.Revision
 	request.Revision = &revision
 	w.busy = true
@@ -618,7 +625,7 @@ func (w *Window) shortcuts() {
 		}
 	}
 	bind("CmdOrCtrl+N", w.openCreate)
-	bind("CmdOrCtrl+T", func() { w.openAgentPicker(w.tabPickerScope()) })
+	bind("CmdOrCtrl+T", w.repeatAgentChoice)
 	for _, key := range []string{"Up", "Down", "Enter", "CmdOrCtrl+Enter"} {
 		if _, err := uihost.ShortcutWithContext(w.surface, key, uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
 			p := &w.agentPicker

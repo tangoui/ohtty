@@ -4,8 +4,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
 )
 
 func TestAgentPickerGroupsAndSearch(t *testing.T) {
@@ -31,6 +33,31 @@ func TestAgentPickerGroupsAndSearch(t *testing.T) {
 	p.query = "co"
 	if got := keys(); !slices.Equal(got, []string{"codex", "claude", "copilot"}) {
 		t.Fatalf("search rows: %v", got)
+	}
+}
+
+func TestAgentPickerInventoryLoadingLayout(t *testing.T) {
+	w := Window{agentPicker: agentPicker{open: true, loading: true, scope: pickerScope{Host: "local"}, selected: "shell"}}
+	driver := ui.NewDriver(w.renderAgentPicker, ui.DriverOptions{Width: 960, Height: 600, ReduceMotion: true, Accessibility: true})
+	driver.Frame()
+	rows := driver.A11yFindAll(a11y.RoleStatus, "Agent 检测占位")
+	if len(rows) != 3 {
+		t.Fatalf("loading rows = %d, want 3", len(rows))
+	}
+	for _, row := range rows {
+		if row.Bounds.H != 36 {
+			t.Fatalf("loading row height = %v, want 36", row.Bounds.H)
+		}
+	}
+	w.agentPicker.items = []agent.Inventory{{Tool: agent.Descriptor{ID: "codex", Name: "Codex"}, GUI: agent.Instance{Path: "/opt/bin/codex", Version: "1.2.3"}}}
+	driver.Frame()
+	if _, ok := driver.A11yFind(a11y.RoleButton, "Codex"); !ok || len(driver.A11yFindAll(a11y.RoleStatus, "Agent 检测占位")) != 0 {
+		t.Fatal("background refresh hid the cached Agent")
+	}
+	w.agentPicker.loading, w.agentPicker.inventoryError = false, "检测超时"
+	driver.Frame()
+	if _, ok := driver.A11yFind(a11y.RoleButton, "重试"); !ok {
+		t.Fatal("detection failure has no retry action")
 	}
 }
 

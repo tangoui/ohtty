@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/daemon"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/store"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/daemon"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -22,9 +22,9 @@ func TestE2ESessionWorkspace(t *testing.T) {
 	workspace(t, root, d, direct)
 }
 
-func ohsshWindow(app *automation.App) *automation.Window {
-	return app.WindowMatching("ohssh", func(info automation.WindowInfo) bool {
-		return info.Title == "ohssh" || strings.HasPrefix(info.Title, "ohssh · ")
+func ohttyWindow(app *automation.App) *automation.Window {
+	return app.WindowMatching("ohtty", func(info automation.WindowInfo) bool {
+		return info.Title == "ohtty" || strings.HasPrefix(info.Title, "ohtty · ")
 	})
 }
 
@@ -81,7 +81,7 @@ func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Clien
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", root, "--appearance", "light")
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	button := func(name string) *automation.Locator {
 		return win.Locate(automation.Query{Role: "button", Name: name, States: []string{"!disabled"}})
 	}
@@ -132,7 +132,7 @@ func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Clien
 	}
 	win.Press("CmdOrCtrl+Shift+Enter")
 	win.Press("CmdOrCtrl+1")
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "workspace-light.png"))
 	}
 	win.Press("CmdOrCtrl+W")
@@ -145,7 +145,7 @@ func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Clien
 	panes(2)
 	win.Press("CmdOrCtrl+Shift+N")
 	app.WindowMatching("second window", func(info automation.WindowInfo) bool {
-		return strings.HasPrefix(info.Title, "ohssh") && info.ID != win.ID()
+		return strings.HasPrefix(info.Title, "ohtty") && info.ID != win.ID()
 	})
 	app.Quit()
 
@@ -156,14 +156,14 @@ func workspace(t *testing.T, root string, d *daemon.Daemon, direct *client.Clien
 		t.Fatalf("窗口退出后无法读取会话 %+v, %v", listed, err)
 	}
 	second := automation.Launch(t, ".", "--data-dir", root, "--appearance", "dark")
-	dark := ohsshWindow(second)
+	dark := ohttyWindow(second)
 	dark.FindRegexp(a11y.RoleButton, first).Wait()
 	waitTerminalPanes(t, dark, 2)
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		dark.FindRegexp(a11y.RoleButton, first).Click()
-		dark.Type("printf 'ohssh %s\\n' 'ready'")
+		dark.Type("printf 'ohtty %s\\n' 'ready'")
 		dark.Press("Enter")
-		waitTerminalText(t, dark, "ohssh ready")
+		waitTerminalText(t, dark, "ohtty ready")
 		dark.SaveScreenshot(filepath.Join(evidence, "workspace-dark.png"))
 	}
 }
@@ -194,7 +194,7 @@ func TestE2EReopenReplaysTerminal(t *testing.T) {
 	}
 	launch := func() (*automation.App, *automation.Window) {
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", created.SessionID)
-		return app, ohsshWindow(app)
+		return app, ohttyWindow(app)
 	}
 	first, win := launch()
 	waitTerminalText(t, win, "保留的画面")
@@ -205,7 +205,7 @@ func TestE2EReopenReplaysTerminal(t *testing.T) {
 	win.Type("窗口重开")
 	win.Press("Enter")
 	waitTerminalText(t, win, "仍在运行 窗口重开")
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "reopened-terminal.png"))
 	}
 }
@@ -225,7 +225,7 @@ func TestE2EAutomaticSessionTitleFollowsDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", profile, "--session", result.SessionID)
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.FindContains(a11y.RoleButton, "first · ").WaitState(a11y.Selected)
 	stream, err := remote.Attach(t.Context(), result.PaneID, true)
 	if err != nil {

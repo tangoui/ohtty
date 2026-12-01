@@ -3,8 +3,8 @@ package daemon
 import (
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func (d *Daemon) chatAttentionLoop() {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -31,14 +31,12 @@ func TestE2ESessionLocalTabs(t *testing.T) {
 	}
 	for _, appearance := range []string{"light", "dark"} {
 		app := automation.Launch(t, ".", "--data-dir", root, "--appearance", appearance)
-		win := ohsshWindow(app)
+		win := ohttyWindow(app)
 		win.Find(a11y.RoleButton, "project-a").Click()
 		raw := d.State().Sessions
 		first = raw[0].ID
 		if appearance == "light" {
 			win.Press("CmdOrCtrl+T")
-			win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
-			win.Press("Enter")
 			for deadline := time.Now().Add(5 * time.Second); len(current().Tabs) < 2; {
 				if time.Now().After(deadline) {
 					t.Fatal("⌘T did not create a tab")
@@ -75,7 +73,7 @@ func TestE2ESessionLocalTabs(t *testing.T) {
 			folded.Click()
 		}
 		win.Find(a11y.RoleButton, "标签页 Review").Wait()
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "session-tabs-"+appearance+".png"))
 		}
 		win.Find(a11y.RoleButton, "关闭标签 Run").Click()
@@ -87,7 +85,7 @@ func TestE2ESessionLocalTabs(t *testing.T) {
 	state := d.State()
 	review := state.Session(first).Tabs[1]
 	app := automation.Launch(t, ".", "--data-dir", root, "--session", first, "--pane", review.Panes[0].ID)
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.Find(a11y.RoleTab, "Review").WaitState(a11y.Selected)
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 }

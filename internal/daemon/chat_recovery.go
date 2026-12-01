@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func (d *Daemon) reconcileChatHandoffs() {
@@ -46,16 +46,21 @@ func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
 	d.mu.Lock()
 	conversation, exists := d.state.Conversations[request.Chat.ConversationID]
 	d.mu.Unlock()
-	if !exists || conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation || !validAgentID(conversation.Key.NativeID) {
+	confirmTrust := exists && conversation.Key.AgentID == "claude" && conversation.Key.NativeID == "" && !conversation.Trusted && request.Chat.Trusted
+	if !exists || conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation ||
+		!confirmTrust && !validAgentID(conversation.Key.NativeID) {
 		return fail(errors.New("对话缺少可验证的恢复身份"))
 	}
 	profileID, err := chatIdentity(conversation.Key.AgentID)
 	if err != nil || profileID != conversation.Key.ProfileID {
 		return fail(errors.New("厂商登录目录已变化，请使用原账号恢复"))
 	}
-	lock, err := chatWriterLock(conversation.Key)
-	if err != nil {
-		return fail(err)
+	lock := ""
+	if !confirmTrust {
+		lock, err = chatWriterLock(conversation.Key)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	endpoint := ipc.ChatHostProfile(d.profile, conversation.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -63,10 +68,11 @@ func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
 	if exists, err := callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "snapshot"}); err == nil && exists.ChatHost != nil {
 		return exists
 	}
-	if !waitChatUnlock(ctx, filepath.Join(endpoint.Root, endpoint.Socket+".lock")) || !waitChatUnlock(ctx, lock) || detachedChatProcess(endpoint, conversation.Owner.Instance) {
+	if !waitChatUnlock(ctx, filepath.Join(endpoint.Root, endpoint.Socket+".lock")) ||
+		lock != "" && !waitChatUnlock(ctx, lock) || detachedChatProcess(endpoint, conversation.Owner.Instance) {
 		return fail(errors.New("原进程仍然存在或归属待确认"))
 	}
-	command, err := d.chatCommand(conversation.Key.AgentID, conversation.CWD, conversation.Key.NativeID, conversation.Trusted)
+	command, err := d.chatCommand(conversation.Key.AgentID, conversation.CWD, conversation.Key.NativeID, conversation.Trusted || confirmTrust)
 	if err != nil {
 		return fail(err)
 	}
@@ -94,5 +100,17 @@ func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	d.finishChatHandoff(entry, "", "")
+	if confirmTrust {
+		d.mu.Lock()
+		next := d.state.Clone()
+		current := next.Conversations[entry.ID]
+		if current.Owner == entry.Owner {
+			current.Trusted = true
+			next.Conversations[entry.ID] = current
+			_ = d.save(next)
+		}
+		d.mu.Unlock()
+		d.syncChatIdentity(entry, snapshot)
+	}
 	return ipc.Result{State: new(d.State()), ChatHost: &snapshot}
 }

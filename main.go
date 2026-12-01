@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/agenthook"
-	"github.com/tangoui/ohssh/internal/daemon"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/window"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agenthook"
+	"github.com/tangoui/ohtty/internal/daemon"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/window"
 	"github.com/tangoui/tango"
 	"github.com/tangoui/tango/sys/appctl"
 	"github.com/tangoui/tango/sys/menu"
@@ -22,10 +22,10 @@ import (
 )
 
 const (
-	appName   = "ohssh"
-	appID     = "com.ohssh.desktop"
+	appName   = "ohtty"
+	appID     = "com.ohtty.desktop"
 	helper    = "daemon"
-	helperApp = "ohssh"
+	helperApp = "ohtty"
 )
 
 type launch struct {
@@ -108,6 +108,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if cfg.daemon {
+		cfg.profile, err = ipc.MigrateProfile(cfg.profile, stopLegacyDaemon)
+		if err != nil {
+			return err
+		}
+	}
 	role := "window"
 	if cfg.daemon {
 		role = helper
@@ -142,9 +148,12 @@ func run() error {
 			if err := runDaemon(app, cfg.profile); err != nil {
 				log.Printf("%v", err)
 				app.Quit()
+				return
 			}
 			if cfg.permission {
 				go func() { _, _ = notify.RequestPermission(app) }()
+			} else {
+				go notifyAfterMigration(cfg.profile, func() { _, _ = notify.RequestPermission(app) })
 			}
 		})
 	} else {
@@ -170,6 +179,24 @@ func run() error {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "hooks":
+			if err := migrateHooks(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "wait-daemon":
+			if err := waitDaemon(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "install-compat":
+			if err := installCompat(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
 		case "chat-host":
 			if err := daemon.RunChatHost(os.Args[2:], os.Stdin); err != nil {
 				log.Print(err)
@@ -201,7 +228,7 @@ func main() {
 			}
 			return
 		case "notify":
-			agenthook.Run(os.Args[2:], os.Stdin, os.Getenv)
+			agenthook.Run(os.Args[2:], os.Stdin, os.LookupEnv)
 			return
 		case "notify-chain":
 			os.Exit(notifyChain(os.Args[2:]))

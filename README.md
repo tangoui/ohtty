@@ -1,8 +1,8 @@
-# ohssh
+# ohtty
 
 **English** | [简体中文](README.zh-CN.md)
 
-A terminal for running many coding agents at once, written in Go with [Tango](https://github.com/tangoui/tango). Sessions live in a background service, so closing the window never stops them, and ohssh tells you the moment an agent needs you.
+A terminal for running many coding agents at once, written in Go with [Tango](https://github.com/tangoui/tango). Sessions live in a background service, so closing the window never stops them, and ohtty tells you the moment an agent needs you.
 
 > The app's interface is currently in Chinese.
 
@@ -10,7 +10,7 @@ A terminal for running many coding agents at once, written in Go with [Tango](ht
 
 ## Features
 
-- **Sessions that never get interrupted.** Every split runs in its own small `pty-host` process. Closing the window, quitting with ⌘Q, or updating ohssh keeps your shells and agents running with the same process IDs. After a reboot, each split replays its saved history and reopens in the same directory, and Claude Code / Codex resume the same conversation. Saving terminal history can be turned off or cleared in Settings.
+- **Sessions that never get interrupted.** Every split runs in its own small `pty-host` process. Closing the window, quitting with ⌘Q, or updating ohtty keeps your shells and agents running with the same process IDs. After a reboot, each split replays its saved history and reopens in the same directory, and Claude Code / Codex resume the same conversation. Saving terminal history can be turned off or cleared in Settings.
 - **Sidebar, session tabs and free splits.** Sessions are grouped by project and host in a tree, compact list or card view. Each session holds its own tabs (terminal, files, Git, SSH, remote files); tabs split left/right or top/bottom with draggable dividers.
 - **Agent and command notifications.**
   - Claude Code: waiting for approval, waiting for an answer, turn finished.

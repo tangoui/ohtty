@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 type Adapter struct{}
@@ -83,7 +83,7 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 			}
 		})
 	}()
-	handshake, stop := context.WithTimeout(ctx, 8*time.Second)
+	handshake, stop := context.WithTimeout(ctx, 25*time.Second)
 	defer stop()
 	state, err := r.call(handshake, "get_state", nil)
 	if err != nil {

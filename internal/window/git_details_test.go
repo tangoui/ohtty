@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/editor/diffview"
 	"github.com/tangoui/tango/ui/layout"

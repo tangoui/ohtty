@@ -15,10 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agenthook"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/store"
+	"github.com/tangoui/ohtty/internal/agenthook"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 	"github.com/tangoui/tango/sys/pty"
 )
 
@@ -278,6 +278,8 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return d.remoteAgentTerminal(r)
 		}
 		return d.previewRemoteTool(r)
+	case "setTerminalPalette":
+		return d.updateTerminalPalette(r)
 	case "sshForwardStart", "sshForwardPause", "sshForwardStop", "sshForwardList":
 		return d.sshForwardControl(r)
 	case "chatWake":
@@ -303,7 +305,7 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return d.terminalToChat(r)
 		}
 		return d.chatToTerminal(r)
-	case "sshStatus", "sshAnswer", "sshRetry", "importSSH", "listSSHKnown", "removeSSHKnown":
+	case "sshStatus", "sshAnswer", "sshRetry", "importSSH", "listSSHKnown", "removeSSHKnown", "testSSHHost":
 		return d.sshControl(r)
 	case "chatCreate":
 		if caps&ipc.ChatV1 == 0 {
@@ -331,6 +333,11 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return fail(ipc.ErrProtocol)
 		}
 		return d.agentInventory(r)
+	case "agentDefault":
+		if caps&ipc.AgentToolsV1 == 0 || r.TabID != "" && caps&ipc.RemoteToolsV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.setAgentDefault(r)
 	case "clearHistory":
 		return fail(d.clearTerminalHistory())
 	case "gitWatch":
@@ -450,6 +457,13 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 	switch r.Op {
 	case "saveSSHHost":
 		err = d.saveSSHHost(&next, r)
+	case "saveSSHHostAppearance":
+		host := next.SSHHost(r.SSHHost.ID)
+		if host == nil {
+			return fail(errors.New("主机不存在"))
+		}
+		host.Color, host.Production, host.TerminalScheme = r.SSHHost.Color, r.SSHHost.Production, r.SSHHost.TerminalScheme
+		err = d.saveSSHHost(&next, ipc.Control{SSHHost: *host})
 	case "saveSSHImport":
 		if len(r.SSHImport) == 0 || len(r.SSHImport) > 200 {
 			return fail(errors.New("SSH 导入项目数量无效"))
@@ -478,7 +492,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			session = &next.Sessions[len(next.Sessions)-1]
 		}
 		var pane model.Pane
-		pane, added, err = d.launchSSH(next, session.ID, r.Name, r.Dir, "", false)
+		pane, added, err = d.launchSSH(next, session.ID, r.Name, r.Dir, "", false, r.TerminalPalette)
 		if err == nil {
 			tab := model.Tab{ID: rand.Text(), Kind: model.SSHTab, HostID: r.Name, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
 			session.Tabs = append(session.Tabs, tab)
@@ -530,7 +544,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			command.Kind = model.Shell
 		}
 		var pane model.Pane
-		pane, added, err = d.newPane(session.ID, dir, command, rand.Text(), "")
+		pane, added, err = d.newPane(session.ID, dir, command, rand.Text(), "", r.TerminalPalette)
 		if err == nil {
 			tab := model.Tab{ID: rand.Text(), Kind: model.TerminalTab, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
 			session.Tabs = append(session.Tabs, tab)
@@ -542,7 +556,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			return fail(errors.New("tab no longer exists"))
 		}
 		var tab model.Tab
-		tab, duplicated, err = d.duplicateTab(session, session.Tab(r.TabID))
+		tab, duplicated, err = d.duplicateTab(session, session.Tab(r.TabID), r.TerminalPalette)
 		if err == nil {
 			session.Tabs = append(session.Tabs, tab)
 			session.SelectTab(tab.ID)
@@ -673,7 +687,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			if directory == "" {
 				directory = session.Pane(r.PaneID).CurrentDir
 			}
-			pane, added, err = d.launchSSH(next, session.ID, tab.HostID, directory, "", false)
+			pane, added, err = d.launchSSH(next, session.ID, tab.HostID, directory, "", false, r.TerminalPalette)
 		} else {
 			if r.TabKind == model.SSHTab {
 				return fail(errors.New("SSH 分屏已关闭"))
@@ -681,7 +695,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			if directory == "" {
 				directory = session.Dir
 			}
-			pane, added, err = d.newPane(session.ID, directory, model.Command{Kind: model.Shell}, rand.Text(), "")
+			pane, added, err = d.newPane(session.ID, directory, model.Command{Kind: model.Shell}, rand.Text(), "", r.TerminalPalette)
 		}
 		if err == nil {
 			err = session.Split(r.PaneID, rand.Text(), r.Direction, pane)
@@ -731,11 +745,11 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			}
 		}
 		if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
-			*pane, added, err = d.launchSSH(next, session.ID, tab.HostID, pane.CurrentDir, r.PaneID, true)
+			*pane, added, err = d.launchSSH(next, session.ID, tab.HostID, pane.CurrentDir, r.PaneID, true, r.TerminalPalette)
 		} else if pane.ConversationID != "" {
 			*pane, added, err = d.startConversationPane(*session, *pane, wasInterrupted && d.hosted)
 		} else {
-			*pane, added, err = d.startPane(session.ID, dir, pane.Command, r.PaneID, pane.AgentID, session.Name, wasInterrupted && d.hosted, "")
+			*pane, added, err = d.startPane(session.ID, dir, pane.Command, r.PaneID, pane.AgentID, session.Name, wasInterrupted && d.hosted, "", r.TerminalPalette)
 		}
 		pane.Name = name
 		if err == nil && wasInterrupted && !d.hosted {
@@ -873,6 +887,9 @@ func (d *Daemon) finished(sessionID, paneID string, term *terminal, code int) {
 	next := d.state.Clone()
 	pane := next.Session(sessionID).Pane(paneID)
 	pane.Status, pane.ExitCode = model.Exited, code
+	if !pane.AgentStartedAt.IsZero() && pane.AgentStoppedAt.IsZero() {
+		pane.AgentStoppedAt = time.Now()
+	}
 	if err := d.save(next); err != nil {
 		log.Printf("save process exit: %v", err)
 	}

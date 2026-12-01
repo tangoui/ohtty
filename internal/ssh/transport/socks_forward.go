@@ -135,24 +135,31 @@ func writeSOCKS5Reply(w io.Writer, reply byte, address net.Addr) error {
 }
 
 func relayConnectionsUntilStopped(a, b net.Conn, stop <-chan struct{}) {
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-stop:
-			_ = a.Close()
-			_ = b.Close()
-		case <-done:
-		}
-	}()
-	relayConnections(a, b)
-	close(done)
-}
-
-func relayConnections(a, b net.Conn) {
 	defer a.Close()
 	defer b.Close()
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(a, b); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(b, a); done <- struct{}{} }()
-	<-done
+	done := make(chan bool, 2)
+	copyDirection := func(dst, src net.Conn) {
+		_, err := io.Copy(dst, src)
+		if err == nil {
+			// TCP and SSH connections can deliver EOF without closing the
+			// direction that may still be carrying a response.
+			if writer, ok := dst.(interface{ CloseWrite() error }); ok {
+				done <- writer.CloseWrite() == nil
+				return
+			}
+		}
+		done <- false
+	}
+	go copyDirection(a, b)
+	go copyDirection(b, a)
+	for range 2 {
+		select {
+		case <-stop:
+			return
+		case drained := <-done:
+			if !drained {
+				return
+			}
+		}
+	}
 }

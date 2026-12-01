@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -31,11 +31,9 @@ func TestE2ETypedWorkspaceTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", "light")
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 	win.Press("CmdOrCtrl+T")
-	win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
-	win.Press("Enter")
 	win.Find(a11y.RoleTab, "zsh · project 2").WaitState(a11y.Selected)
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 	win.Type("cd '" + nested + "'")
@@ -46,7 +44,7 @@ func TestE2ETypedWorkspaceTabs(t *testing.T) {
 	win.Find(a11y.RoleTreeItem, "draft.md").Wait()
 	win.Press("CmdOrCtrl+Shift+G")
 	win.Find(a11y.RoleTab, "Git · main").WaitState(a11y.Selected)
-	win.Find(a11y.RoleButton, "untracked ? code/draft.md").Wait()
+	win.Find(a11y.RoleButton, "untracked ? draft.md").Wait()
 	win.Press("CmdOrCtrl+1")
 	win.Find(a11y.RoleTab, "zsh · project").WaitState(a11y.Selected)
 	win.Press("CmdOrCtrl+Shift+G")
@@ -59,15 +57,15 @@ func TestE2ETypedWorkspaceTabs(t *testing.T) {
 	if win.Find(a11y.RoleTab, "Git · main").Node().Description != "1 项改动" {
 		t.Fatal("Git tab did not show its change count")
 	}
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "session-kinds-light.png"))
 	}
 	app.Quit()
 	app = automation.Launch(t, ".", "--data-dir", profile, "--appearance", "dark")
-	win = ohsshWindow(app)
+	win = ohttyWindow(app)
 	win.Find(a11y.RoleTab, "Git · main").WaitState(a11y.Selected)
-	win.Find(a11y.RoleButton, "untracked ? code/draft.md").Wait()
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	win.Find(a11y.RoleButton, "untracked ? draft.md").Wait()
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "session-kinds-dark.png"))
 	}
 	win.Press("CmdOrCtrl+W")

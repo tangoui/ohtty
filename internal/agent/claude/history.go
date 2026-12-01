@@ -12,12 +12,12 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 var nativeIDPattern = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)
 
-func encodedProject(project string) string {
+func EncodedProject(project string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' {
 			return r
@@ -26,7 +26,7 @@ func encodedProject(project string) string {
 	}, filepath.Clean(project))
 }
 
-func savedHistory(root, project, id string) ([]agent.ChatEvent, error) {
+func OpenHistory(root, project, id string) (*os.File, error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(project) || !nativeIDPattern.MatchString(id) {
 		return nil, errors.New("invalid Claude history identity")
 	}
@@ -35,7 +35,29 @@ func savedHistory(root, project, id string) ([]agent.ChatEvent, error) {
 		return nil, err
 	}
 	defer directory.Close()
-	file, err := directory.Open(filepath.Join("projects", encodedProject(project), id+".jsonl"))
+	file, err := directory.Open(filepath.Join("projects", EncodedProject(project), id+".jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		if canonical, resolveErr := filepath.EvalSymlinks(project); resolveErr == nil && canonical != project {
+			file, err = directory.Open(filepath.Join("projects", EncodedProject(canonical), id+".jsonl"))
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		file.Close()
+		return nil, errors.New("invalid Claude transcript")
+	}
+	return file, nil
+}
+
+func savedHistory(root, project, id string) ([]agent.ChatEvent, error) {
+	file, err := OpenHistory(root, project, id)
 	if err != nil {
 		return nil, err
 	}
@@ -43,9 +65,6 @@ func savedHistory(root, project, id string) ([]agent.ChatEvent, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("invalid Claude transcript")
 	}
 	const window = 8 << 20
 	if info.Size() > window {
@@ -74,7 +93,7 @@ func savedHistory(root, project, id string) ([]agent.ChatEvent, error) {
 		if len(line) > 1<<20 {
 			continue
 		}
-		events = append(events, historyLine(line)...)
+		events = append(events, HistoryLine(line)...)
 		if len(events) > 96 {
 			events = events[len(events)-96:]
 		}
@@ -82,7 +101,7 @@ func savedHistory(root, project, id string) ([]agent.ChatEvent, error) {
 	return events, nil
 }
 
-func historyLine(line []byte) []agent.ChatEvent {
+func HistoryLine(line []byte) []agent.ChatEvent {
 	var frame struct {
 		Type, UUID  string
 		IsSidechain bool

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -30,7 +30,7 @@ func TestE2ENotificationPaneTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", root, "--session", created.SessionID, "--pane", right.PaneID)
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	waitTerminalPanes(t, win, 2)
 	target := win.Find(a11y.RoleTextbox, "Terminal").Last()
 	target.WaitState(a11y.Focused)
@@ -46,7 +46,7 @@ func TestE2EAttentionHooksAndCommands(t *testing.T) {
 	root, d, remote := workspaceFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	binary := filepath.Join(root, "ohssh-hook")
+	binary := filepath.Join(root, "ohtty-hook")
 	build := exec.CommandContext(ctx, "go", "build", "-o", binary, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build hook command: %v\n%s", err, out)
@@ -132,18 +132,18 @@ func TestE2EAttentionHooksAndCommands(t *testing.T) {
 	wait(shell.PaneID, model.Failure)
 	for _, appearance := range []string{"light", "dark"} {
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", claude.SessionID, "--pane", claude.PaneID, "--appearance", appearance)
-		win := ohsshWindow(app)
+		win := ohttyWindow(app)
 		win.FindContains(a11y.RoleNone, "需要处理 · 3").Wait()
 		if node := win.Find(a11y.RoleButton, "Claude 示例").Wait(); !strings.Contains(node.Description, "等回答") {
 			t.Fatalf("single-pane session has wrong attention state: %s", node.Description)
 		}
 		win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "claude-question-"+appearance+".png"))
 		}
 		win.Press("CmdOrCtrl+K")
 		win.Find(a11y.RoleCombobox, "搜索会话").WaitState(a11y.Focused)
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "session-search-"+appearance+".png"))
 		}
 		win.Press("Escape")
@@ -151,7 +151,7 @@ func TestE2EAttentionHooksAndCommands(t *testing.T) {
 		win.Find(a11y.RoleButton, "新建会话选项").Click()
 		win.Find(a11y.RoleMenuItem, "自定义命令…").Click()
 		win.Find(a11y.RoleTextbox, "自定义命令").WaitState(a11y.Focused)
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "phase3-custom-create-"+appearance+".png"))
 		}
 		win.Press("Escape")

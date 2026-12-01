@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {

@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 type Adapter struct{}
@@ -91,7 +91,7 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 	}()
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err = r.call(setup, "initialize", map[string]any{"clientInfo": map[string]string{"name": "ohssh", "title": "ohssh", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}, nil); err == nil {
+	if err = r.call(setup, "initialize", map[string]any{"clientInfo": map[string]string{"name": "ohtty", "title": "ohtty", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}, nil); err == nil {
 		err = r.process.Write(map[string]any{"method": "initialized"})
 	}
 	var state threadResult
@@ -101,6 +101,7 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 		if request.ResumeExact != "" {
 			method = "thread/resume"
 			params["threadId"] = request.ResumeExact
+			params["excludeTurns"] = false
 		}
 		err = r.call(setup, method, params, &state)
 	}
@@ -269,7 +270,7 @@ func (r *run) Fork(ctx context.Context) (string, error) {
 func decode(frame message) agent.ChatEvent {
 	var params struct {
 		TurnID, ItemID, Delta, Command, Reason string
-		Summary, Message                       string
+		Summary, Message, Details              string
 		Turn                                   struct {
 			ID, Status string
 			Error      *struct{ Message string }
@@ -288,7 +289,7 @@ func decode(frame message) agent.ChatEvent {
 	switch frame.Method {
 	case "configWarning", "deprecationNotice":
 		if params.Summary != "" {
-			event.Kind, event.Text = "notice", params.Summary
+			event.Kind, event.Text, event.Detail = "notice", params.Summary, params.Details
 		}
 	case "warning":
 		if params.Message != "" {

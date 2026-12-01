@@ -1,9 +1,9 @@
 [[ -r ~/.bashrc ]] && source ~/.bashrc
-_ohssh_running=0
-_ohssh_ready=0
-_ohssh_prompt_command=$(declare -p PROMPT_COMMAND 2>/dev/null)
-_ohssh_debug_trap=$(trap -p DEBUG)
-_ohssh_osc7() {
+_ohtty_running=0
+_ohtty_ready=0
+_ohtty_prompt_command=$(declare -p PROMPT_COMMAND 2>/dev/null)
+_ohtty_debug_trap=$(trap -p DEBUG)
+_ohtty_osc7() {
   local LC_ALL=C p=$PWD ch encoded= i
   for ((i=0; i<${#p}; i++)); do
     ch=${p:i:1}
@@ -12,21 +12,21 @@ _ohssh_osc7() {
   done
   printf '\033]7;file://%s\007' "$encoded"
 }
-_ohssh_prompt() {
+_ohtty_prompt() {
   local code=$?
-  _ohssh_ready=0
-  if [[ $_ohssh_running == 1 ]]; then printf '\033]133;D;%d\007' "$code"; fi
-  _ohssh_running=0
-  _ohssh_osc7
+  _ohtty_ready=0
+  if [[ $_ohtty_running == 1 ]]; then printf '\033]133;D;%d\007' "$code"; fi
+  _ohtty_running=0
+  _ohtty_osc7
   printf '\033]133;A\007'
   return "$code"
 }
-_ohssh_prompt_end() { _ohssh_ready=1; }
-_ohssh_debug() {
-  [[ $_ohssh_ready == 1 ]] || return 0
-  case "$1" in _ohssh_*) return 0 ;; esac
-  _ohssh_ready=0
-  _ohssh_running=1
+_ohtty_prompt_end() { _ohtty_ready=1; }
+_ohtty_debug() {
+  [[ $_ohtty_ready == 1 ]] || return 0
+  case "$1" in _ohtty_*) return 0 ;; esac
+  _ohtty_ready=0
+  _ohtty_running=1
   local line=$1
   line=${line//\\/\\\\}
   line=${line//;/\\x3b}
@@ -34,26 +34,26 @@ _ohssh_debug() {
   line=${line//$'\a'/\\x07}
   printf '\033]633;E;%s\007\033]133;C\007' "$line"
 }
-if [[ $_ohssh_prompt_command == 'declare -a '* ]]; then
-  PROMPT_COMMAND=(_ohssh_prompt "${PROMPT_COMMAND[@]}" _ohssh_prompt_end)
+if [[ $_ohtty_prompt_command == 'declare -a '* ]]; then
+  PROMPT_COMMAND=(_ohtty_prompt "${PROMPT_COMMAND[@]}" _ohtty_prompt_end)
 else
-  PROMPT_COMMAND="_ohssh_prompt; ${PROMPT_COMMAND:+$PROMPT_COMMAND; }_ohssh_prompt_end"
+  PROMPT_COMMAND="_ohtty_prompt; ${PROMPT_COMMAND:+$PROMPT_COMMAND; }_ohtty_prompt_end"
 fi
 PS1="${PS1}"'\[\e]133;B\a\]'
-if [[ -n $OHSSH_RECOVERY_COMMAND ]]; then
-  _ohssh_recovery_line=$OHSSH_RECOVERY_COMMAND
-  unset OHSSH_RECOVERY_COMMAND
-  _ohssh_restore_line() {
-    READLINE_LINE=$_ohssh_recovery_line
+if [[ -n ${OHTTY_RECOVERY_COMMAND-${OHSSH_RECOVERY_COMMAND-}} ]]; then
+  _ohtty_recovery_line=${OHTTY_RECOVERY_COMMAND-${OHSSH_RECOVERY_COMMAND-}}
+  unset OHTTY_RECOVERY_COMMAND OHSSH_RECOVERY_COMMAND
+  _ohtty_restore_line() {
+    READLINE_LINE=$_ohtty_recovery_line
     READLINE_POINT=${#READLINE_LINE}
-    unset _ohssh_recovery_line
+    unset _ohtty_recovery_line
   }
-  bind -x '"\e[99~": _ohssh_restore_line'
+  bind -x '"\e[99~": _ohtty_restore_line'
 fi
-if [[ -n $_ohssh_debug_trap ]]; then
-  _ohssh_debug_trap=${_ohssh_debug_trap% DEBUG}
-  eval "set -- ${_ohssh_debug_trap#trap -- }"
-  trap '_ohssh_debug "$BASH_COMMAND"; '"$1" DEBUG
+if [[ -n $_ohtty_debug_trap ]]; then
+  _ohtty_debug_trap=${_ohtty_debug_trap% DEBUG}
+  eval "set -- ${_ohtty_debug_trap#trap -- }"
+  trap '_ohtty_debug "$BASH_COMMAND"; '"$1" DEBUG
 else
-  trap '_ohssh_debug "$BASH_COMMAND"' DEBUG
+  trap '_ohtty_debug "$BASH_COMMAND"' DEBUG
 fi

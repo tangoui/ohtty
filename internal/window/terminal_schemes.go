@@ -39,14 +39,28 @@ func (p terminalAppearance) scheme(dark bool) terminalScheme {
 	if dark {
 		id, fallback = p.DarkID, builtinTerminalSchemes[1]
 	}
+	if scheme, ok := p.findScheme(id); ok {
+		return scheme
+	}
+	return fallback
+}
+
+func (p terminalAppearance) findScheme(id string) (terminalScheme, bool) {
+	// Window and host configurations may still reference the old builtin IDs.
+	switch id {
+	case "ohssh-light":
+		id = builtinTerminalSchemes[0].ID
+	case "ohssh-dark":
+		id = builtinTerminalSchemes[1].ID
+	}
 	for _, schemes := range [][]terminalScheme{builtinTerminalSchemes, p.Custom} {
 		for _, scheme := range schemes {
 			if id == scheme.ID && scheme.valid() {
-				return scheme
+				return scheme, true
 			}
 		}
 	}
-	return fallback
+	return terminalScheme{}, false
 }
 
 func (p terminalAppearance) effectiveScheme(dark bool) terminal.Scheme {

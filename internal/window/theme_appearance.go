@@ -48,6 +48,9 @@ func (w *Window) setTerminalAppearance(prefs terminalAppearance, themeChanged bo
 		return
 	}
 	w.manager.sidebar.TerminalAppearance = prefs
+	for _, window := range w.manager.windows {
+		window.paletteSync.client = nil
+	}
 	w.manager.scheduleSidebarWrite()
 	w.manager.refreshAppearance(themeChanged)
 }

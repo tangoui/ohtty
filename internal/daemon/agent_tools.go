@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
 )
 
@@ -25,6 +25,37 @@ type toolPreview struct {
 	session, directory string
 	tab                string
 	expires            time.Time
+}
+
+func (d *Daemon) setAgentDefault(request ipc.Control) ipc.Result {
+	if _, ok := agent.Lookup(request.AgentName); !ok {
+		return fail(ipc.ErrProtocol)
+	}
+	host := "local"
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if request.TabID != "" {
+		session := d.state.Session(request.SessionID)
+		if session == nil {
+			return fail(errors.New("会话已关闭"))
+		}
+		tab := session.Tab(request.TabID)
+		if tab == nil || tab.Kind != model.SSHTab || tab.HostID == "" {
+			return fail(errors.New("请选择 SSH 主机的终端标签页"))
+		}
+		host = tab.HostID
+	}
+	next := d.state.Clone()
+	if next.Settings.AgentChoices == nil {
+		next.Settings.AgentChoices = make(map[string]model.AgentLaunchChoice)
+	}
+	if next.Settings.AgentChoices[host].AgentID != request.AgentName {
+		next.Settings.AgentChoices[host] = model.AgentLaunchChoice{AgentID: request.AgentName, Surface: "terminal"}
+		if err := d.save(next); err != nil {
+			return fail(err)
+		}
+	}
+	return ipc.Result{State: new(d.state.Clone())}
 }
 
 func (d *Daemon) previewTool(request ipc.Control) ipc.Result {
@@ -151,6 +182,27 @@ func (d *Daemon) existingToolLocked(id string) (ipc.Result, bool) {
 	return ipc.Result{}, false
 }
 
+func (d *Daemon) toolInstallerBusyLocked(plan agent.ToolPlan) (ipc.Result, bool) {
+	busy := false
+	for _, session := range d.state.Sessions {
+		for _, tab := range session.Tabs {
+			if tab.HostID != plan.HostID {
+				continue
+			}
+			for _, pane := range tab.Panes {
+				if pane.Status != model.Running || pane.Command.Kind != model.ToolOperation {
+					continue
+				}
+				if pane.Command.AgentName == plan.Request.AgentID {
+					return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}, true
+				}
+				busy = busy || pane.Command.Installer == "" || pane.Command.Installer == plan.InstallerGroup()
+			}
+		}
+	}
+	return ipc.Result{ToolQueued: busy, State: new(d.state.Clone())}, busy
+}
+
 func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 	id := request.ToolPlanID
 	if id == "" {
@@ -198,14 +250,10 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 		return fail(errors.New("后台服务正在退出"))
 	default:
 	}
-	next := d.state.Clone()
-	for _, existing := range next.Sessions {
-		for _, pane := range existing.AllPanes() {
-			if pane.Status == model.Running && pane.Command.Kind == model.ToolOperation && pane.Command.AgentName == plan.Request.AgentID {
-				return fail(errors.New("此工具已有正在运行的操作"))
-			}
-		}
+	if result, busy := d.toolInstallerBusyLocked(plan); busy {
+		return result
 	}
+	next := d.state.Clone()
 	session := next.Session(preview.session)
 	if session == nil {
 		if preview.session != "" {
@@ -219,7 +267,7 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 	if err != nil {
 		return fail(err)
 	}
-	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: id}
+	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: id, Installer: plan.InstallerGroup()}
 	options := pty.Options{Path: plan.Executable, Args: append([]string{plan.Executable}, plan.Args...), Dir: directory, Cols: 80, Rows: 24}
 	options.Env = append(os.Environ(), "PATH="+plan.SearchPath)
 	if len(request.ToolCleanup) > 0 {
@@ -238,7 +286,7 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	delete(d.toolPreviews, id)
-	_, term, err := d.startPreparedPane(session.ID, command, pane.ID, "", session.Name, false, "", options, plan.Title)
+	_, term, err := d.startPreparedPane(session.ID, command, pane.ID, "", session.Name, false, "", options, plan.Title, nil)
 	if err != nil {
 		state := d.state.Clone()
 		failed := state.Session(session.ID).Pane(pane.ID)

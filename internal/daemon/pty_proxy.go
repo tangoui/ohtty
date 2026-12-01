@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 const hostDisconnected = -1024

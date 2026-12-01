@@ -9,7 +9,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func Prepare(p Profile) error { return os.MkdirAll(p.Root, 0700) }
+func Prepare(p Profile) error {
+	if err := checkProfileCreation(p); err != nil {
+		return err
+	}
+	return os.MkdirAll(p.Root, 0700)
+}
 
 func pipe(p Profile) (string, string, error) {
 	token, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -17,7 +22,11 @@ func pipe(p Profile) (string, string, error) {
 		return "", "", err
 	}
 	sid := token.User.Sid.String()
-	return "\\\\.\\pipe\\ohssh-" + sid + "-" + p.Scope, "D:P(A;;GA;;;" + sid + ")", nil
+	brand := "ohtty"
+	if p.legacyPipe {
+		brand = "ohssh"
+	}
+	return "\\\\.\\pipe\\" + brand + "-" + sid + "-" + p.Scope, "D:P(A;;GA;;;" + sid + ")", nil
 }
 
 func Listen(p Profile) (net.Listener, error) {

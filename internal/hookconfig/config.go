@@ -140,7 +140,7 @@ func write(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".ohssh-*.tmp")
+	file, err := os.CreateTemp(filepath.Dir(path), ".ohtty-*.tmp")
 	if err != nil {
 		return err
 	}

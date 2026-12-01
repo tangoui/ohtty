@@ -21,6 +21,9 @@ func socketPath(p Profile) string {
 }
 
 func Prepare(p Profile) error {
+	if err := checkProfileCreation(p); err != nil {
+		return err
+	}
 	if err := os.Mkdir(p.Root, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -49,7 +52,7 @@ func checkSocket(path string) error {
 		return err
 	}
 	if info.Mode()&os.ModeSocket == 0 || !owned(info) {
-		return fmt.Errorf("%s is not an ohssh socket", path)
+		return fmt.Errorf("%s is not an ohtty socket", path)
 	}
 	return nil
 }

@@ -6,10 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -49,7 +50,13 @@ printf '#!/bin/sh\necho 1.0.0\n' > "$dir/openclaude"
 		t.Fatal(err)
 	}
 	login := filepath.Join(bin, "zsh")
-	if err := os.WriteFile(login, []byte("#!/bin/sh\nexec /bin/zsh -f \"$@\"\n"), 0700); err != nil {
+	const loginFixture = `#!/bin/sh
+if [ "$1" = "-l" ] && [ "${2:-}" = "-c" ]; then
+  while [ ! -f "${0%/*}/login-ready" ]; do /bin/sleep 0.1; done
+fi
+exec /bin/zsh -f "$@"
+`
+	if err := os.WriteFile(login, []byte(loginFixture), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SHELL", login)
@@ -67,20 +74,32 @@ printf '#!/bin/sh\necho 1.0.0\n' > "$dir/openclaude"
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", appearance)
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.Find(a11y.RoleTab, "codex · "+filepath.Base(directory)).Wait()
 	open := func() {
-		win.Press("CmdOrCtrl+T")
+		win.Find(a11y.RoleButton, "新建标签页选项").Click()
 		win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
 	}
 	capture := func(state string) {
-		if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t26-picker-"+state+"-"+appearance+".png"))
 		}
 	}
 	open()
 	panel := win.Find(a11y.RoleDialog, "新建标签页")
 	search := win.Find(a11y.RoleTextbox, "搜索 AI 工具")
+	win.Find(a11y.RoleText, "检测中").Wait()
+	if placeholders := win.Find(a11y.RoleStatus, "Agent 检测占位").Count(); placeholders != 3 {
+		t.Fatalf("loading placeholders = %d", placeholders)
+	}
+	if os.Getenv("OHTTY_EVIDENCE") != "" {
+		// Capture the loading state after the modal's opening transition.
+		time.Sleep(220 * time.Millisecond)
+	}
+	capture("loading")
+	if err := os.WriteFile(filepath.Join(bin, "login-ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	recent := win.Find(a11y.RoleButton, "Codex")
 	recent.WaitState(a11y.Selected)
 	collapsed := win.FindContains(a11y.RoleButton, "未安装 ")
@@ -92,6 +111,7 @@ printf '#!/bin/sh\necho 1.0.0\n' > "$dir/openclaude"
 		t.Fatal("missing agent appeared in the default list")
 	}
 	capture("default")
+	originalTop := panel.Bounds().Y
 	win.Type("co")
 	collapsed.WaitGone()
 	recent.WaitState(a11y.Selected)
@@ -105,7 +125,10 @@ printf '#!/bin/sh\necho 1.0.0\n' > "$dir/openclaude"
 	open()
 	win.Type("openclaude")
 	win.Find(a11y.RoleButton, "OpenClaude").WaitState(a11y.Selected)
-	win.FindContains(a11y.RoleParagraph, "@twigpine/openclaude").Wait()
+	win.Find(a11y.RoleParagraph, "npm install -g @twigpine/openclaude").Wait()
+	if top := panel.Bounds().Y; math.Abs(float64(top-originalTop)) > 2 || math.Abs(float64(top-70)) > 3 {
+		t.Fatalf("picker moved vertically, default=%v, filtered=%v", originalTop, top)
+	}
 	capture("missing")
 	win.Press("Enter")
 	win.Find(a11y.RoleTab, "安装 OpenClaude").Wait()
@@ -120,5 +143,9 @@ printf '#!/bin/sh\necho 1.0.0\n' > "$dir/openclaude"
 	win.Press("Enter")
 	panel.WaitGone()
 	win.Find(a11y.RoleTab, "codex · "+filepath.Base(directory)+" 2").WaitState(a11y.Selected)
+	win.Find(a11y.RoleButton, "新建标签页").Click()
+	win.Find(a11y.RoleTab, "codex · "+filepath.Base(directory)+" 3").WaitState(a11y.Selected)
+	win.Press("CmdOrCtrl+T")
+	win.Find(a11y.RoleTab, "codex · "+filepath.Base(directory)+" 4").WaitState(a11y.Selected)
 	app.Quit()
 }

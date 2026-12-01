@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/hookconfig"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/hookconfig"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/layout"
 )
@@ -72,7 +72,7 @@ func (w *Window) hookPreviewDialog(c *ui.Context) {
 	preview.Body(func() {
 		ui.Column(c, func() {
 			if w.hookRisk {
-				ui.Text(c, "Codex 将通过 ohssh 转发给现有通知命令。移动或移除 ohssh 后，原命令也会收不到通知。").Color(c.Theme.Warning.Text)
+				ui.Text(c, "Codex 将通过 ohtty 转发给现有通知命令。移动或移除 ohtty 后，原命令也会收不到通知。").Color(c.Theme.Warning.Text)
 			}
 			ui.Scroll(c, func() { ui.Text(c, w.hookDiff) }, layout.H(340), layout.Fill())
 		}, layout.Gap(8))
@@ -116,11 +116,11 @@ func (w *Window) checkHookHealth() {
 				lines = append(lines, "Codex 的 notify 已被其他设置改写。")
 			}
 			if health.Target == "" {
-				lines = append(lines, "未找到 ohssh 的 Codex 通知入口。")
+				lines = append(lines, "未找到 ohtty 的 Codex 通知入口。")
 			} else if health.TargetExecutable {
-				lines = append(lines, "ohssh 通知入口可执行。")
+				lines = append(lines, "ohtty 通知入口可执行。")
 			} else {
-				lines = append(lines, "ohssh 通知入口缺失或不可执行："+health.Target)
+				lines = append(lines, "ohtty 通知入口缺失或不可执行："+health.Target)
 			}
 			if health.Chain {
 				if health.OriginalExecutable {

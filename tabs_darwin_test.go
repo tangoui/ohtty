@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -23,7 +23,7 @@ func TestE2EProjectGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", root, "--appearance", "light")
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.Find(a11y.RoleButton, "分组 Workspace").Wait()
 	win.Find(a11y.RoleButton, "新建会话选项").Click()
 	win.Find(a11y.RoleMenuItem, "新建分组…").Click()
@@ -49,7 +49,7 @@ func TestE2EProjectGroups(t *testing.T) {
 	to = group.Bounds()
 	win.RightClick(float32(to.X+24), float32(to.Y+to.H/2))
 	win.Find(a11y.RoleMenuItem, "重命名分组").Wait()
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		win.SaveScreenshot(filepath.Join(evidence, "project-group-menu.png"))
 	}
 	win.Find(a11y.RoleMenuItem, "重命名分组").Click()

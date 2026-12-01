@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func (repo gitRepository) commits(ctx context.Context, limit int) ([]ipc.GitCommit, error) {

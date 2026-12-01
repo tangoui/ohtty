@@ -11,13 +11,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/shellintegration"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/shellintegration"
 	"github.com/tangoui/tango/sys/pty"
 )
 
@@ -35,7 +36,7 @@ func (d *Daemon) create(r ipc.Control) (model.Session, *terminal, error) {
 		name = filepath.Base(dir)
 	}
 	sessionID := rand.Text()
-	pane, terminal, err := d.newPane(sessionID, dir, r.Command, "", "")
+	pane, terminal, err := d.newPane(sessionID, dir, r.Command, "", "", r.TerminalPalette)
 	if err != nil {
 		return model.Session{}, nil, err
 	}
@@ -60,19 +61,23 @@ func sessionDirectory(path string) (string, error) {
 	return dir, nil
 }
 
-func (d *Daemon) newPane(sessionID, dir string, command model.Command, id, agentID string) (model.Pane, *terminal, error) {
-	return d.startPane(sessionID, dir, command, id, agentID, "", false, "")
+func (d *Daemon) newPane(sessionID, dir string, command model.Command, id, agentID string, palette *ipc.TerminalPalette) (model.Pane, *terminal, error) {
+	return d.startPane(sessionID, dir, command, id, agentID, "", false, "", palette)
 }
 
-func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, agentID, sessionName string, restore bool, pending string) (model.Pane, *terminal, error) {
+func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, agentID, sessionName string, restore bool, pending string, palette ...*ipc.TerminalPalette) (model.Pane, *terminal, error) {
 	options, title, err := commandOptionsWithPath(dir, command, d.state.Settings.AgentPaths[command.AgentName])
 	if err != nil {
 		return model.Pane{}, nil, err
 	}
-	return d.startPreparedPane(sessionID, command, id, agentID, sessionName, restore, pending, options, title)
+	var colors *ipc.TerminalPalette
+	if len(palette) != 0 {
+		colors = palette[0]
+	}
+	return d.startPreparedPane(sessionID, command, id, agentID, sessionName, restore, pending, options, title, colors)
 }
 
-func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, agentID, sessionName string, restore bool, pending string, options pty.Options, title string, writerLock ...string) (model.Pane, *terminal, error) {
+func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, agentID, sessionName string, restore bool, pending string, options pty.Options, title string, palette *ipc.TerminalPalette, writerLock ...string) (model.Pane, *terminal, error) {
 	dir := options.Dir
 	if id == "" {
 		id = rand.Text()
@@ -81,16 +86,21 @@ func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, 
 	if options.Env == nil {
 		options.Env = os.Environ()
 	}
+	options.Env = withTerminalColorEnv(options.Env, palette)
 	options.Env = append(options.Env,
-		"OHSSH_SESSION_ID="+sessionID, "OHSSH_PANE_ID="+id,
-		"OHSSH_IPC_ENDPOINT="+d.store.Directory(), "OHSSH_PANE_INSTANCE="+instance)
+		"OHTTY_SESSION_ID="+sessionID, "OHTTY_PANE_ID="+id,
+		"OHTTY_IPC_ENDPOINT="+d.store.Directory(), "OHTTY_PANE_INSTANCE="+instance)
 	if command.Kind == model.Shell {
 		if err := shellintegration.Prepare(d.store.Directory(), &options); err != nil {
 			return model.Pane{}, nil, err
 		}
 		if pending != "" {
-			options.Env = append(options.Env, "OHSSH_RECOVERY_COMMAND="+pending)
+			options.Env = append(options.Env, "OHTTY_RECOVERY_COMMAND="+pending)
 		}
+	}
+	provider := command.AgentKind()
+	if command.Kind == model.Custom {
+		provider = commandAgent(command.Text)
 	}
 	if validAgentID(agentID) {
 		switch command.AgentKind() {
@@ -106,9 +116,17 @@ func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, 
 		case model.Codex:
 			options.Args = append(options.Args, "resume", "--last")
 		}
+	} else if provider == model.Claude && command.Kind != model.Custom {
+		agentID = newClaudeSessionID()
+		options.Args = append(options.Args, "--session-id", agentID)
 	}
-	pane := model.Pane{ID: id, Command: command, Status: model.Running, LastCommand: title, AgentID: agentID, CurrentDir: dir, LastActivity: time.Now()}
-	if provider := command.AgentKind(); provider == model.Claude || provider == model.Codex {
+	if d.hosted && provider == model.Codex && command.Kind != model.Custom && codexNoDaemonSupported(options) {
+		options.Args = append(options.Args, "--no-daemon")
+	}
+	now := time.Now()
+	pane := model.Pane{ID: id, Command: command, Status: model.Running, LastCommand: title, AgentID: agentID, CurrentDir: dir, LastActivity: now}
+	if provider == model.Claude || provider == model.Codex {
+		pane.Agent, pane.AgentStartedAt, pane.AgentDirectory = provider, now, dir
 		pane.AgentProfile, _ = chatIdentity(agent.ID(provider))
 	}
 	if d.hosted {
@@ -119,7 +137,7 @@ func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, 
 				sessionName = filepath.Base(dir)
 			}
 		}
-		config := hostConfig{Session: sessionID, Instance: instance, Token: rand.Text() + rand.Text(), Options: options, RestoreHistory: restore}
+		config := hostConfig{Session: sessionID, Instance: instance, Token: rand.Text() + rand.Text(), Options: options, RestoreHistory: restore, TerminalPalette: palette}
 		if len(writerLock) > 0 {
 			config.WriterLock = writerLock[0]
 		}
@@ -139,12 +157,50 @@ func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, 
 		return model.Pane{}, nil, fmt.Errorf("start %s: %w", title, err)
 	}
 	term := newTerminal(process, d.handleTerminalEvents)
+	setTerminalPalette(term, palette)
 	term.paneID, term.sessionID, term.instance, term.cwd = id, sessionID, instance, dir
 	term.agentKind = command.AgentKind()
 	if command.Kind == model.Custom {
 		term.agentKind = commandAgent(command.Text)
 	}
 	return pane, term, nil
+}
+
+var codexNoDaemonCache sync.Map
+
+func codexNoDaemonSupported(options pty.Options) bool {
+	info, err := os.Stat(options.Path)
+	if err != nil {
+		return false
+	}
+	type executableIdentity struct {
+		path    string
+		size    int64
+		changed time.Time
+	}
+	key := executableIdentity{options.Path, info.Size(), info.ModTime()}
+	if cached, ok := codexNoDaemonCache.Load(key); ok {
+		return cached.(bool)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, options.Path, "--help")
+	cmd.Env = options.Env
+	cmd.WaitDelay = time.Second
+	output, err := cmd.Output()
+	supported := err == nil && strings.Contains(string(output), "--no-daemon")
+	if err == nil {
+		codexNoDaemonCache.Store(key, supported)
+	}
+	return supported
+}
+
+func newClaudeSessionID() string {
+	var value [16]byte
+	rand.Read(value[:])
+	value[6] = value[6]&0x0f | 0x40
+	value[8] = value[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", value[:4], value[4:6], value[6:8], value[8:10], value[10:])
 }
 
 func validAgentID(id string) bool {

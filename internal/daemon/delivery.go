@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 type Notifier interface {

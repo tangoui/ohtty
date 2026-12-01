@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 type ConversationKey struct {
@@ -52,6 +52,17 @@ func ChatTitle(message string) string {
 		return string(runes[:16]) + "…"
 	}
 	return string(runes)
+}
+
+func ChatHistoryTitle(events []agent.ChatEvent) string {
+	for _, event := range events {
+		if event.Role == "user" && (event.Kind == "user" || event.Kind == "message" || event.Kind == "history-message") {
+			if title := ChatTitle(event.Text); title != "" {
+				return title
+			}
+		}
+	}
+	return ""
 }
 
 func (s State) validateConversations() error {

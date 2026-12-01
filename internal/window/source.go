@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 // paneSource owns IPC attachments for one view. It can reconnect without

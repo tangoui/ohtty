@@ -12,13 +12,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
 )
 
 func chatIdentity(id agent.ID) (string, error) {
+	path, err := chatProviderRoot(id)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(path))), nil
+}
+
+func chatProviderRoot(id agent.ID) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -40,7 +48,7 @@ func chatIdentity(id agent.ID) (string, error) {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(path))), nil
+	return path, nil
 }
 
 func (d *Daemon) chatCommand(id agent.ID, cwd, native string, trusted bool) (agent.StartRequest, error) {
@@ -71,7 +79,7 @@ func (d *Daemon) chatCommand(id agent.ID, cwd, native string, trusted bool) (age
 
 func (d *Daemon) createChat(request ipc.Control) ipc.Result {
 	if !d.hosted {
-		return fail(errors.New("chat needs a persistent ohssh daemon"))
+		return fail(errors.New("chat needs a persistent ohtty daemon"))
 	}
 	d.mu.Lock()
 	current := d.state.Session(request.SessionID)
@@ -95,15 +103,22 @@ func (d *Daemon) createChat(request ipc.Control) ipc.Result {
 	if err != nil {
 		return fail(err)
 	}
-	command, err := d.chatCommand(request.Chat.AgentID, cwd, "", request.Chat.Trusted)
-	if err != nil {
-		return fail(err)
-	}
-	if request.Chat.AgentID == "claude" && !request.Chat.Trusted {
+	waitForTrust := request.Chat.AgentID == "claude" && !request.Chat.Trusted
+	if waitForTrust && !request.Chat.DeferTrust {
 		return fail(errors.New("confirm the workspace before opening Claude chat"))
 	}
+	if len(request.Chat.Text)+len(request.Chat.Context) > 64<<10 {
+		return fail(errors.New("草稿超过 64 KiB"))
+	}
+	var command agent.StartRequest
+	if !waitForTrust {
+		command, err = d.chatCommand(request.Chat.AgentID, cwd, "", request.Chat.Trusted)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	key := model.ConversationKey{AgentID: request.Chat.AgentID, HostID: "local", ProfileID: profileID}
-	result := d.openChat(request.SessionID, cwd, key, command, "")
+	result := d.openChat(request.SessionID, cwd, key, command, "", request.Chat)
 	if result.Error == "" && request.RememberAgent && result.ChatHost != nil && result.ChatHost.HostPID != 0 {
 		d.mu.Lock()
 		next := d.state.Clone()
@@ -118,9 +133,9 @@ func (d *Daemon) createChat(request ipc.Control) ipc.Result {
 	return result
 }
 
-func (d *Daemon) openChat(sessionID, cwd string, key model.ConversationKey, command agent.StartRequest, parent string) ipc.Result {
+func (d *Daemon) openChat(sessionID, cwd string, key model.ConversationKey, command agent.StartRequest, parent string, draft ipc.ChatRequest) ipc.Result {
 	id, instance, tabID := rand.Text(), rand.Text(), rand.Text()
-	conversation := model.Conversation{ID: id, CWD: cwd, Key: key, ParentID: parent, Trusted: command.Trusted,
+	conversation := model.Conversation{ID: id, CWD: cwd, Key: key, ParentID: parent, Trusted: command.Trusted, Draft: draft.Text, DraftContext: draft.Context,
 		Owner: model.ConversationOwner{Surface: "chat", Instance: instance, Generation: 1}}
 	d.mu.Lock()
 	next := d.state.Clone()
@@ -149,6 +164,9 @@ func (d *Daemon) openChat(sessionID, cwd string, key model.ConversationKey, comm
 	d.mu.Unlock()
 	if err != nil {
 		return fail(err)
+	}
+	if command.Instance.Path == "" {
+		return ipc.Result{SessionID: sessionID, TabID: tabID, State: new(d.State())}
 	}
 	config := chatHostConfig{ConversationID: id, Instance: instance, Generation: 1, Token: rand.Text(), Start: command, Key: key}
 	snapshot, err := launchChatHost(d.profile, config)

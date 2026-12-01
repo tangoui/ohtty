@@ -5,11 +5,11 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
-func (d *Daemon) duplicateTab(session *model.Session, original *model.Tab) (model.Tab, []*terminal, error) {
+func (d *Daemon) duplicateTab(session *model.Session, original *model.Tab, palette *ipc.TerminalPalette) (model.Tab, []*terminal, error) {
 	tab := model.Tab{ID: rand.Text(), Name: original.Name, Kind: original.Kind, Directory: original.Directory}
 	if original.Kind == model.SSHTab {
 		return model.Tab{}, nil, errors.New("通过连接 SSH 主机打开新标签")
@@ -30,7 +30,7 @@ func (d *Daemon) duplicateTab(session *model.Session, original *model.Tab) (mode
 		if filepath.IsAbs(old.CurrentDir) && !old.CurrentDirRemote {
 			dir = old.CurrentDir
 		}
-		pane, term, err := d.newPane(session.ID, dir, old.Command, rand.Text(), "")
+		pane, term, err := d.newPane(session.ID, dir, old.Command, rand.Text(), "", palette)
 		if err != nil {
 			return model.Tab{}, terms, err
 		}

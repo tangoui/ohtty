@@ -19,7 +19,7 @@ macOS Apple silicon 上使用短路径的隔离 profile、真实 PTY 和两个�
 | 1 | 9.48 MiB | 9.48 MiB | 0.1% | 0.1% |
 | 20 | 347.56 MiB | 17.38 MiB | 0.1% | 0.2% |
 
-活动监视器中进程 executable 名称为 `ohssh`。命令行可见 `ohssh pty-host` 和会话名，启动参数通过私有进程管道传递。
+活动监视器中进程 executable 名称为 `ohtty`。命令行可见 `ohtty pty-host` 和会话名，启动参数通过私有进程管道传递。
 
 默认自动恢复登录 Shell 和 Agent，其余命令预填到提示符。全部自动模式会重跑可识别的开发命令，排除列表和复合命令仍需按回车。询问模式会将 Agent 续接命令也留在提示符。Zsh 的预填已实测。Bash 和 Fish 的接线通过构建，待使用各自 Shell 的实机复验。
 
@@ -27,7 +27,7 @@ macOS Apple silicon 上使用短路径的隔离 profile、真实 PTY 和两个�
 
 ## 首次迁移
 
-用新包的 `ohssh export-terminal-history` 连接仍运行的旧 daemon。测试 profile 用 `--data-dir` 指定。导出时保持旧 daemon 运行，直到工具报告已导出分屏数。切换后已有分屏会按历史快照和会话状态恢复。第一次迁移会重建旧 daemon 持有的进程。
+用新包的 `ohtty export-terminal-history` 连接仍运行的旧 daemon。测试 profile 用 `--data-dir` 指定。导出时保持旧 daemon 运行，直到工具报告已导出分屏数。切换后已有分屏会按历史快照和会话状态恢复。第一次迁移会重建旧 daemon 持有的进程。
 
 ## 验证范围
 

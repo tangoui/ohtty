@@ -3,10 +3,10 @@ package ipc
 import (
 	"encoding/json"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/ssh/auth"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/ssh/auth"
 )
 
 type Grid struct {
@@ -33,6 +33,7 @@ type HookReport struct {
 }
 
 type Control struct {
+	TerminalPalette *TerminalPalette `json:",omitempty"`
 	ForwardRule     model.SSHForward `json:",omitzero"`
 	RemoteTool      RemoteTool       `json:",omitzero"`
 	SSHImport       []model.SSHHost  `json:",omitempty"`
@@ -75,26 +76,29 @@ type Control struct {
 }
 
 type Result struct {
-	RemoteOutput *RemoteOutput         `json:",omitempty"`
-	Transfers    []FileTransfer        `json:",omitempty"`
-	ForwardRules []model.SSHForward    `json:",omitempty"`
-	SSHKnown     []auth.KnownHostEntry `json:",omitempty"`
-	SSH          *model.SSHStatus      `json:",omitempty"`
-	SSHHosts     []model.SSHHost       `json:",omitempty"`
-	SSHWarnings  []string              `json:",omitempty"`
-	SessionID    string                `json:",omitempty"`
-	PaneID       string                `json:",omitempty"`
-	TabID        string                `json:",omitempty"`
-	State        *model.State          `json:",omitempty"`
-	Error        string                `json:",omitempty"`
-	Code         string                `json:",omitempty"`
-	Attention    *model.Attention      `json:",omitempty"`
-	Inspect      *InspectionResult     `json:",omitempty"`
-	Host         *HostState            `json:",omitempty"`
-	Agents       []agent.Inventory     `json:",omitempty"`
-	ToolPlan     *agent.ToolPlan       `json:",omitempty"`
-	Chat         *ChatResult           `json:",omitempty"`
-	ChatHost     *ChatHostSnapshot     `json:",omitempty"`
+	LegacyPalettePanes []string              `json:",omitempty"`
+	RemoteOutput       *RemoteOutput         `json:",omitempty"`
+	Transfers          []FileTransfer        `json:",omitempty"`
+	ForwardRules       []model.SSHForward    `json:",omitempty"`
+	SSHKnown           []auth.KnownHostEntry `json:",omitempty"`
+	SSH                *model.SSHStatus      `json:",omitempty"`
+	SSHHosts           []model.SSHHost       `json:",omitempty"`
+	SSHWarnings        []string              `json:",omitempty"`
+	SessionID          string                `json:",omitempty"`
+	PaneID             string                `json:",omitempty"`
+	TabID              string                `json:",omitempty"`
+	State              *model.State          `json:",omitempty"`
+	Error              string                `json:",omitempty"`
+	Code               string                `json:",omitempty"`
+	Attention          *model.Attention      `json:",omitempty"`
+	Inspect            *InspectionResult     `json:",omitempty"`
+	Host               *HostState            `json:",omitempty"`
+	Agents             []agent.Inventory     `json:",omitempty"`
+	ToolPlan           *agent.ToolPlan       `json:",omitempty"`
+	Chat               *ChatResult           `json:",omitempty"`
+	ChatHost           *ChatHostSnapshot     `json:",omitempty"`
+	ToolQueued         bool                  `json:",omitempty"`
+	ChatCandidates     []ChatCandidate       `json:",omitempty"`
 }
 
 type HostState struct {

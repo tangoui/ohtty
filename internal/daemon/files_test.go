@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func TestFilePreviewLimitsAndTypes(t *testing.T) {

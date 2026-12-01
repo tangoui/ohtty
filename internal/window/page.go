@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/geom"
@@ -17,6 +17,7 @@ import (
 )
 
 func (w *Window) page(c *ui.Context) {
+	w.syncTerminalPalettes(c.Theme.Dark)
 	if w.settingsOpen {
 		w.settingsWorkspace(c)
 		w.hookPreviewDialog(c)
@@ -35,7 +36,7 @@ func (w *Window) page(c *ui.Context) {
 		ui.SplitterPanel(c).Min(500).Body(func() {
 			ui.Column(c, func() {
 				session := w.tabbar(c)
-				title := "ohssh"
+				title := "ohtty"
 				if session != nil {
 					name, path := w.sessionTitle(*session), homePath(w.home, w.sessionDirectory(*session))
 					title += " · " + inspectLabel(name)
@@ -65,8 +66,6 @@ func (w *Window) page(c *ui.Context) {
 	})
 	w.closeSessionModal(c)
 	w.renderAgentPicker(c)
-	w.terminalHandoffDialog(c)
-	w.renderChatContext(c)
 	w.closeTabsDialog(c)
 	w.closePaneDialog(c)
 	w.daemonQuitDialog(c)
@@ -200,9 +199,14 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 		}
 		multi := multiple && w.view.maximized == ""
 		focused := w.view.pane == pane.ID && multi
+		host := w.state.SSHHost(w.paneSSHHost(pane.ID))
+		production := host != nil && host.Production
 		box := ui.Div(c, layout.Fill(), layout.MinW(0), layout.MinH(0))
-		if multi {
+		if multi || production {
 			border := terminalPaneBorder(c.Theme, focused)
+			if production {
+				border = theme.Hex("#dc2626")
+			}
 			box.Bg(workspaceCard(c.Theme)).Radius(7).Clip().PaintOver(func(list *paint.List, bounds geom.Rect) {
 				list.Stroke(bounds.Inset(geom.All(.5)), geom.Rad(6.5), 1, border)
 			})
@@ -217,6 +221,12 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			header := workspaceCard(c.Theme)
 			if appearance.waiting {
 				header = theme.Lerp(header, appearance.color(c.Theme), .07)
+			}
+			if production && !multi && w.renamePaneID != pane.ID {
+				ui.Row(c, func() {
+					ui.Text(c, "生产").Size(11).Weight(text.Semibold).Color(c.Theme.Error.Text).
+						Layout(layout.PadVH(2, 7))
+				}, layout.H(24), layout.PadVH(0, 10), layout.Middle(), layout.End()).Bg(header)
 			}
 			if multi || w.renamePaneID == pane.ID {
 				ui.Row(c, func() {
@@ -234,6 +244,9 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 						appearance.badge(c)
 					}
 					ui.Row(c, func() {}, layout.Grow(1))
+					if production {
+						ui.Text(c, "生产").Size(11).Weight(text.Semibold).Color(c.Theme.Error.Text)
+					}
 					if headerHovered {
 						w.terminalPaneTools(c, pane.ID, multiple, layout.Gap(1), layout.Middle())
 					}
@@ -242,11 +255,17 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			if tab := session.TabForPane(pane.ID); tab != nil && tab.Kind == model.SSHTab && pane.Status == model.Running {
 				w.paintSSHStatus(c, pane.ID)
 			}
+			if w.showLegacyPaletteNotice(pane) {
+				ui.Row(c, func() {
+					ui.Text(c, "本标签仍使用升级前的终端宿主。新开标签即可应用当前配色。").
+						Size(12).Color(c.Theme.Warning.Text)
+				}, layout.PadVH(4, 10)).Bg(c.Theme.Warning.Bg)
+			}
 			if term := w.terms[pane.ID]; term != nil && pane.Status != model.Interrupted {
 				ui.Column(c, func() {
 					w.renderTerminal(c, pane.ID, term)
 				}, layout.Fill(), layout.Pad(15), layout.MinH(0), layout.MinW(0)).
-					Bg(theme.Hex(w.terminalAppearance().scheme(c.Theme.Dark).Background))
+					Bg(w.terminalViewScheme(c.Theme.Dark, w.paneSSHHost(pane.ID)).Background)
 			} else {
 				w.terminalWithoutStream(c, pane)
 			}

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tangoui/ohssh/internal/ipc"
+	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func searchInspectionFiles(ctx context.Context, root *os.Root, req ipc.InspectionRequest) (ipc.FileSearch, error) {

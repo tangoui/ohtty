@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/store"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 	"github.com/tangoui/tango/sys/pty"
 )
 
@@ -31,7 +31,7 @@ func TestToolOperationConfirmation(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	login := filepath.Join(dir, "login")
-	if err := os.WriteFile(login, []byte("#!/bin/sh\nprintf 'ohssh-login-path=%s\\n' \"$PATH\"\n"), 0700); err != nil {
+	if err := os.WriteFile(login, []byte("#!/bin/sh\nprintf 'ohtty-login-path=%s\\n' \"$PATH\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SHELL", login)

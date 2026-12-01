@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/geom"
@@ -152,7 +152,7 @@ func TestAttentionPreview(t *testing.T) {
 	w.view = selection{session: "work", pane: "agent"}
 	w.activities = map[string]activityState{"agent": activityAnswer, "remote-agent": activityApproval}
 	w.state.Sessions = []model.Session{
-		{ID: "work", Name: "登录页改版", Dir: "/Users/demo/projects/ohssh", Root: &model.Node{
+		{ID: "work", Name: "登录页改版", Dir: "/Users/demo/projects/ohtty", Root: &model.Node{
 			ID: "across", Direction: model.Across, Ratio: .53, First: &model.Node{PaneID: "agent"}, Second: &model.Node{
 				ID: "down", Direction: model.Down, Ratio: .5, First: &model.Node{PaneID: "preview"}, Second: &model.Node{PaneID: "build"},
 			},
@@ -169,7 +169,7 @@ func TestAttentionPreview(t *testing.T) {
 	if _, ok := d.A11yFind(a11y.RoleButton, "需要处理 · 2"); !ok {
 		t.Fatal("missing attention group")
 	}
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		f, err := os.Create(filepath.Join(evidence, "polish-attention.png"))
 		if err != nil {
 			t.Fatal(err)

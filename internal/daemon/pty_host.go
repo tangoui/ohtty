@@ -13,9 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
-	"github.com/tangoui/ohssh/internal/ssh/transport"
+	"github.com/tangoui/ohtty/internal/appenv"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/ssh/transport"
 	"github.com/tangoui/tango/sys/pty"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
@@ -29,6 +30,7 @@ type hostConfig struct {
 	SSHDirectory             string
 	Session, Instance, Token string
 	Options                  pty.Options
+	TerminalPalette          *ipc.TerminalPalette
 	RestoreHistory           bool
 }
 
@@ -108,14 +110,9 @@ func RunPTYHost(args []string, stdin io.Reader) error {
 		connected: make(chan struct{})}
 	host.state.ProcessKey = processKey(pid)
 	host.term = newTerminal(process, host.observe)
-	if filepath.Base(config.Options.Path) == "bash" {
-		for _, value := range config.Options.Env {
-			if strings.HasPrefix(value, "OHSSH_RECOVERY_COMMAND=") {
-				host.prefillBash = true
-			}
-		}
-	}
+	host.prefillBash = filepath.Base(config.Options.Path) == "bash" && appenv.FromList(config.Options.Env, "RECOVERY_COMMAND") != ""
 	host.restore()
+	setTerminalPalette(host.term, config.TerminalPalette)
 	host.credential = hostCredentialPath(endpoint)
 	if err := writeHostJSON(host.credential, hostCredential{config.Session, host.pane, config.Instance, config.Token}); err != nil {
 		host.term.retire()
@@ -290,6 +287,12 @@ func (h *ptyHost) serve(conn net.Conn) {
 			}
 		case "clearTerminal", "resetTerminal":
 			h.term.output(displaySequence(request.Op))
+		case "hostTerminalPalette":
+			if request.TerminalPalette == nil || !request.TerminalPalette.Valid() {
+				operationErr = ipc.ErrProtocol
+			} else {
+				setTerminalPalette(h.term, request.TerminalPalette)
+			}
 		case "hostStop":
 			// The reply confirms that the caller owns this PTY host. Cleanup is
 			// complete when the process and the private credential are gone.

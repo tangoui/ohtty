@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
 	"github.com/tangoui/tango/sys/shell"
 	"github.com/tangoui/tango/ui"
@@ -143,11 +143,11 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 			}
 		}
 	}
-	if !isSSH && pane.AgentID != "" && w.canHandoffChat() {
+	if terminalChatEligible(tab, &pane) && w.canHandoffChat() {
 		items = append(items, ui.MenuItem{Key: "chat-handoff", Label: "在聊天中继续", Icon: lucide.MessageCircle, Shortcut: "⌘⇧J"})
 	}
 	if w.canHandoffChat() {
-		items = append(items, ui.MenuItem{Key: "chat-context", Label: "交给 AI…", Icon: lucide.MessageCircle},
+		items = append(items, ui.MenuItem{Key: "chat-context", Label: "交给 AI", Icon: lucide.MessageCircle},
 			ui.MenuItem{Key: "copy-chat-context", Label: "复制上下文", Icon: lucide.Copy})
 	}
 	ui.ContextMenuAtWith(c, box.ID(), point, items, func(action string) {
@@ -157,13 +157,24 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 		write := func(value string) { w.fileActionError(clipboard.WriteText(w.manager.app, value)) }
 		switch action {
 		case "chat-context", "copy-chat-context":
+			if action == "chat-context" && terminalChatEligible(tab, &pane) && (pane.Status != model.Running || isChatAgentPane(&pane)) {
+				w.confirmTerminalHandoff(id)
+				return
+			}
+			if action == "chat-context" && !isSSH && isChatAgentPane(&pane) {
+				w.problem = "等待终端中的 Agent 提供可续接的对话 ID"
+				w.invalidate()
+				return
+			}
 			source := w.tabTitle(*s, *tab)
 			if text, ok := w.terminalContextQuote(id, source, selected); ok {
 				if action == "copy-chat-context" {
 					write(text)
 				} else {
-					w.openChatContext(source, text)
+					w.openChatContext("", id, directory, "", text)
 				}
+			} else if action == "chat-context" {
+				w.openChatContext("", id, directory, "", "")
 			}
 		case "chat-handoff":
 			w.confirmTerminalHandoff(id)

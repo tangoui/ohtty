@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 type Adapter struct{}

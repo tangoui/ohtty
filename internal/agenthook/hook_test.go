@@ -1,11 +1,12 @@
 package agenthook
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 func TestAgentPayloads(t *testing.T) {
@@ -39,15 +40,33 @@ func TestClaudePostToolClearsOnlyAskUserQuestion(t *testing.T) {
 	}
 }
 
+func TestCodexCompletionWithStructuredTitle(t *testing.T) {
+	for _, tc := range []struct{ message, want string }{
+		{`{"title":"Reply with OK"}`, "Reply with OK"},
+		{`{"result":"OK"}`, ""},
+		{"Done", "Done"},
+	} {
+		encoded := strconv.Quote(tc.message)
+		input := `{"type":"agent-turn-complete","thread-id":"one","last-assistant-message":` + encoded + `}`
+		got, err := Decode("codex", []byte(input))
+		if err != nil || got.Reason != model.Done || got.Summary != tc.want {
+			t.Fatalf("Decode(%q) summary %q, want %q, error %v", tc.message, got.Summary, tc.want, err)
+		}
+	}
+}
+
 func TestMissingOrUnavailableDaemonIsSilent(t *testing.T) {
 	start := time.Now()
-	Run([]string{"claude"}, strings.NewReader("bad"), func(string) string { return "" })
+	Run([]string{"claude"}, strings.NewReader("bad"), func(string) (string, bool) { return "", false })
 	if time.Since(start) > 200*time.Millisecond {
 		t.Fatal("missing environment blocked")
 	}
-	env := map[string]string{"OHSSH_IPC_ENDPOINT": t.TempDir(), "OHSSH_PANE_INSTANCE": "i", "OHSSH_PANE_ID": "p", "OHSSH_SESSION_ID": "s"}
+	env := map[string]string{"OHTTY_IPC_ENDPOINT": t.TempDir(), "OHTTY_PANE_INSTANCE": "i", "OHTTY_PANE_ID": "p", "OHTTY_SESSION_ID": "s"}
 	start = time.Now()
-	Run([]string{"claude"}, strings.NewReader(`{"hook_event_name":"Stop","session_id":"id"}`), func(k string) string { return env[k] })
+	Run([]string{"claude"}, strings.NewReader(`{"hook_event_name":"Stop","session_id":"id"}`), func(k string) (string, bool) {
+		value, ok := env[k]
+		return value, ok
+	})
 	if time.Since(start) > 200*time.Millisecond {
 		t.Fatal("socket failure exceeded 200 ms")
 	}

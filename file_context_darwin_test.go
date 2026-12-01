@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -29,7 +29,7 @@ func TestE2EFileContextWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", appearance)
-			win := ohsshWindow(app)
+			win := ohttyWindow(app)
 			row := func(name string) *automation.Locator { return win.Find(a11y.RoleTreeItem, name) }
 			menu := func(name string) *automation.Locator { return win.Find(a11y.RoleMenuItem, name) }
 			right := func(name string) {
@@ -37,7 +37,7 @@ func TestE2EFileContextWrites(t *testing.T) {
 				win.RightClick(float32(b.X+b.W/2), float32(b.Y+b.H/2))
 			}
 			snap := func(label string) {
-				if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+				if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 					time.Sleep(200 * time.Millisecond) // Capture after the popup's entrance animation.
 					win.SaveScreenshot(filepath.Join(evidence, fmt.Sprintf("%s-%s.png", label, appearance)))
 				}
@@ -102,7 +102,7 @@ func TestE2EFileContextWrites(t *testing.T) {
 			win.Press("Escape")
 			dialog.WaitGone()
 			row("report copy 2.md").Wait()
-			trashName := "ohssh-" + filepath.Base(profile) + ".txt"
+			trashName := "ohtty-" + filepath.Base(profile) + ".txt"
 			trashFrom := filepath.Join(root, "notes", trashName)
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -155,9 +155,9 @@ func TestE2EReadOnlyFileContextMenus(t *testing.T) {
 				t.Fatal(err)
 			}
 			app := automation.Launch(t, ".", "--data-dir", profile, "--appearance", appearance)
-			win := ohsshWindow(app)
+			win := ohttyWindow(app)
 			snap := func(name string) {
-				if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+				if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 					win.SaveScreenshot(filepath.Join(evidence, name+"-"+appearance+".png"))
 				}
 			}

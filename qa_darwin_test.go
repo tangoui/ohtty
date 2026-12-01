@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -18,16 +18,16 @@ func TestE2ETerminalFindAndPaneTitles(t *testing.T) {
 	dir := t.TempDir()
 	var created ipc.Result
 	if err := remote.Call(t.Context(), ipc.Control{Op: "create", Dir: dir, Name: "Search fixture",
-		Command: model.Command{Kind: model.Custom, Text: "clear; printf 'OHSSH-FIND\\nOHSSH-FIND\\n'; exec sleep 60"}}, &created); err != nil {
+		Command: model.Command{Kind: model.Custom, Text: "clear; printf 'OHTTY-FIND\\nOHTTY-FIND\\n'; exec sleep 60"}}, &created); err != nil {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", profile)
-	win := ohsshWindow(app)
-	waitTerminalText(t, win, "OHSSH-FIND")
+	win := ohttyWindow(app)
+	waitTerminalText(t, win, "OHTTY-FIND")
 	win.Press("CmdOrCtrl+F")
 	field := win.Find(a11y.RoleTextbox, "查找终端输出")
 	field.WaitState(a11y.Focused)
-	win.Type("OHSSH-FIND")
+	win.Type("OHTTY-FIND")
 	win.Find(a11y.RoleText, "1 / 2").Wait()
 	win.Press("Enter")
 	win.Find(a11y.RoleText, "2 / 2").Wait()
@@ -38,8 +38,6 @@ func TestE2ETerminalFindAndPaneTitles(t *testing.T) {
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 
 	win.Press("CmdOrCtrl+T")
-	win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
-	win.Press("Enter")
 	win.Find(a11y.RoleTab, "zsh · "+filepath.Base(dir)).WaitState(a11y.Selected)
 	win.Press("CmdOrCtrl+D")
 	waitTerminalPanes(t, win, 2)
@@ -69,7 +67,7 @@ func TestE2EGitInspectionDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := automation.Launch(t, ".", "--data-dir", profile)
-	win := ohsshWindow(app)
+	win := ohttyWindow(app)
 	win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
 	win.Type("cd '" + filepath.Join(repo, "nested") + "'")
 	win.Press("Enter")

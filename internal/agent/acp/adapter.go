@@ -1,4 +1,4 @@
-// Package acp adapts ACP session operations to the ohssh chat event model.
+// Package acp adapts ACP session operations to the ohtty chat event model.
 package acp
 
 import (
@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent"
 )
 
 // The ACP request shapes follow the AGPL MinCode OSS gateway at 5c6d22b.
@@ -64,13 +64,13 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 		close(item.events)
 		item.eventMu.Unlock()
 	}()
-	handshake, stop := context.WithTimeout(ctx, 8*time.Second)
+	handshake, stop := context.WithTimeout(ctx, 25*time.Second)
 	defer stop()
 	var init struct {
 		ProtocolVersion   int
 		AgentCapabilities struct{ LoadSession bool }
 	}
-	err = item.call(handshake, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]string{"name": "ohssh", "version": "1"}}, &init)
+	err = item.call(handshake, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]string{"name": "ohtty", "version": "1"}}, &init)
 	if err == nil && init.ProtocolVersion != 1 {
 		err = errors.New("unknown ACP protocol version")
 	}

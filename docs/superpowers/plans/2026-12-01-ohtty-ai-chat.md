@@ -8,7 +8,7 @@
 
 **技术栈**　Go 1.27、Tango、现有本地 IPC、JSON/JSONL、Claude Stream JSON、Codex App Server。
 
-**依据**　T23《ohssh AI 聊天、终端承接与新建选择》及其 28 个界面场景，用户已确认下面四项交互。代码基线已核对至 `3255b84`，含类型标签 `05af79c` 和独立 PTY 宿主 `33cd4d5`。
+**依据**　T23《ohtty AI 聊天、终端承接与新建选择》及其 28 个界面场景，用户已确认下面四项交互。代码基线已核对至 `3255b84`，含类型标签 `05af79c` 和独立 PTY 宿主 `33cd4d5`。
 
 ## 已确认的交互
 
@@ -94,7 +94,7 @@
 
 - [ ] 写 `TestChatMigration`、`TestChatLegacyClientProjection`、`TestChatJournalReplay`、`TestConversationKeyScope`。覆盖旧 JSON、不同 host/profile 的同 ID、孤儿索引引用、半行日志、重复事件、部分写入、旧客户端移动或关闭可见标签后的数据完整性。
 - [ ] 执行 `GOWORK=off go test ./internal/model ./internal/store ./internal/ipc ./internal/daemon -run 'Test(Chat|ConversationKey)'`，记录红测。
-- [ ] 元数据依现有 store 原子落盘，按对话追加已确认事件并写 checkpoint，先写事件再公布水位。按持久化序号补页。旧客户端只看到可操作的标签，daemon 对它的命令保留未投影条目并拒绝可能整体覆盖数据的操作。厂商转录是原对话恢复来源，JSONL 是 ohssh 回放视图。
+- [ ] 元数据依现有 store 原子落盘，按对话追加已确认事件并写 checkpoint，先写事件再公布水位。按持久化序号补页。旧客户端只看到可操作的标签，daemon 对它的命令保留未投影条目并拒绝可能整体覆盖数据的操作。厂商转录是原对话恢复来源，JSONL 是 ohtty 回放视图。
 - [ ] 重跑定向用例，开放聊天能力前验证旧会话、旧窗口和旧 daemon 的双向组合。单独提交。
 
 ### Task 5: Claude Code 与 Codex 程序化适配
@@ -138,7 +138,7 @@
 
 - [ ] 写 `TestChatHandoffRoundTrip`、`TestChatHandoffInterleavedRecovery`、`TestChatHandoffNoExitProof`、`TestChatHandoffExternalOwnerAndPIDReuse`。两个 Adapter 样本验证 A→B→A 的 ID 和历史。并发两个窗口、旧 Hook 到达、目标回执丢失及任一阶段崩溃时，断言只存在一个写入方。
 - [ ] 执行 `GOWORK=off go test ./internal/daemon -run TestChatHandoff`，记录红测。
-- [ ] 使用当前 OS 用户有权限的共享运行目录，按 `ConversationKey` 摘要实施 ohssh 所管理写入方的进程间锁。同一设备上的两个 ohssh profile 若共用厂商历史，也由这一把锁协调。对外部 CLI 用厂商占用信号、进程实例和转录佐证，证据不足则提示在原进程处理。
+- [ ] 使用当前 OS 用户有权限的共享运行目录，按 `ConversationKey` 摘要实施 ohtty 所管理写入方的进程间锁。同一设备上的两个 ohtty profile 若共用厂商历史，也由这一把锁协调。对外部 CLI 用厂商占用信号、进程实例和转录佐证，证据不足则提示在原进程处理。
 - [ ] 将交接记录持久化后冻结源端自动重建和写入。等轮次结算与历史保存，再确认 CLI 正常退出或聊天线程释放。手工 CLI 可提示用户在原分屏退出，等宿主证明前台进程已换回 shell。保留屏幕历史并校验最新 checkpoint。目标按相同 host/profile/cwd 与精确 ID 启动。目标故障支持原端恢复与幂等重试。恢复启动顺序先对账交接，再调度聊天和 PTY 恢复。
 - [ ] 连接 `⌘⇧J`、终端右键、聊天顶部及标签菜单。反向启动 argv 固定为 `claude --resume <id>` 或 `codex resume <id>`。在日志卡中显示等待、占用、退出待确认、失败、重试和已恢复。用两个模拟客户端重跑测试并单独提交。
 

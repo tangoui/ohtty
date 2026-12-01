@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/client"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/layout"
@@ -40,8 +40,8 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(root, "ohssh")
-	if packaged := os.Getenv("OHSSH_RECOVERY_BINARY"); packaged != "" {
+	binary := filepath.Join(root, "ohtty")
+	if packaged := os.Getenv("OHTTY_RECOVERY_BINARY"); packaged != "" {
 		binary = packaged
 	} else if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v\n%s", err, out)
@@ -116,7 +116,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 		_ = json.Unmarshal(data, &status)
 		return status
 	}
-	if legacy := os.Getenv("OHSSH_RECOVERY_LEGACY"); legacy != "" {
+	if legacy := os.Getenv("OHTTY_RECOVERY_LEGACY"); legacy != "" {
 		activeBinary = legacy
 		_, migrated, stopped := start()
 		entry := call(migrated, ipc.Control{Op: "create", Dir: root, Name: "Legacy recovery", Command: model.Command{Kind: model.Shell}})
@@ -158,7 +158,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := term.Write([]byte("printf 'OHSSH_%s\\n' LIVE\nsleep 600\n")); err != nil {
+	if _, err := term.Write([]byte("printf 'OHTTY_%s\\n' LIVE\nsleep 600\n")); err != nil {
 		t.Fatal(err)
 	}
 	historyPath := filepath.Join(root, "terminal-history", ipc.HostProfile(profile, created.PaneID).Socket+".gz")
@@ -189,7 +189,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	call(remote, ipc.Control{Op: "shutdown"})
 	<-remote.Done()
 	<-exited
-	if upgrade := os.Getenv("OHSSH_RECOVERY_UPGRADE"); upgrade != "" {
+	if upgrade := os.Getenv("OHTTY_RECOVERY_UPGRADE"); upgrade != "" {
 		activeBinary = upgrade
 	}
 	_, remote, _ = start()
@@ -201,7 +201,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requirePTYText(t, term, "OHSSH_LIVE")
+	requirePTYText(t, term, "OHTTY_LIVE")
 	if err := syscall.Kill(old.HostPID, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
@@ -218,8 +218,8 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := requirePTYText(t, term, "OHSSH_LIVE", "─── ↺ 已恢复", "sleep 600")
-	if evidence := os.Getenv("OHSSH_EVIDENCE"); evidence != "" {
+	restored := requirePTYText(t, term, "OHTTY_LIVE", "─── ↺ 已恢复", "sleep 600")
+	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		renderRestoredPTY(t, evidence, restored)
 	}
 	if _, err := term.Write([]byte("\x03")); err != nil {
@@ -230,14 +230,14 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	state := call(remote, ipc.Control{Op: "list"}).State
 	state.Settings.DisableHistory = true
 	call(remote, ipc.Control{Op: "settings", Settings: state.Settings})
-	if _, err := term.Write([]byte("printf 'OHSSH_%s\\n' DISABLED\n")); err != nil {
+	if _, err := term.Write([]byte("printf 'OHTTY_%s\\n' DISABLED\n")); err != nil {
 		t.Fatal(err)
 	}
 	term, err = remote.Attach(t.Context(), created.PaneID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requirePTYText(t, term, "OHSSH_DISABLED")
+	requirePTYText(t, term, "OHTTY_DISABLED")
 	time.Sleep(3 * time.Second)
 	if _, err := os.Stat(historyPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("disabled history wrote a snapshot: %v", err)
@@ -280,7 +280,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	}
 	final := host(created.PaneID)
 	pids := []int{final.HostPID}
-	if os.Getenv("OHSSH_MEASURE_HOSTS") != "" {
+	if os.Getenv("OHTTY_MEASURE_HOSTS") != "" {
 		reportPTYUsage(t, pids)
 		tab, pane := created.TabID, created.PaneID
 		for i := 1; i < 20; i++ {

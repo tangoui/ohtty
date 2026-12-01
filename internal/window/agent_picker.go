@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tangoui/ohssh/internal/agent"
-	"github.com/tangoui/ohssh/internal/ipc"
-	"github.com/tangoui/ohssh/internal/model"
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 )
 
 type pickerScope struct {
@@ -28,6 +28,8 @@ type agentPicker struct {
 	move                 int
 	submit, alternate    bool
 	items                []agent.Inventory
+	inventoryError       string
+	newlyInstalled       map[agent.ID]bool
 	inventoryRequest     context.Context
 	installPreviews      map[agent.ID]*pickerInstallPreview
 }
@@ -70,7 +72,8 @@ func (w *Window) openAgentPicker(scope pickerScope) {
 		return
 	}
 	recent := w.lastAgentChoice(scope.Host)
-	w.agentPicker = agentPicker{open: true, focus: true, loading: true, scope: scope, choice: recent, recent: recent, selected: string(recent.AgentID)}
+	w.agentPicker = agentPicker{open: true, focus: true, loading: true, scope: scope, choice: recent, recent: recent,
+		selected: string(recent.AgentID), items: w.agentPickerInventory[scope.Host]}
 	w.requestAgentPickerInventory(false)
 }
 func (w *Window) requestAgentPickerInventory(refresh bool) {
@@ -78,7 +81,11 @@ func (w *Window) requestAgentPickerInventory(refresh bool) {
 	p := &w.agentPicker
 	scope := p.scope
 	request := ipc.Control{Op: "agentInventory", AgentProbe: true}
-	p.loading, p.problem, p.installPreviews = true, "", nil
+	p.loading, p.problem, p.inventoryError, p.installPreviews = true, "", "", nil
+	if remote == nil {
+		p.loading, p.inventoryError = false, "后台服务已断开"
+		return
+	}
 	if refresh {
 		request.Name = "refresh-login-path"
 	}
@@ -92,15 +99,33 @@ func (w *Window) requestAgentPickerInventory(refresh bool) {
 		var result ipc.Result
 		err := remote.Call(ctx, request, &result)
 		w.post(func() {
-			if w.client != remote || p.inventoryRequest != ctx {
+			if p.inventoryRequest != ctx {
 				return
 			}
 			p.loading = false
-			if err != nil {
-				p.problem = err.Error()
+			if w.client != remote {
+				p.inventoryError = "后台连接已变化"
 				return
 			}
+			if err != nil {
+				p.inventoryError = err.Error()
+				return
+			}
+			previous := make(map[agent.ID]bool, len(p.items))
+			for _, item := range p.items {
+				previous[item.Tool.ID] = item.Selected().Path != ""
+			}
+			p.newlyInstalled = make(map[agent.ID]bool)
+			for _, item := range result.Agents {
+				if item.Selected().Path != "" && !previous[item.Tool.ID] {
+					p.newlyInstalled[item.Tool.ID] = true
+				}
+			}
 			p.items = result.Agents
+			if w.agentPickerInventory == nil {
+				w.agentPickerInventory = make(map[string][]agent.Inventory)
+			}
+			w.agentPickerInventory[scope.Host] = result.Agents
 		})
 	}()
 }
@@ -149,15 +174,11 @@ func (w *Window) pickerInstallPreview(p *agentPicker, id agent.ID) *pickerInstal
 
 func (w *Window) installToolFromPicker(p *agentPicker, id agent.ID) {
 	preview := w.pickerInstallPreview(p, id)
-	if preview.plan == nil || w.agentTools.pending || w.agentTools.operationPane != "" {
+	if preview.plan == nil || w.agentTools.pending {
 		return
 	}
 	plan := preview.plan
-	w.startAgentTool(*plan, nil, func(result ipc.Result) {
-		p.open = false
-		w.agentTools.returnPicker = true
-		w.finishToolStart(result)
-	}, func(err error) {
+	w.startAgentTool(*plan, nil, true, func(err error) {
 		if p.installPreviews[id] == preview {
 			preview.plan, preview.problem = nil, err.Error()
 		}
