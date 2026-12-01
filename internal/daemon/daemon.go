@@ -305,6 +305,11 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return d.terminalToChat(r)
 		}
 		return d.chatToTerminal(r)
+	case "reopenChatTerminal":
+		if caps&ipc.ChatV1 == 0 || !d.hosted {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.reopenChatTerminal(r)
 	case "sshStatus", "sshAnswer", "sshRetry", "importSSH", "listSSHKnown", "removeSSHKnown", "testSSHHost":
 		return d.sshControl(r)
 	case "chatCreate":

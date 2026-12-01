@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -155,15 +156,35 @@ func (w *Window) sidebarHeader(c *ui.Context) {
 			ui.Row(c, func() {}, layout.W(66), layout.Shrink(0))
 		}
 		ui.Row(c, func() {}, layout.Fill())
-		toolButton(c, lucide.Plus, "＋ 新建会话", w.client == nil || w.busy, w.openCreate)
+		w.sidebarSearchButton(c)
+		sidebarTitleButton(c, lucide.Plus, "＋ 新建会话", "＋ 新建会话", w.client == nil || w.busy, w.openCreate)
 		w.sidebarCreateMenu(c)
-		if w.sidebarPreferences().Mode != sidebarCards {
-			toolButton(c, lucide.Search, "命令面板", false, func() { w.paletteAttention, w.paletteOpen = false, true })
-		}
-		toolButton(c, lucide.Bell, "提醒中心", false, func() { w.paletteAttention, w.paletteOpen = true, true })
-		toolButton(c, lucide.PanelLeftClose, "折叠侧栏", false, w.toggleSidebar)
+		sidebarTitleButton(c, lucide.Bell, "提醒中心", "提醒中心", false, func() { w.paletteAttention, w.paletteOpen = true, true })
+		sidebarTitleButton(c, lucide.PanelLeftClose, "折叠侧栏", "折叠侧栏", false, w.toggleSidebar)
 	}, layout.H(workspaceTitleHeight), layout.Middle(), layout.Gap(2),
 		layout.Padding(geom.Insets{Bottom: titleControlBottomInset()}))
+}
+
+func sidebarTitleButton(c *ui.Context, glyph *icon.Icon, label, tip string, disabled bool, action func()) {
+	ui.Tooltip(c, tip, func() {
+		ui.Disabled(c, disabled, func() {
+			if ui.IconButton(c, glyph, label).Size(24, 14).Clicked() {
+				action()
+			}
+		})
+	})
+}
+
+func (w *Window) sidebarSearchButton(c *ui.Context) {
+	shortcut := "⌘K"
+	if runtime.GOOS != "darwin" {
+		shortcut = "Ctrl+K"
+	}
+	sidebarTitleButton(c, lucide.Search, "命令面板", "搜索 / 命令面板 "+shortcut, false, w.openSidebarSearch)
+}
+
+func (w *Window) openSidebarSearch() {
+	w.paletteAttention, w.paletteOpen = false, true
 }
 
 func hostLabel(host string) string {
@@ -333,7 +354,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 	ui.Key(c, group+"/"+s.ID, func() {
 		state := w.sessionAppearance(s)
 		title := w.sessionTitle(s)
-		meta, full, status := w.sidebarMetadata(s, state, time.Now())
+		meta, full, _ := w.sidebarMetadata(s, state, c.Now())
 		identity := w.sidebarIdentity(s)
 		cards := prefs.cardsFor(group)
 		height := prefs.rowHeight(group)
@@ -360,12 +381,16 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 			w.trackSidebarDrag(c, row, action, sidebarDropTarget{id: s.ID, group: group, kind: "session"})
 			row.Body(func() {
 				ui.Row(c, func() {
-					w.sshHostDot(c, w.sessionSSHHost(s))
 					tile := ui.Row(c, func() {
 						ui.Icon(c, identity.glyph).Size(15).Color(identity.color(c.Theme))
 					}, layout.Size(tileSize, tileSize), layout.Center(), layout.Shrink(0))
 					if cards {
 						tile.Bg(theme.Mix(c.Theme.BgContainer, identity.color(c.Theme), .12)).Radius(6)
+					}
+					if color, ok := sshHostColor(w.state.SSHHost(w.sessionSSHHost(s))); ok {
+						tile.PaintOver(func(list *paint.List, rect geom.Rect) {
+							list.Fill(geom.R(rect.X, rect.Y, 5, 5), geom.Rad(3), color)
+						})
 					}
 					switch {
 					case w.renameID == s.ID:
@@ -373,28 +398,23 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 					case w.dirEditID == s.ID:
 						w.sessionDirectoryInput(c, s)
 					default:
-						ui.Column(c, func() {
+						content := func() {
 							ui.Text(c, title).Size(titleSize).Weight(weight).NoWrap().Ellipsis().Layout(layout.MinW(0))
-							if cards && meta != "" {
+							if meta != "" {
 								ui.Text(c, meta).Size(metaSize).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
 							}
-						}, layout.Grow(1), layout.MinW(0))
-					}
-					if cards && status != "" && (state.projectBadge() || state.attention) {
-						ui.Text(c, status).Size(10).Color(state.color(c.Theme)).NoWrap().Ellipsis().
-							Layout(layout.MaxW(60), layout.Shrink(0))
-					} else if state.projectBadge() || state.tag == "processing" {
-						ui.Icon(c, state.glyph()).Size(12).Color(state.color(c.Theme))
+						}
+						if cards {
+							ui.Column(c, content, layout.Grow(1), layout.MinW(0))
+						} else {
+							ui.Row(c, content, layout.Grow(1), layout.MinW(0), layout.Middle(), layout.Gap(6))
+						}
 					}
 					ui.Row(c, func() {
 						if sidebarHasChildren(s) {
 							w.sidebarTreeToggle(c, s, title)
-						} else if action.Hovered && selected && w.view.tab != "" {
-							if ui.IconButton(c, lucide.X, "关闭侧栏标签 "+title).Size(19, 12).NoHoverBg().Clicked() {
-								w.closeTab(w.view.tab)
-							}
 						}
-					}, layout.W(29), layout.Shrink(0), layout.Middle())
+					}, layout.Shrink(0), layout.Middle())
 				}, layout.H(height), layout.Middle(), layout.Gap(6))
 			})
 			if w.client != nil {
@@ -402,11 +422,10 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 					ui.ContextMenuAt(c, row.ID(), point, w.sessionActions(s), func(key string) { w.sessionAction(s, key) })
 				}
 			}
-			switch {
-			case selected:
-				bg, border := sidebarSelectionColors(c.Theme.Dark, prefs.Mode == sidebarCards)
-				row.Bg(bg).Border(1, border).A11yState(a11y.Selected)
-			case action.Hovered:
+			if selected {
+				row.A11yState(a11y.Selected)
+			}
+			if action.Hovered {
 				row.Bg(c.Theme.ItemHoverBg)
 			}
 			row.Radius(6)
@@ -428,31 +447,25 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 				}
 			}
 		}).Placement("right").Style(layout.Stretch(), layout.MinW(0))
-		if w.sessionExpanded(s.ID) {
-			titles := w.tabTitles(s)
-			for _, entry := range s.Tabs {
-				w.sidebarTabRow(c, s, entry, titles[entry.ID], prefs)
-			}
+		if len(s.Tabs) != 0 && w.sessionExpanded(s.ID) {
+			titles := uniqueTabTitles(s, w.sidebarTabTitle)
+			// With the guide, gap, and tab padding, the tab icon starts
+			// on the same vertical axis as the session title.
+			ui.Row(c, func() {
+				ui.Div(c, layout.W(1), layout.Stretch(), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
+				ui.Column(c, func() {
+					for _, entry := range s.Tabs {
+						w.sidebarTabRow(c, s, entry, titles[entry.ID], prefs)
+					}
+				}, layout.Grow(1), layout.MinW(0))
+			}, layout.Margin(geom.Insets{Left: tileSize - 1, Top: 2, Bottom: 3}), layout.Gap(4), layout.Stretch())
 		}
 	})
 	return rect
 }
 
 func sidebarHasChildren(s model.Session) bool {
-	return len(s.Tabs) > 1 || len(s.Panes) > 1 || len(s.Tabs) == 1 && len(s.Tabs[0].Panes) > 1
-}
-
-func sidebarSelectionColors(dark, cards bool) (background, border theme.Color) {
-	switch {
-	case dark && cards:
-		return theme.Hex("#2b4134"), theme.Hex("#527560")
-	case dark:
-		return theme.Hex("#2c4354"), theme.Hex("#4e738a")
-	case cards:
-		return theme.Hex("#e1ece3"), theme.Hex("#a7c2ae")
-	default:
-		return theme.Hex("#dfebf5"), theme.Hex("#abc6db")
-	}
+	return len(s.Tabs) != 0
 }
 
 func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string) {
@@ -461,9 +474,7 @@ func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string)
 		label, glyph = "折叠 "+title, lucide.ChevronDown
 	}
 	button := ui.Row(c, func() {
-		if len(s.Tabs) > 1 {
-			ui.Text(c, fmt.Sprint(len(s.Tabs))).Size(10).Secondary().NoWrap()
-		}
+		ui.Text(c, fmt.Sprint(len(s.Tabs))).Size(10).Secondary().NoWrap()
 		ui.Icon(c, glyph).Size(11).Color(c.Theme.TextSecondary)
 	}, layout.H(24), layout.PadVH(0, 3), layout.Gap(3), layout.Middle(), layout.Shrink(0)).
 		Semantics(a11y.RoleButton, label).A11yState(a11y.Expandable).Radius(c.Theme.RadiusSM)
@@ -479,11 +490,6 @@ func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string)
 	}
 }
 
-const (
-	sidebarTabIndent  = 25
-	sidebarPaneIndent = sidebarTabIndent + 16
-)
-
 func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.Tab, title string, prefs sidebarPreferences) {
 	height, font := float32(25), float32(12)
 	if prefs.Compact {
@@ -491,22 +497,31 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.T
 	}
 	ui.Key(c, tab.ID, func() {
 		state := w.sessionAppearance(model.Session{Panes: tab.Panes})
+		selected := w.view.session == session.ID && w.view.tab == tab.ID
 		row := ui.Row(c, func() {
-			ui.Icon(c, tabKindIcon(tab.Kind)).Size(13).Color(c.Theme.TextSecondary)
+			w.sidebarTabIcon(c, session, tab)
 			w.sshHostDot(c, tab.HostID)
-			ui.Text(c, title).Size(font).NoWrap().Ellipsis().Layout(layout.Fill(), layout.MinW(0))
+			label := ui.Text(c, title).Size(font).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+			if selected {
+				label.Weight(text.Medium)
+			}
 			if state.projectBadge() {
 				state.marker(c)
 			}
-		}, layout.H(height), layout.Margin(geom.Insets{Left: sidebarTabIndent}), layout.PadVH(0, 8), layout.Gap(6), layout.Middle()).
+		}, layout.H(height), layout.PadVH(0, 6), layout.Gap(6), layout.Middle()).
 			Semantics(a11y.RoleButton, "标签页 "+title).Radius(c.Theme.RadiusSM)
+		if state.projectBadge() {
+			row.A11y(func(node *a11y.Node) { node.Description = state.label })
+		}
 		action := row.Focusable(input.CursorPointer)
 		w.sidebarHostContext(c, row.ID(), tab.HostID)
-		if w.view.session == session.ID && w.view.tab == tab.ID {
-			bg, _ := sidebarSelectionColors(c.Theme.Dark, prefs.Mode == sidebarCards)
-			row.A11yState(a11y.Selected).Bg(bg)
+		if selected {
+			row.A11yState(a11y.Selected).Bg(c.Theme.ItemSelectedBg)
 		} else if action.Hovered {
 			row.Bg(c.Theme.ItemHoverBg)
+		}
+		if action.FocusVisible {
+			row.Border(1, c.Theme.FocusRing)
 		}
 		if action.Clicked {
 			w.showSession(session.ID)
@@ -521,6 +536,18 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.T
 			}
 		}
 	})
+}
+
+func (w *Window) sidebarTabIcon(c *ui.Context, session model.Session, tab model.Tab) {
+	if tab.Kind == model.TerminalTab || tab.Kind == "" {
+		if pane := w.tabCaptionPane(session, tab); pane != nil {
+			if program := sidebarProgram(*pane); program == "claude" || program == "codex" {
+				pickerIconSized(c, agentPickerRow{key: program, label: program}, 13, 10)
+				return
+			}
+		}
+	}
+	ui.Icon(c, tabKindIcon(tab.Kind)).Size(13).Color(c.Theme.TextSecondary)
 }
 
 func paneTitles(s model.Session, root *model.Node) map[string]string {
@@ -600,11 +627,11 @@ func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, ti
 			if state.visiblePaneBadge() {
 				ui.Text(c, shortStatus).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
 			}
-		}, layout.H(height), layout.PadVH(0, 8), layout.Margin(geom.Insets{Left: sidebarPaneIndent}), layout.Gap(6), layout.Middle())
+		}, layout.H(height), layout.PadVH(0, 6), layout.Margin(geom.Insets{Left: 16}), layout.Gap(6), layout.Middle())
 		row.Semantics(a11y.RoleButton, "分屏 "+title).A11y(func(n *a11y.Node) { n.Description = s.Name + " · " + state.label })
 		interaction := row.Focusable(input.CursorPointer)
 		if w.view.session == s.ID && w.view.pane == pane.ID {
-			row.Bg(c.Theme.ItemSelectedBg).A11yState(a11y.Selected)
+			row.A11yState(a11y.Selected)
 		} else if interaction.Hovered {
 			row.Bg(c.Theme.ItemHoverBg)
 		}

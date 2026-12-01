@@ -22,7 +22,7 @@ func TestSidebarListCardsAndMixedPresentation(t *testing.T) {
 		}}},
 		state: model.State{Sessions: []model.Session{
 			{ID: "review", Name: "审核", Dir: t.TempDir(), Panes: []model.Pane{{ID: "agent"}}},
-			{ID: "build", Name: "构建", Dir: t.TempDir(), Tabs: []model.Tab{
+			{ID: "build", Name: "构建", Dir: "workspace", Tabs: []model.Tab{
 				{ID: "term", Name: "Shell", Panes: []model.Pane{{ID: "term", LastActivity: now}}},
 				{ID: "git", Kind: model.GitTab, Name: "Git"},
 			}},
@@ -45,7 +45,7 @@ func TestSidebarListCardsAndMixedPresentation(t *testing.T) {
 		for _, expected := range []struct {
 			label   string
 			visible bool
-		}{{"确认候选窗位置", mixed || cards}, {"⎇ main · 刚刚", cards}, {"下方细节", false}} {
+		}{{"确认候选窗位置", false}, {"workspace · 刚刚", true}, {"下方细节", false}} {
 			if _, visible := d.FindText(expected.label); visible != expected.visible {
 				t.Fatalf("visibility of %q = %t, want %t", expected.label, visible, expected.visible)
 			}

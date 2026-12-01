@@ -8,6 +8,7 @@ type ChatEvent struct {
 	Text      string
 	Context   string `json:",omitempty"`
 	Detail    string `json:",omitempty"`
+	ExitCode  *int   `json:",omitempty"`
 	Turn      string
 	Item      string
 	Request   string

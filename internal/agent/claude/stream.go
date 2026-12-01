@@ -214,17 +214,34 @@ func decode(raw json.RawMessage) agent.ChatEvent {
 		}
 	case "assistant":
 		var message struct {
-			Content []struct{ Type, Text, Name, ID string }
+			Content []struct {
+				Type, Name, ID string
+				Input          json.RawMessage
+			}
 		}
 		_ = json.Unmarshal(frame.Message, &message)
 		for _, entry := range message.Content {
 			if entry.Type == "tool_use" {
-				return agent.ChatEvent{Kind: "tool", Item: entry.ID, Text: entry.Name}
+				return agent.ChatEvent{Kind: "tool", Item: entry.ID, Text: agent.ToolCallLabel(entry.Name, entry.Input)}
 			}
 		}
 	case "user":
 		if frame.IsReplay {
 			return agent.ChatEvent{Kind: "accepted", Text: frame.UUID}
+		}
+		var message struct {
+			Content []struct {
+				Type      string
+				ToolUseID string `json:"tool_use_id"`
+				Content   json.RawMessage
+			}
+		}
+		_ = json.Unmarshal(frame.Message, &message)
+		for _, block := range message.Content {
+			if block.Type == "tool_result" {
+				detail, code := agent.ToolOutput(block.Content)
+				return agent.ChatEvent{Kind: "tool-result", Item: block.ToolUseID, Detail: detail, ExitCode: code}
+			}
 		}
 	case "control_request":
 		if frame.Request.Subtype != "can_use_tool" {

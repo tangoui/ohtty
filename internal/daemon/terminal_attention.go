@@ -56,6 +56,7 @@ func (d *Daemon) recordShellAgentLocked(t *terminal, line string, at time.Time) 
 		pane.AgentDirectory = pane.CurrentDir
 	}
 	pane.AgentStoppedAt = time.Time{}
+	pane.ConversationID = ""
 	pane.AgentID = explicitTerminalAgentID(provider, line)
 	pane.AgentProfile, _ = chatIdentity(agentcatalog.ID(provider))
 }

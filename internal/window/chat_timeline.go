@@ -14,10 +14,31 @@ func (v *chatView) mergeTerminalHistory(events []agent.ChatEvent) {
 	for _, event := range events {
 		if event.Seq > v.terminalCursor {
 			event.Kind = strings.TrimPrefix(event.Kind, "history-")
-			v.terminalHistory = append(v.terminalHistory, event)
+			v.terminalHistory = appendChatToolEvent(v.terminalHistory, event)
 			v.terminalCursor = event.Seq
 		}
 	}
+}
+
+func appendChatToolEvent(rows []agent.ChatEvent, event agent.ChatEvent) []agent.ChatEvent {
+	if event.Item != "" && (event.Kind == "tool" || event.Kind == "tool-result") {
+		for i := len(rows) - 1; i >= 0; i-- {
+			previous := &rows[i]
+			if previous.Kind == "tool" && previous.Item == event.Item {
+				if event.Detail != "" {
+					previous.Detail = event.Detail
+				}
+				if event.ExitCode != nil {
+					previous.ExitCode = event.ExitCode
+				}
+				return rows
+			}
+		}
+	}
+	if event.Kind == "tool-result" {
+		return rows
+	}
+	return append(rows, event)
 }
 
 func (v *chatView) merge(events []agent.ChatEvent) {
@@ -73,7 +94,7 @@ func (v *chatView) merge(events []agent.ChatEvent) {
 			continue
 		}
 		if event.Kind != "" {
-			v.rows = append(v.rows, event)
+			v.rows = appendChatToolEvent(v.rows, event)
 		}
 	}
 	if len(v.rows) > 700 {

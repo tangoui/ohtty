@@ -204,11 +204,11 @@ func TestSidebarNamesDuplicateTabsAndIndentsEachLevel(t *testing.T) {
 	if !ok {
 		t.Fatal("missing session row")
 	}
-	first, ok := d.A11yFind(a11y.RoleButton, "标签页 zsh · project")
+	first, ok := d.A11yFind(a11y.RoleButton, "标签页 zsh")
 	if !ok {
 		t.Fatal("missing first tab")
 	}
-	for _, name := range []string{"标签页 zsh · project 3", "标签页 zsh · project 2"} {
+	for _, name := range []string{"标签页 zsh 2", "标签页 zsh · project 2"} {
 		other, ok := d.A11yFind(a11y.RoleButton, name)
 		if !ok || other.Bounds.X != first.Bounds.X {
 			t.Errorf("tab %q did not share the first tab's indent", name)

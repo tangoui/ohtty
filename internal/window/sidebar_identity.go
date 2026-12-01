@@ -164,17 +164,16 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 			location += " · " + id.remoteDir
 		}
 	}
-	meta := id.host
-	if branch := w.sessionBranch(s); branch != "" {
-		if meta != "" {
-			meta += " · "
-		}
-		meta += "⎇ " + branch
+	meta := filepath.Base(s.Dir)
+	if homePath(w.home, s.Dir) == "~" {
+		meta = "~"
+	} else if s.Dir == "" {
+		meta = ""
 	}
-	if meta == "" {
-		dir := homePath(w.home, w.sessionDirectory(s))
-		if dir != "" {
-			meta = filepath.Base(dir)
+	if id.host != "" {
+		meta = id.host
+		if id.remoteDir != "" {
+			meta = id.remoteDir
 		}
 	}
 	if !activity.IsZero() {
@@ -189,9 +188,6 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 	if latest.Source == "codex" && latest.Reason == model.Done {
 		summary = model.CodexCompletionSummary(latest.Summary)
 	}
-	if summary != "" && state.attention {
-		meta = summary
-	}
 	status = state.label
 	if state.tag == "" && !state.projectBadge() {
 		status = ""
@@ -201,6 +197,76 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 		full += " · " + summary
 	}
 	return meta, full, status
+}
+
+func (w *Window) sidebarTabTitle(session model.Session, tab model.Tab) string {
+	title := w.tabTitle(session, tab)
+	if tab.Name != "" || tab.Kind == model.ChatTab {
+		return title
+	}
+	dir := w.tabDirectory(session, tab)
+	if tab.Kind == "" || tab.Kind == model.TerminalTab {
+		pane := w.tabCaptionPane(session, tab)
+		if pane == nil || pane.Name != "" {
+			return title
+		}
+		dir = pane.CurrentDir
+		if !filepath.IsAbs(dir) || pane.CurrentDirRemote {
+			dir = session.Dir
+		}
+	}
+	if dir == "" {
+		return title
+	}
+	if tab.HostID != "" {
+		if len(session.Tabs) != 0 && tab.HostID == session.Tabs[0].HostID && dir == w.sidebarIdentity(session).remoteDir {
+			return strings.TrimSuffix(title, " · "+inspectLabel(dir))
+		}
+		return title
+	}
+	if !w.sameSidebarDirectory(dir, session.Dir) {
+		return title
+	}
+	if tab.Kind == model.GitTab && w.gitSummaries[tab.ID].branch != "" {
+		return title
+	}
+	suffix := homePathForPane(dir)
+	switch tab.Kind {
+	case model.FilesTab:
+		suffix = filepath.Base(dir)
+		if homePath(w.home, dir) == "~" {
+			suffix = "~"
+		}
+		suffix = inspectLabel(suffix)
+	case model.GitTab:
+		suffix = inspectLabel(filepath.Base(dir))
+	}
+	return strings.TrimSuffix(title, " · "+suffix)
+}
+
+func (w *Window) sameSidebarDirectory(dir, root string) bool {
+	if !filepath.IsAbs(dir) || !filepath.IsAbs(root) {
+		return false
+	}
+	dir, root = filepath.Clean(dir), filepath.Clean(root)
+	if dir == root {
+		return true
+	}
+	if w.sidebarResolvedDirs == nil || len(w.sidebarResolvedDirs) >= 128 {
+		w.sidebarResolvedDirs = make(map[string]string)
+	}
+	resolve := func(name string) string {
+		if resolved, ok := w.sidebarResolvedDirs[name]; ok {
+			return resolved
+		}
+		resolved, err := filepath.EvalSymlinks(name)
+		if err != nil {
+			resolved = name
+		}
+		w.sidebarResolvedDirs[name] = resolved
+		return resolved
+	}
+	return resolve(dir) == resolve(root)
 }
 
 func sidebarActivityTime(age time.Duration) string {

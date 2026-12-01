@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,7 +33,9 @@ type message struct {
 }
 
 type run struct {
-	process   *agent.JSONProcess
+	process   rpcTransport
+	shared    bool
+	expected  string
 	events    chan agent.ChatEvent
 	requestID atomic.Uint64
 	mutex     sync.Mutex
@@ -42,12 +45,36 @@ type run struct {
 	turn      string
 }
 
+type rpcTransport interface {
+	PID() int
+	Write(any) error
+	Read(func(json.RawMessage))
+	Done() <-chan struct{}
+	Release(context.Context) error
+}
+
 func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run, error) {
 	process, err := agent.StartJSONProcess(ctx, request, []string{"app-server", "--listen", "stdio://"})
 	if err != nil {
 		return nil, err
 	}
-	r := &run{process: process, events: make(chan agent.ChatEvent, 128), awaiting: map[string]chan message{}, pending: map[string]string{}}
+	result, err := openRun(ctx, request, process, false)
+	if request.ResumeExact == "" || err == nil || !strings.Contains(err.Error(), "active writer") {
+		return result, err
+	}
+	shared, connectErr := connectSharedServer(ctx, request)
+	if connectErr != nil {
+		return nil, errors.Join(err, connectErr)
+	}
+	result, connectErr = openRun(ctx, request, shared, true)
+	if connectErr != nil {
+		return nil, errors.Join(err, connectErr)
+	}
+	return result, nil
+}
+
+func openRun(ctx context.Context, request agent.StartRequest, process rpcTransport, shared bool) (agent.Run, error) {
+	r := &run{process: process, shared: shared, expected: request.ResumeExact, events: make(chan agent.ChatEvent, 128), awaiting: map[string]chan message{}, pending: map[string]string{}}
 	go func() {
 		defer close(r.events)
 		process.Read(func(raw json.RawMessage) {
@@ -66,6 +93,12 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 					}
 				}
 				return
+			}
+			if shared {
+				var scope struct{ ThreadID string }
+				if json.Unmarshal(frame.Params, &scope) != nil || scope.ThreadID != r.expected {
+					return
+				}
 			}
 			event := decode(frame)
 			if event.Kind == "" {
@@ -89,6 +122,7 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 			}
 		})
 	}()
+	var err error
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err = r.call(setup, "initialize", map[string]any{"clientInfo": map[string]string{"name": "ohtty", "title": "ohtty", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}, nil); err == nil {
@@ -107,6 +141,9 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 	}
 	if err == nil && (state.Thread.ID == "" || request.ResumeExact != "" && state.Thread.ID != request.ResumeExact) {
 		err = errors.New("Codex returned a different conversation ID")
+	}
+	if err == nil && shared && state.Thread.Status.Type == "active" {
+		err = errors.New("原对话还在运行，请等这一轮结束后再接管")
 	}
 	if err != nil {
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -142,8 +179,9 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 
 type threadResult struct {
 	Thread struct {
-		ID    string
-		Turns []struct {
+		ID     string
+		Status struct{ Type string }
+		Turns  []struct {
 			ID    string
 			Items []json.RawMessage
 		}
@@ -151,6 +189,7 @@ type threadResult struct {
 }
 
 func (r *run) PID() int                       { return r.process.PID() }
+func (r *run) UsesSharedServer() bool         { return r.shared }
 func (r *run) Events() <-chan agent.ChatEvent { return r.events }
 
 func (r *run) call(ctx context.Context, method string, params any, output any) error {
@@ -252,6 +291,11 @@ func (r *run) Resolve(ctx context.Context, d agent.Decision) error {
 }
 
 func (r *run) Release(ctx context.Context) error {
+	if r.shared {
+		// Unsubscribe only from this thread. The server can continue serving
+		// other terminal tabs and this thread can be resumed by the next TUI.
+		_ = r.call(ctx, "thread/unsubscribe", map[string]string{"threadId": r.thread}, nil)
+	}
 	return r.process.Release(ctx)
 }
 
@@ -341,6 +385,9 @@ func decodeItem(turn string, raw json.RawMessage) agent.ChatEvent {
 	var item struct {
 		ID, Type, Text, Command, Status, AggregatedOutput string
 		Content                                           []struct{ Type, Text string }
+		Arguments, Result                                 json.RawMessage
+		Tool                                              string
+		ExitCode                                          *int
 	}
 	if json.Unmarshal(raw, &item) != nil {
 		return agent.ChatEvent{}
@@ -358,10 +405,14 @@ func decodeItem(turn string, raw json.RawMessage) agent.ChatEvent {
 		}
 	case "commandExecution":
 		event.Kind, event.Text = "tool", item.Command
-		if item.AggregatedOutput != "" {
-			event.Text += "\n" + item.AggregatedOutput
+		event.Detail, event.ExitCode = item.AggregatedOutput, item.ExitCode
+	case "dynamicToolCall", "mcpToolCall":
+		event.Kind, event.Text = "tool", agent.ToolCallLabel(item.Tool, item.Arguments)
+		if event.Text == "" {
+			event.Text = item.Type
 		}
-	case "fileChange", "mcpToolCall", "dynamicToolCall":
+		event.Detail, event.ExitCode = agent.ToolOutput(item.Result)
+	case "fileChange":
 		event.Kind, event.Text = "tool", item.Type+" · "+item.Status
 	}
 	return event

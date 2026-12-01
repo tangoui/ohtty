@@ -37,6 +37,7 @@ type Conversation struct {
 	Title            string `json:"title,omitempty"`
 	AttentionCursor  uint64
 	Trusted          bool
+	CodexShared      bool `json:"codexShared,omitempty"`
 	ID               string
 	Key              ConversationKey
 	CWD              string

@@ -163,3 +163,131 @@ func TestE2ESidebarPresentation(t *testing.T) {
 		app.Quit()
 	}
 }
+
+func TestE2ESidebarSessionTree(t *testing.T) {
+	root, _, remote := workspaceFixture(t)
+	call := func(control ipc.Control) ipc.Result {
+		t.Helper()
+		var result ipc.Result
+		if err := remote.Call(t.Context(), control, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	const sessionName = "项目会话"
+	dir := filepath.Join(root, "project")
+	child := filepath.Join(dir, "api")
+	if err := os.MkdirAll(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	command := model.Command{Kind: model.Shell}
+	session := call(ipc.Control{Op: "create", Name: sessionName, Dir: dir, Command: command})
+	call(ipc.Control{Op: "renameTab", SessionID: session.SessionID, TabID: session.TabID, Name: "主终端"})
+	create := func(command model.Command) ipc.Result {
+		return call(ipc.Control{Op: "createTab", SessionID: session.SessionID, Command: command})
+	}
+	shell := create(command)
+	call(ipc.Control{Op: "renameTab", SessionID: session.SessionID, TabID: shell.TabID, Name: "备用终端"})
+	cases := []struct {
+		agent  model.CommandKind
+		reason model.Reason
+		label  string
+		pane   string
+	}{{model.Codex, model.Done, "跑完", ""}, {model.Claude, model.Approval, "等审批", ""}}
+	for i := range cases {
+		kind := string(cases[i].agent)
+		file := filepath.Join(root, kind)
+		if err := os.WriteFile(file, []byte("#!/bin/sh\nprintf '%s\\n' \"$OHTTY_PANE_INSTANCE\" > \"$0.instance\"\nexec sleep 60\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		created := create(model.Command{Kind: model.Custom, Text: file})
+		cases[i].pane = created.PaneID
+	}
+	call(ipc.Control{Op: "selectTab", SessionID: session.SessionID, TabID: session.TabID})
+	ordinary := call(ipc.Control{Op: "create", Name: "本地开发", Dir: dir, Command: command})
+	ordinaryTitle := ordinary.State.Session(ordinary.SessionID).Pane(ordinary.PaneID).LastCommand
+	call(ipc.Control{Op: "createTab", SessionID: ordinary.SessionID, Command: command})
+	save := func(win *automation.Window, name string) {
+		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
+			win.SaveScreenshot(filepath.Join(evidence, name+".png"))
+		}
+	}
+	chooseMode := func(win *automation.Window, mode string) {
+		win.Find(a11y.RoleButton, "侧栏更多操作").Click()
+		submenu := win.Find(a11y.RoleMenuItem, "显示方式").Bounds()
+		win.Move(submenu.X+submenu.W/2, submenu.Y+submenu.H/2)
+		win.Find(a11y.RoleMenuItem, mode).Click()
+	}
+	for _, appearance := range []string{"light", "dark"} {
+		app := automation.Launch(t, ".", "--data-dir", root, "--appearance", appearance, "--session", session.SessionID)
+		win := ohttyWindow(app)
+		chooseMode(win, "紧凑列表")
+		if expand := win.Find(a11y.RoleButton, "展开 "+sessionName); expand.Count() > 0 {
+			expand.Click()
+		}
+		if expand := win.Find(a11y.RoleButton, "展开 本地开发"); expand.Count() > 0 {
+			expand.Click()
+		}
+		win.Find(a11y.RoleButton, "标签页 "+ordinaryTitle).Wait()
+		win.Find(a11y.RoleButton, "标签页 "+ordinaryTitle+" 2").Wait()
+		search := win.Find(a11y.RoleButton, "命令面板")
+		if bounds, add := search.Bounds(), win.Find(a11y.RoleButton, "＋ 新建会话").Bounds(); bounds.X < 68 || bounds.X+bounds.W > add.X || bounds.Y != add.Y {
+			t.Fatalf("search should sit between traffic lights and new session: %v / %v", bounds, add)
+		}
+		search.Click()
+		win.Find(a11y.RoleDialog, "命令面板").Wait()
+		win.Press("Escape")
+		primary := win.Find(a11y.RoleButton, "标签页 主终端")
+		secondary := win.Find(a11y.RoleButton, "标签页 备用终端")
+		if appearance == "light" {
+			for _, test := range cases {
+				pattern := regexp.MustCompile(`^[A-Z2-7]{26}$`)
+				var instance string
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+					data, _ := os.ReadFile(filepath.Join(root, string(test.agent)+".instance"))
+					if token := strings.TrimSpace(string(data)); pattern.MatchString(token) {
+						instance = token
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				if instance == "" {
+					t.Fatalf("%s did not expose the temporary pane instance", test.agent)
+				}
+				primary.Click()
+				call(ipc.Control{Op: "notifyEvent", SessionID: session.SessionID, PaneID: test.pane, Hook: ipc.HookReport{
+					Agent: test.agent, Instance: instance, Reason: test.reason,
+				}})
+			}
+			win.Find(a11y.RoleButton, "需要处理 · 2").Wait()
+		}
+		for _, test := range cases {
+			if got := win.Find(a11y.RoleButton, "标签页 "+string(test.agent)).Node().Description; got != test.label {
+				t.Fatalf("tab status for %s = %q, want %q", test.agent, got, test.label)
+			}
+		}
+		primary.Click()
+		primary.WaitState(a11y.Selected)
+		win.Move(460, 105)
+		save(win, "tree-list-"+appearance)
+		secondary.Click()
+		secondary.WaitState(a11y.Selected)
+		win.Move(460, 105)
+		save(win, "tree-selected-"+appearance)
+		chooseMode(win, "卡片")
+		secondary.WaitState(a11y.Selected)
+		win.Move(460, 105)
+		save(win, "tree-cards-"+appearance)
+		win.Find(a11y.RoleButton, "折叠侧栏").Click()
+		if bounds, expand := search.Bounds(), win.Find(a11y.RoleButton, "展开侧栏").Bounds(); bounds.X < 76 || bounds.X+bounds.W > expand.X {
+			t.Fatalf("compact search overlaps the lights or expand button: %v / %v", bounds, expand)
+		}
+		win.Move(460, 105)
+		save(win, "tree-collapsed-"+appearance)
+		search.Click()
+		win.Find(a11y.RoleDialog, "命令面板").Wait()
+		win.Press("Escape")
+		win.Find(a11y.RoleButton, "展开侧栏").Click()
+		app.Quit()
+	}
+}

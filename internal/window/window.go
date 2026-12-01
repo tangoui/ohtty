@@ -265,6 +265,7 @@ type Window struct {
 	locateSession                      string
 	branches                           map[string]string
 	sidebarProjects                    map[string]string
+	sidebarResolvedDirs                map[string]string
 	gitSummaries                       map[string]gitTabSummary
 	tabDrag                            tabDrag
 	tabScrollActive                    bool

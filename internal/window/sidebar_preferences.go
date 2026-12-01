@@ -108,7 +108,7 @@ func (w *Window) sidebarMenuChoice(key string) bool {
 	case "sidebar-compact":
 		w.setSidebarDensity(true)
 	case "sidebar-search":
-		w.paletteAttention, w.paletteOpen = false, true
+		w.openSidebarSearch()
 	default:
 		return false
 	}
@@ -117,9 +117,7 @@ func (w *Window) sidebarMenuChoice(key string) bool {
 
 func (w *Window) sidebarCreateMenu(c *ui.Context) {
 	items := w.sidebarMenuItems()
-	if w.sidebarPreferences().Mode == sidebarCards {
-		items = append(items, ui.MenuItem{Key: "sidebar-search", Label: "命令面板", Icon: lucide.Search}, ui.MenuItem{Divider: true})
-	}
+	items = append(items, ui.MenuItem{Key: "sidebar-search", Label: "命令面板", Icon: lucide.Search}, ui.MenuItem{Divider: true})
 	for _, item := range w.createMenuItems() {
 		item.Disabled = w.client == nil || w.busy
 		items = append(items, item)

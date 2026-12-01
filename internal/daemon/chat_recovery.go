@@ -99,6 +99,7 @@ func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
 		d.finishChatHandoff(entry, "target-failed", err.Error())
 		return fail(err)
 	}
+	d.setChatSharedServer(entry, snapshot.SharedServer)
 	d.finishChatHandoff(entry, "", "")
 	if confirmTrust {
 		d.mu.Lock()

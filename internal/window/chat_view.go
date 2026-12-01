@@ -3,6 +3,7 @@ package window
 import (
 	"crypto/rand"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/agent"
@@ -175,7 +176,15 @@ func chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent) {
 			}
 			if view.expandedTools[event.ID] {
 				pickerDivider(c)
-				ui.RichText(c, ui.Span{Text: event.Text, Mono: true}).Size(12).Pre().Layout(layout.PadVH(8, 10))
+				ui.Column(c, func() {
+					ui.RichText(c, ui.Span{Text: event.Text, Mono: true}).Size(12).Pre()
+					if event.ExitCode != nil {
+						ui.Text(c, "退出码 "+strconv.Itoa(*event.ExitCode)).Size(12).Secondary()
+					}
+					if event.Detail != "" {
+						ui.RichText(c, ui.Span{Text: event.Detail, Mono: true}).Size(12).Pre()
+					}
+				}, layout.PadVH(8, 10), layout.Gap(6))
 			}
 		}).Border(1, c.Theme.BorderSecondary).Radius(9).Clip()
 	case event.Role == "user":

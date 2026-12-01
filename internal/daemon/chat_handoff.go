@@ -228,6 +228,7 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if existing.Title == "" {
 		existing.Title = title
 	}
+	session.Pane(pane.ID).ConversationID = existing.ID
 	existing.Trusted = existing.Trusted || command.Trusted
 	if target == nil {
 		target = session
@@ -252,9 +253,24 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if err != nil {
 		return d.returnChatToSource(existing, targetSession, tabID, pane.ID, err)
 	}
+	d.setChatSharedServer(existing, snapshot.SharedServer)
 	d.finishChatHandoff(existing, "", "")
 	return ipc.Result{SessionID: targetSession, TabID: tabID, State: new(d.State()), ChatHost: &snapshot}
 }
+
+func (d *Daemon) setChatSharedServer(conversation model.Conversation, shared bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	current := next.Conversations[conversation.ID]
+	if current.Owner == conversation.Owner && current.CodexShared != shared {
+		current.CodexShared = shared
+		next.Conversations[current.ID] = current
+		_ = d.save(next)
+	}
+}
+
+const codexReopenProblem = "这个 Codex 是在终端里直接启动的，聊天暂时无法接管。重新打开后会继续同一个对话。"
 
 func (d *Daemon) returnChatToSource(conversation model.Conversation, sessionID, tabID, paneID string, problem error) ipc.Result {
 	d.mu.Lock()
@@ -267,7 +283,8 @@ func (d *Daemon) returnChatToSource(conversation model.Conversation, sessionID, 
 	current.Owner = model.ConversationOwner{Surface: "terminal", Instance: paneID, Generation: current.Owner.Generation + 1}
 	message := problem.Error()
 	if strings.Contains(message, "active writer") {
-		message = "Codex 共享后台仍持有原对话。可在终端继续同一对话，释放写入权后再重试。"
+		current.CodexShared = true
+		message = codexReopenProblem
 	}
 	current.PendingHandoff = model.Handoff{Problem: message}
 	next.Conversations[current.ID] = current
@@ -436,6 +453,32 @@ func (d *Daemon) chatToTerminal(request ipc.Control) ipc.Result {
 	return d.openHandoffTerminal(request.SessionID, conversation, lock, request.TerminalPalette)
 }
 
+func (d *Daemon) reopenChatTerminal(request ipc.Control) ipc.Result {
+	d.mu.Lock()
+	current, exists := d.state.Conversations[request.Chat.ConversationID]
+	if !exists || current.Owner.Surface != "terminal" || current.Owner.Generation != request.Chat.Generation ||
+		current.Key.AgentID != "codex" || !validAgentID(current.Key.NativeID) || current.PendingHandoff.ID != "" {
+		d.mu.Unlock()
+		return fail(errors.New("此对话目前无法重新打开"))
+	}
+	source := d.state.Session(request.SessionID).Pane(current.Owner.Instance)
+	if source == nil || !terminalWriterReleased(*source) || liveTerminalWriter(d.state, current.Key, source.ID) {
+		d.mu.Unlock()
+		return fail(errors.New("请先结束源终端里的 Codex"))
+	}
+	d.mu.Unlock()
+	profile, err := chatIdentity(current.Key.AgentID)
+	if err != nil || profile != current.Key.ProfileID {
+		return fail(errors.New("当前 CLI 登录目录与原对话不一致"))
+	}
+	lock, err := chatWriterLock(current.Key)
+	if err != nil {
+		return fail(err)
+	}
+	current.CodexShared = true
+	return d.openHandoffTerminal(request.SessionID, current, lock, request.TerminalPalette)
+}
+
 func (d *Daemon) startConversationPane(session model.Session, previous model.Pane, restore bool) (model.Pane, *terminal, error) {
 	conversation, exists := d.state.Conversations[previous.ConversationID]
 	if !exists || conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != previous.ID ||
@@ -459,7 +502,7 @@ func (d *Daemon) startConversationPane(session model.Session, previous model.Pan
 	if err != nil {
 		return previous, nil, err
 	}
-	pane, term, err := d.startPreparedPane(session.ID, previous.Command, previous.ID, conversation.Key.NativeID, session.Name, restore, "", options, title, nil, lock)
+	pane, term, err := d.startPreparedPaneMode(session.ID, previous.Command, previous.ID, conversation.Key.NativeID, session.Name, restore, "", options, title, nil, conversation.CodexShared, lock)
 	if err != nil {
 		return previous, nil, err
 	}
@@ -498,7 +541,10 @@ func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conver
 	if err != nil {
 		return d.failedHandoffTerminalLocked(next, current, err)
 	}
-	pane, term, err := d.startPreparedPane(session.ID, command, rand.Text(), current.Key.NativeID, session.Name, false, "", options, title, palette, lock)
+	if current.Owner.Surface == "terminal" {
+		current.CodexShared = conversation.CodexShared
+	}
+	pane, term, err := d.startPreparedPaneMode(session.ID, command, rand.Text(), current.Key.NativeID, session.Name, false, "", options, title, palette, current.CodexShared, lock)
 	if err != nil {
 		return d.failedHandoffTerminalLocked(next, current, err)
 	}

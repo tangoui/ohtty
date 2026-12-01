@@ -52,6 +52,7 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 				// The compact sidebar is narrower than the native title buttons.
 				ui.Row(c, func() {}, layout.W(32), layout.Shrink(0))
 			}
+			w.sidebarSearchButton(c)
 			toolButton(c, icon.PanelLeft, "展开侧栏", false, w.toggleSidebar)
 		}
 		var tabs *ui.ScrollBox
@@ -124,16 +125,22 @@ func (w *Window) tabTitle(s model.Session, tab model.Tab) string {
 		}
 		return "Git · " + inspectLabel(filepath.Base(tab.Directory))
 	}
-	if len(tab.Panes) == 0 {
-		return "终端"
+	if pane := w.tabCaptionPane(s, tab); pane != nil {
+		return paneCaption(s, *pane)
 	}
-	pane := &tab.Panes[0]
+	return "终端"
+}
+
+func (w *Window) tabCaptionPane(session model.Session, tab model.Tab) *model.Pane {
+	if len(tab.Panes) == 0 {
+		return nil
+	}
 	if w.view.tab == tab.ID {
-		if current := s.Pane(w.view.pane); current != nil {
-			pane = current
+		if current := session.Pane(w.view.pane); current != nil {
+			return current
 		}
 	}
-	return paneCaption(s, *pane)
+	return &tab.Panes[0]
 }
 
 func tabKindIcon(kind model.TabKind) *icon.Icon {
@@ -152,10 +159,14 @@ func tabKindIcon(kind model.TabKind) *icon.Icon {
 }
 
 func (w *Window) tabTitles(session model.Session) map[string]string {
+	return uniqueTabTitles(session, w.tabTitle)
+}
+
+func uniqueTabTitles(session model.Session, titleFor func(model.Session, model.Tab) string) map[string]string {
 	titles := make(map[string]string, len(session.Tabs))
 	reserved := make(map[string]bool, len(session.Tabs))
 	for _, tab := range session.Tabs {
-		title := w.tabTitle(session, tab)
+		title := titleFor(session, tab)
 		titles[tab.ID], reserved[title] = title, true
 	}
 	next := make(map[string]int)
@@ -183,6 +194,10 @@ func (w *Window) tabTitles(session model.Session) map[string]string {
 func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title string) tabBounds {
 	state := w.sessionAppearance(model.Session{Panes: entry.Panes})
 	chatPane := w.tabChatPane(entry)
+	movedToChat := slices.ContainsFunc(entry.Panes, func(pane model.Pane) bool {
+		_, moved := w.paneChatDestination(pane)
+		return moved
+	})
 	id := entry.ID
 	editing := w.renameTabID == id
 	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.MinW(72), layout.MaxW(164), layout.Shrink(0), layout.Middle(), layout.Gap(6))
@@ -202,7 +217,9 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			node.Description = strconv.Itoa(w.gitSummaries[id].count) + " 项改动"
 		} else if entry.IsTerminal() {
 			node.Description = state.label
-			if chatPane != "" {
+			if movedToChat {
+				node.Description += " · 已转到聊天"
+			} else if chatPane != "" {
 				node.Description += " · 可转聊天"
 			}
 		}
@@ -235,7 +252,11 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		if state.projectBadge() {
 			state.marker(c)
 		}
-		if chatPane != "" {
+		if movedToChat {
+			ui.Tooltip(c, "已转到聊天", func() {
+				ui.Icon(c, lucide.ArrowUpRight).Size(12).Color(c.Theme.Primary.Base)
+			})
+		} else if chatPane != "" {
 			ui.Tooltip(c, "可转聊天", func() {
 				ui.Icon(c, lucide.MessageCircle).Size(12).Color(c.Theme.Primary.Base)
 			})

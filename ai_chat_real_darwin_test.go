@@ -96,7 +96,12 @@ func TestE2ERealChatHandoff(t *testing.T) {
 		}
 		return result
 	}
-	created := call(ipc.Control{Op: "create", Dir: cwd, Command: model.Command{Kind: model.AgentTool, AgentName: provider}})
+	manual := os.Getenv("OHTTY_REAL_CHAT_SHELL") != ""
+	command := model.Command{Kind: model.AgentTool, AgentName: provider}
+	if manual {
+		command = model.Command{Kind: model.Shell}
+	}
+	created := call(ipc.Control{Op: "create", Dir: cwd, Command: command})
 	attach := func(pane string) *client.Stream {
 		t.Helper()
 		s, err := remote.Attach(t.Context(), pane, false)
@@ -112,6 +117,12 @@ func TestE2ERealChatHandoff(t *testing.T) {
 		if _, err := s.Write([]byte(text)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if manual {
+		time.Sleep(time.Second)
+		input(terminal, string(provider))
+		time.Sleep(300 * time.Millisecond)
+		input(terminal, "\r")
 	}
 	// Let interactive setup finish before sending the sole terminal turn.
 	ready := []string{"Claude Code", "Codex"}
@@ -138,7 +149,10 @@ func TestE2ERealChatHandoff(t *testing.T) {
 			break
 		}
 	}
-	const firstPrompt = "Reply exactly OK_TERMINAL. Do not use tools."
+	firstPrompt := "Reply exactly OK_TERMINAL. Do not use tools."
+	if os.Getenv("OHTTY_REAL_CHAT_TOOLS") != "" {
+		firstPrompt = "Run the shell command exactly: printf TOOL_CHECK. Then reply exactly OK_TERMINAL."
+	}
 	time.Sleep(2 * time.Second)
 	input(terminal, firstPrompt)
 	time.Sleep(450 * time.Millisecond)
@@ -169,12 +183,26 @@ func TestE2ERealChatHandoff(t *testing.T) {
 		}
 		return false
 	})
-	var window *automation.Window
-	if os.Getenv(automation.EnvE2E) != "" && os.Getenv("OHTTY_EVIDENCE") != "" {
-		app := automation.Launch(t, ".", "--data-dir", root, "--session", created.SessionID)
-		window = ohttyWindow(app)
-		window.FindContains(a11y.RoleNone, "OK_TERMINAL").Wait()
-		window.SaveScreenshot(filepath.Join(os.Getenv("OHTTY_EVIDENCE"), "handoff-"+string(provider)+"-readonly.png"))
+	evidence := os.Getenv("OHTTY_EVIDENCE")
+	screenshots := os.Getenv(automation.EnvE2E) != "" && evidence != ""
+	openWindow := func(appearance string) (*automation.App, *automation.Window) {
+		app := automation.Launch(t, ".", "--data-dir", root, "--session", created.SessionID, "--appearance", appearance)
+		return app, ohttyWindow(app)
+	}
+	save := func(window *automation.Window, stage, appearance string) {
+		window.SaveScreenshot(filepath.Join(evidence, "t32-"+string(provider)+"-"+stage+"-"+appearance+".png"))
+	}
+	if screenshots {
+		for _, appearance := range []string{"light", "dark"} {
+			app, window := openWindow(appearance)
+			window.FindContains(a11y.RoleNone, "OK_TERMINAL").Wait()
+			if os.Getenv("OHTTY_REAL_CHAT_TOOLS") != "" {
+				window.FindContains(a11y.RoleButton, "printf TOOL_CHECK").Click()
+				window.FindContains(a11y.RoleParagraph, "TOOL_CHECK").Wait()
+			}
+			save(window, "before", appearance)
+			app.Quit()
+		}
 	}
 	time.Sleep(2 * time.Second)
 	result := call(ipc.Control{Op: "terminalToChat", SessionID: created.SessionID, PaneID: created.PaneID,
@@ -186,6 +214,9 @@ func TestE2ERealChatHandoff(t *testing.T) {
 			terminalID, entry.Key.NativeID, entry.Owner.Surface, result.TabID == chatTab.ID, source.Status, entry.PendingHandoff.Problem)
 	}
 	t.Logf("%s terminal → chat native ID %s", provider, entry.Key.NativeID)
+	if result.ChatHost != nil {
+		t.Logf("resumed through original Codex server: %t", result.ChatHost.SharedServer)
+	}
 	hasAssistant := func(history ipc.Result, marker string) bool {
 		for _, event := range history.Chat.Events {
 			if event.Role == "assistant" && strings.Contains(event.Text, marker) {
@@ -201,13 +232,50 @@ func TestE2ERealChatHandoff(t *testing.T) {
 		current := history()
 		return current.ChatHost != nil && current.ChatHost.NativeID == entry.Key.NativeID && !current.ChatHost.Working && hasAssistant(current, "OK_CHAT")
 	})
-	if window != nil {
-		window.Find(a11y.RoleTextbox, "聊天消息").Wait()
-		window.FindContains(a11y.RoleNone, "OK_CHAT").Wait()
-		window.SaveScreenshot(filepath.Join(os.Getenv("OHTTY_EVIDENCE"), "handoff-"+string(provider)+"-writable.png"))
+	var back ipc.Result
+	if screenshots {
+		for _, appearance := range []string{"light", "dark"} {
+			app, window := openWindow(appearance)
+			window.Find(a11y.RoleTab, "").First().Click()
+			window.Find(a11y.RoleButton, "前往聊天").Wait()
+			returnButton := window.Find(a11y.RoleButton, "在终端里接回")
+			returnButton.Wait()
+			if window.Find(a11y.RoleButton, "在原目录重新启动").Count() != 0 {
+				t.Fatal("source tab showed the generic restart action")
+			}
+			if manual {
+				window.Find(a11y.RoleTextbox, "Terminal").Wait()
+			} else {
+				window.Find(a11y.RoleText, "可以在聊天中继续这段对话").Wait()
+			}
+			save(window, "source", appearance)
+			if appearance == "dark" {
+				returnButton.Click()
+				wait("return button reopened the original conversation", 25*time.Second, func() bool {
+					back = call(ipc.Control{Op: "list"})
+					current := back.State.Conversations[entry.ID]
+					if current.Owner.Surface != "terminal" || current.Owner.Instance == created.PaneID {
+						return false
+					}
+					back.SessionID, back.PaneID = result.SessionID, current.Owner.Instance
+					return true
+				})
+				requirePTYText(t, attach(back.PaneID), "OK_TERMINAL", "OK_CHAT")
+				waitTerminalText(t, window, "OK_CHAT")
+				save(window, "returned", appearance)
+			}
+			app.Quit()
+		}
+		app, window := openWindow("light")
+		window.Find(a11y.RoleTextbox, "Terminal").Wait()
+		waitTerminalText(t, window, "OK_CHAT")
+		save(window, "returned", "light")
+		app.Quit()
+	} else {
+		back = call(ipc.Control{Op: "chatToTerminal", SessionID: result.SessionID, TabID: result.TabID,
+			Chat: ipc.ChatRequest{ClientID: "real-chat-to-terminal", ConversationID: entry.ID, Generation: entry.Owner.Generation}})
 	}
-	back := call(ipc.Control{Op: "chatToTerminal", SessionID: result.SessionID, TabID: result.TabID,
-		Chat: ipc.ChatRequest{ClientID: "real-chat-to-terminal", ConversationID: entry.ID, Generation: entry.Owner.Generation}})
+
 	pane := back.State.Session(back.SessionID).Pane(back.PaneID)
 	if pane.AgentID != entry.Key.NativeID || pane.ConversationID != entry.ID {
 		t.Fatalf("chat returned to a different terminal identity")

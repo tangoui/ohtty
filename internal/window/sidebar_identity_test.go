@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,14 +19,39 @@ func TestSidebarFormatsStoredCodexCompletion(t *testing.T) {
 	w.attention.Latest = map[string]model.AttentionEvent{
 		"p": {Reason: model.Done, Source: "codex", Unread: true, Summary: `{"title":"Reply with OK"}`},
 	}
-	short, _, _ := w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
-	if short != "Reply with OK" {
-		t.Fatalf("sidebar title = %q", short)
+	short, full, _ := w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
+	if short != filepath.Base(dir) || !strings.HasSuffix(full, " · Reply with OK") {
+		t.Fatalf("sidebar metadata = %q / %q", short, full)
 	}
 	w.attention.Latest["p"] = model.AttentionEvent{Reason: model.Done, Source: "codex", Unread: true, Summary: `{"title":"truncated`}
-	short, _, _ = w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
-	if short != filepath.Base(dir) {
-		t.Fatalf("sidebar fallback = %q, want the directory", short)
+	short, full, _ = w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
+	if short != filepath.Base(dir) || strings.Contains(full, `{"title"`) {
+		t.Fatalf("sidebar fallback = %q / %q", short, full)
+	}
+}
+
+func TestSidebarTabTitlesUseSessionDirectoryAndPreserveCustomTitles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project")
+	child := filepath.Join(root, "api")
+	terminal := func(id, dir string) model.Tab {
+		return model.Tab{ID: id, Kind: model.TerminalTab, Panes: []model.Pane{{ID: id, LastCommand: "zsh", CurrentDir: dir}}}
+	}
+	s := model.Session{ID: "test", Dir: root, Tabs: []model.Tab{
+		terminal("shell", root), terminal("peer", root), terminal("other", child),
+		{ID: "named", Kind: model.TerminalTab, Name: "zsh · project"},
+		{ID: "files", Kind: model.FilesTab, Directory: root},
+		{ID: "git", Kind: model.GitTab, Directory: root},
+	}}
+	w := Window{gitSummaries: map[string]gitTabSummary{"git": {branch: "main"}}}
+	w.view = selection{session: s.ID, tab: "other", pane: "other"}
+	got := uniqueTabTitles(s, w.sidebarTabTitle)
+	for id, want := range map[string]string{"shell": "zsh", "peer": "zsh 2", "other": "zsh · api", "named": "zsh · project", "files": "文件", "git": "Git · main"} {
+		if got[id] != want {
+			t.Errorf("tab %s = %q, want %q", id, got[id], want)
+		}
+	}
+	if title := w.tabTitles(s)["shell"]; title != "zsh · project" {
+		t.Fatalf("titlebar caption = %q", title)
 	}
 }
 

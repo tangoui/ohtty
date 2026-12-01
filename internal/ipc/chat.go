@@ -41,6 +41,7 @@ type ChatHostSnapshot struct {
 	Generation, Cursor          uint64
 	PID, HostPID                int
 	Working                     bool
+	SharedServer                bool `json:",omitempty"`
 	Pending                     []agent.ChatEvent
 }
 

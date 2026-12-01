@@ -261,7 +261,15 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 						Size(12).Color(c.Theme.Warning.Text)
 				}, layout.PadVH(4, 10)).Bg(c.Theme.Warning.Bg)
 			}
-			if term := w.terms[pane.ID]; term != nil && pane.Status != model.Interrupted {
+			destination, moved := w.paneChatDestination(pane)
+			if moved {
+				w.terminalChatBanner(c, destination)
+			}
+			if moved && pane.Status != model.Running {
+				ui.Column(c, func() {
+					ui.Text(c, "可以在聊天中继续这段对话").Secondary()
+				}, layout.Fill(), layout.Center(), layout.Middle(), layout.Pad(15))
+			} else if term := w.terms[pane.ID]; term != nil && pane.Status != model.Interrupted {
 				ui.Column(c, func() {
 					w.renderTerminal(c, pane.ID, term)
 				}, layout.Fill(), layout.Pad(15), layout.MinH(0), layout.MinW(0)).
@@ -269,10 +277,8 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			} else {
 				w.terminalWithoutStream(c, pane)
 			}
-			if pane.Status == model.Exited && w.terms[pane.ID] != nil {
-				if ui.Button(c, "在原目录重新启动").Small().Disabled(w.client == nil || w.busy).Clicked() {
-					w.restart(pane.ID)
-				}
+			if !moved && pane.Status != model.Running {
+				w.terminalRestartBar(c, pane)
 			}
 			if cornerHovered && !multi && w.renamePaneID != pane.ID {
 				w.terminalPaneTools(c, pane.ID, multiple, layout.Abs(layout.Unset, 4, 6, layout.Unset), layout.Gap(1), layout.Middle())
@@ -337,10 +343,21 @@ func (w *Window) terminalWithoutStream(c *ui.Context, pane model.Pane) {
 		ui.Row(c, func() {
 			ui.Text(c, "───  "+label+"  ───").Size(c.Theme.FontSizeSM).Secondary()
 		}, layout.Center())
-		if pane.Status != model.Running && ui.Button(c, "在原目录重新启动").Small().Text().Disabled(w.client == nil || w.busy).Clicked() {
+	}, layout.Fill(), layout.Center(), layout.Gap(6), layout.Pad(15))
+}
+
+func (w *Window) terminalRestartBar(c *ui.Context, pane model.Pane) {
+	ui.Row(c, func() {
+		label := w.appearance(pane).label
+		if pane.Status == model.Interrupted && !pane.InterruptedAt.IsZero() {
+			label += " · " + pane.InterruptedAt.Local().Format("01/02 15:04")
+		}
+		ui.Text(c, label).Size(12.5).Secondary().Layout(layout.Grow(1), layout.MinW(0))
+		if ui.Button(c, "在原目录重新启动").Small().Disabled(w.client == nil || w.busy).Clicked() {
 			w.restart(pane.ID)
 		}
-	}, layout.Fill(), layout.Center(), layout.Gap(6), layout.Pad(15))
+	}, layout.Middle(), layout.Gap(8), layout.PadVH(8, 12)).
+		Bg(c.Theme.ItemHoverBg).Border(1, c.Theme.BorderSecondary).Radius(8)
 }
 
 func toolButton(c *ui.Context, glyph *icon.Icon, label string, disabled bool, action func()) {

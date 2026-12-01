@@ -98,9 +98,11 @@ func (h *chatHost) snapshot() ipc.ChatHostSnapshot {
 		pending = append(pending, event)
 	}
 	slices.SortFunc(pending, func(a, b agent.ChatEvent) int { return strings.Compare(a.Request, b.Request) })
+	shared, connectsToShared := h.run.(interface{ UsesSharedServer() bool })
 	return ipc.ChatHostSnapshot{Instance: h.config.Instance, Generation: h.config.Generation,
 		PID: h.run.PID(), HostPID: os.Getpid(), NativeID: h.nativeID, Cursor: h.cursor,
-		Pending: pending, Working: h.working, Failure: h.failure, ProcessKey: h.processKey}
+		Pending: pending, Working: h.working, Failure: h.failure, ProcessKey: h.processKey,
+		SharedServer: connectsToShared && shared.UsesSharedServer()}
 }
 
 func (h *chatHost) send(ctx context.Context, request ipc.ChatRequest) error {

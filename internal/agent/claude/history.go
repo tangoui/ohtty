@@ -118,7 +118,11 @@ func HistoryLine(line []byte) []agent.ChatEvent {
 	if json.Unmarshal(frame.Message.Content, &text) == nil && text != "" {
 		return []agent.ChatEvent{{ID: "claude-history:" + frame.UUID, Kind: "history-message", Role: frame.Type, Text: historyText(text)}}
 	}
-	var blocks []struct{ Type, Text, Name, ID string }
+	var blocks []struct {
+		Type, Text, Name, ID string
+		ToolUseID            string `json:"tool_use_id"`
+		Input, Content       json.RawMessage
+	}
 	if json.Unmarshal(frame.Message.Content, &blocks) != nil {
 		return nil
 	}
@@ -129,7 +133,10 @@ func HistoryLine(line []byte) []agent.ChatEvent {
 		case "text":
 			event.Kind, event.Role, event.Text = "history-message", frame.Type, historyText(block.Text)
 		case "tool_use":
-			event.Kind, event.Item, event.Text = "history-tool", block.ID, block.Name
+			event.Kind, event.Item, event.Text = "history-tool", block.ID, agent.ToolCallLabel(block.Name, block.Input)
+		case "tool_result":
+			event.Kind, event.Item = "history-tool-result", block.ToolUseID
+			event.Detail, event.ExitCode = agent.ToolOutput(block.Content)
 		default:
 			continue
 		}

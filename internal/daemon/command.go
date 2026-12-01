@@ -78,6 +78,10 @@ func (d *Daemon) startPane(sessionID, dir string, command model.Command, id, age
 }
 
 func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, agentID, sessionName string, restore bool, pending string, options pty.Options, title string, palette *ipc.TerminalPalette, writerLock ...string) (model.Pane, *terminal, error) {
+	return d.startPreparedPaneMode(sessionID, command, id, agentID, sessionName, restore, pending, options, title, palette, false, writerLock...)
+}
+
+func (d *Daemon) startPreparedPaneMode(sessionID string, command model.Command, id, agentID, sessionName string, restore bool, pending string, options pty.Options, title string, palette *ipc.TerminalPalette, codexShared bool, writerLock ...string) (model.Pane, *terminal, error) {
 	dir := options.Dir
 	if id == "" {
 		id = rand.Text()
@@ -120,7 +124,7 @@ func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, 
 		agentID = newClaudeSessionID()
 		options.Args = append(options.Args, "--session-id", agentID)
 	}
-	if d.hosted && provider == model.Codex && command.Kind != model.Custom && codexNoDaemonSupported(options) {
+	if d.hosted && provider == model.Codex && command.Kind != model.Custom && !codexShared && codexNoDaemonSupported(options) {
 		options.Args = append(options.Args, "--no-daemon")
 	}
 	now := time.Now()

@@ -40,7 +40,7 @@ func (w *Window) currentTerminalDark() bool {
 
 func (w *Window) stampTerminalPalette(request *ipc.Control) {
 	switch request.Op {
-	case "create", "createTab", "createSSHTab", "remoteAgentTerminal", "duplicateTab", "split", "restartPane", "chatToTerminal":
+	case "create", "createTab", "createSSHTab", "remoteAgentTerminal", "duplicateTab", "split", "restartPane", "chatToTerminal", "reopenChatTerminal":
 		host := ""
 		switch request.Op {
 		case "createSSHTab":

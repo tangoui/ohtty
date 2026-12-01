@@ -60,6 +60,8 @@ type codexTranscriptRecord struct {
 	Type    string
 	Payload struct {
 		ID, Type, Role, Name, Phase string
+		CallID                      string `json:"call_id"`
+		Arguments, Input, Output    json.RawMessage
 		Content                     []struct{ Type, Text string }
 	}
 }
@@ -89,7 +91,17 @@ func codexTranscriptEvents(row codexTranscriptRecord, line uint64) []agent.ChatE
 		}
 	case record.Type == "function_call" || record.Type == "custom_tool_call":
 		if record.Name != "" {
-			event.Kind, event.Text = "tool", record.Name
+			arguments := record.Arguments
+			if record.Type == "custom_tool_call" {
+				arguments = record.Input
+			}
+			event.Kind, event.Item, event.Text = "tool", record.CallID, agent.ToolCallLabel(record.Name, arguments)
+			return []agent.ChatEvent{event}
+		}
+	case record.Type == "function_call_output" || record.Type == "custom_tool_call_output":
+		if record.CallID != "" {
+			event.Kind, event.Item = "tool-result", record.CallID
+			event.Detail, event.ExitCode = agent.ToolOutput(record.Output)
 			return []agent.ChatEvent{event}
 		}
 	}
