@@ -119,33 +119,44 @@ func (w *Window) gitMessageControls(c *ui.Context, draft *gitCommitDraft, staged
 	if w.state.Settings.GitCommitAI.Disabled || g.status == "disabled" {
 		return
 	}
-	ui.Row(c, func() {
-		if g.cancel != nil {
-			if ui.Button(c, gitText("aiStop")).Icon(lucide.Square).Small().Text().Clicked() {
-				draft.stopGitMessage()
-			}
-			return
+	if g.cancel != nil {
+		if ui.Button(c, gitText("aiStop")).Icon(lucide.Square).Small().Text().Layout(layout.Shrink(0)).Clicked() {
+			draft.stopGitMessage()
 		}
-		label := gitText("aiGenerate")
-		button := func() {
-			if ui.Button(c, label).Icon(lucide.Sparkles).Small().Text().Disabled(staged == 0 || (g.status != "ready" && g.status != "failed")).Clicked() {
-				w.startGitMessage(draft)
-			}
+	} else {
+		retry := g.status == "ready" || g.status == "failed" || g.status == "sign-in"
+		if ui.Button(c, gitText("aiGenerate")).Icon(lucide.Sparkles).Small().Text().
+			Layout(layout.Shrink(0)).Disabled(staged == 0 || !retry).Clicked() {
+			w.startGitMessage(draft)
 		}
-		switch g.status {
-		case "sign-in", "no-provider", "unsupported", "unavailable", "checking", "failed":
-			ui.Tooltip(c, gitText("ai."+g.status, "detail", g.detail), button)
-		default:
-			button()
-		}
-	}, layout.Shrink(0), layout.Middle(), layout.Gap(4))
+	}
 	if g.truncated {
-		ui.Text(c, gitText("aiTruncated")).Size(c.Theme.FontSizeSM).Secondary().Ellipsis().Layout(layout.MinW(0))
+		gitMessageNotice(c, gitText("aiTruncated"), false)
 	}
-	if g.status == "sign-in" || g.status == "no-provider" || g.status == "unsupported" ||
-		g.status == "unavailable" || g.status == "failed" {
-		ui.Text(c, gitText("ai."+g.status, "detail", g.detail)).Size(c.Theme.FontSizeSM).Secondary().Ellipsis().Layout(layout.MinW(0))
+	switch g.status {
+	case "sign-in":
+		command := "codex login"
+		if g.detail == "claude" {
+			command = "claude auth login"
+		}
+		gitMessageNotice(c, gitText("ai.sign-in", "command", command), true)
+	case "failed":
+		gitMessageNotice(c, gitText("ai.failed", "detail", g.detail), true)
+	case "no-provider", "unsupported", "unavailable":
+		gitMessageNotice(c, gitText("ai."+g.status), false)
 	}
+}
+
+func gitMessageNotice(c *ui.Context, message string, warn bool) {
+	colour, icon := c.Theme.TextSecondary, lucide.Info
+	if warn {
+		colour, icon = c.Theme.Warning.Text, lucide.TriangleAlert
+	}
+	ui.Row(c, func() {
+		ui.Icon(c, icon).Size(14).Color(colour)
+		ui.Text(c, message).Size(c.Theme.FontSizeSM).Color(colour).
+			Layout(layout.Grow(1), layout.MinW(0))
+	}, layout.Gap(5), layout.PadVH(0, 5), layout.Shrink(0), layout.MinW(0))
 }
 
 func (w *Window) gitCommitAISettings(c *ui.Context) {
@@ -167,7 +178,7 @@ func (w *Window) gitCommitAISettings(c *ui.Context) {
 			if provider, ok := agent.Lookup(settings.Provider); ok {
 				label = provider.Name
 			}
-			menu := dismissibleDropdown(c, ui.Dropdown(c, items), func() {
+			menu := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick), func() {
 				ui.Button(c, label).Small().A11yLabel(gitText("aiProvider"))
 			})
 			if key := menu.Clicked(); key != "" {

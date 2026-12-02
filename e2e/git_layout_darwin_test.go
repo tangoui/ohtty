@@ -30,7 +30,8 @@ func TestE2EGitLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("TANGO_LAUNCH_BACKGROUND", "1")
+	t.Setenv("TANGO_LAUNCH_BACKGROUND", "0")
+	isolateGitWorkbenchTools(t)
 	root, _, remote := workspaceFixture(t)
 	project := filepath.Join(home, "projects")
 	repo := filepath.Join(project, "kkdesk")
@@ -101,21 +102,24 @@ func TestE2EGitLayout(t *testing.T) {
 		git(repo, "commit", "-m", title)
 	}
 
-	if err := remote.Call(t.Context(), ipc.Control{Op: "create", Dir: project, Name: "Git 布局验收", Command: model.Command{Kind: model.Shell}}, nil); err != nil {
+	var created ipc.Result
+	if err := remote.Call(t.Context(), ipc.Control{Op: "create", Dir: project, Name: "Git 布局验收", Command: model.Command{Kind: model.Shell}}, &created); err != nil {
+		t.Fatal(err)
+	}
+	var gitTab ipc.Result
+	if err := remote.Call(t.Context(), ipc.Control{Op: "openInspectionTab", SessionID: created.SessionID,
+		TabKind: model.GitTab, Inspect: ipc.InspectionRequest{UseSessionDir: true}}, &gitTab); err != nil {
 		t.Fatal(err)
 	}
 	for _, appearance := range []string{"light", "dark"} {
 		t.Run(appearance, func(t *testing.T) {
-			app := automation.Launch(t, repositoryRoot, "--data-dir", root, "--appearance", appearance)
-			win := ohttyWindow(app)
+			win := launchGitFixtureWindow(t, root, appearance, created.SessionID, gitTab.TabID)
 			capture := func(scene string) {
 				if dir := os.Getenv("OHTTY_T63_EVIDENCE"); dir != "" {
 					win.SaveScreenshot(filepath.Join(dir, scene+"-"+appearance+".png"))
 				}
 			}
-			win.Find(a11y.RoleTab, "zsh · projects").Click()
-			win.Find(a11y.RoleTextbox, "Terminal").Wait()
-			win.Press("CmdOrCtrl+Shift+G")
+			win.Find(a11y.RoleTab, "Git · projects").Click()
 			win.Find(a11y.RoleButton, "工作树 · ohtty").Click()
 			child := win.Find(a11y.RoleButton, "ohtty-review").Bounds()
 			win.Find(a11y.RoleButton, "工作树 · kkdesk").Click()
@@ -188,6 +192,10 @@ func TestE2EGitLayout(t *testing.T) {
 				t.Errorf("hunk title is outside its controls: previous %+v, title %+v, next %+v", previous, header, next)
 			}
 			win.Press("CmdOrCtrl+Shift+[")
+			win.Find(a11y.RoleTab, "Git · projects").WaitState(a11y.Selected)
+			terminal := win.Find(a11y.RoleTab, "zsh · projects")
+			terminal.ClickPointer()
+			terminal.WaitState(a11y.Selected)
 			win.Find(a11y.RoleTextbox, "Terminal").Wait()
 		})
 	}

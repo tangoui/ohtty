@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,43 +19,12 @@ import (
 var ErrGitMessageAuth = errors.New("agent sign-in required")
 var ErrGitMessageUnsupported = errors.New("agent does not support commit message generation")
 
-func GitMessageAuth(ctx context.Context, id ID, executable string) error {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	var args []string
-	switch id {
-	case "claude":
-		args = []string{"auth", "status", "--json"}
-	case "codex":
-		args = []string{"login", "status"}
-	default:
-		return ErrGitMessageUnsupported
-	}
-	cmd := exec.CommandContext(ctx, executable, args...)
-	cmd.Env = envscrub.Environ()
-	cmd.WaitDelay = 200 * time.Millisecond
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if id == "claude" {
-		var status struct{ LoggedIn *bool }
-		if json.Unmarshal(out, &status) == nil && status.LoggedIn != nil {
-			if *status.LoggedIn && err == nil {
-				return nil
-			}
-			return ErrGitMessageAuth
-		}
-	} else if err == nil && strings.Contains(strings.ToLower(string(out)), "logged in") && !gitMessageAuthRequired(string(out)) {
-		return nil
-	}
-	if gitMessageAuthRequired(string(out)) {
-		return ErrGitMessageAuth
-	}
-	return ErrGitMessageUnsupported
-}
+var gitMessageUnauthorized = regexp.MustCompile(`(?i)\b(?:status(?: code)?[ :=]+401|http(?:/[0-9.]+)?[ :]+401|401 unauthorized)\b`)
 
 func gitMessageAuthRequired(text string) bool {
+	if gitMessageUnauthorized.MatchString(text) {
+		return true
+	}
 	text = strings.ToLower(text)
 	for _, marker := range []string{"not logged in", "not signed in", "login required", "sign in required", "authentication required", "invalid api key", "unauthorized", "please log in"} {
 		if strings.Contains(text, marker) {
@@ -102,7 +72,7 @@ func StreamGitMessage(ctx context.Context, id ID, executable string, prompt io.R
 	scan := bufio.NewScanner(stdout)
 	scan.Buffer(make([]byte, 4096), 2<<20)
 	emitted := 0
-	authRequired := false
+	authRequired, failed := false, false
 	for scan.Scan() {
 		var event struct {
 			Type, Message, Result string
@@ -117,10 +87,16 @@ func StreamGitMessage(ctx context.Context, id ID, executable string, prompt io.R
 		if json.Unmarshal(scan.Bytes(), &event) != nil {
 			continue
 		}
-		authRequired = authRequired ||
-			(event.Type == "error" && gitMessageAuthRequired(event.Message)) ||
-			(event.Type == "turn.failed" && gitMessageAuthRequired(event.Error.Message)) ||
-			(event.Type == "result" && event.IsError && gitMessageAuthRequired(event.Result))
+		switch {
+		case event.Type == "error":
+			authRequired = authRequired || gitMessageAuthRequired(event.Message)
+		case event.Type == "turn.failed":
+			failed = true
+			authRequired = authRequired || gitMessageAuthRequired(event.Error.Message)
+		case event.Type == "result" && event.IsError:
+			failed = true
+			authRequired = authRequired || gitMessageAuthRequired(event.Result)
+		}
 		text := ""
 		switch {
 		case id == "claude" && event.Type == "stream_event" && event.Event.Type == "content_block_delta" && event.Event.Delta.Type == "text_delta":
@@ -151,11 +127,14 @@ func StreamGitMessage(ctx context.Context, id ID, executable string, prompt io.R
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if authRequired || gitMessageAuthRequired(stderr.buf.String()) {
+	if (err != nil || failed || emitted == 0) && (authRequired || gitMessageAuthRequired(stderr.buf.String())) {
 		return ErrGitMessageAuth
 	}
 	if err != nil {
 		return err
+	}
+	if failed {
+		return errors.New("agent could not generate a commit message")
 	}
 	if emitted == 0 {
 		return errors.New("agent returned no commit message")

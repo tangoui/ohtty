@@ -141,8 +141,14 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	}
 	w.appearanceSetting = appearance
 	w.settingsSection = generalSection
+	width := 1140
+	if os.Getenv("TANGO_AUTOMATION_TOKEN_FILE") != "" || os.Getenv("TANGO_E2E") != "" {
+		if requested, err := strconv.Atoi(os.Getenv("OHTTY_E2E_WINDOW_WIDTH")); err == nil && requested >= minWindowWidth && requested <= 2400 {
+			width = requested
+		}
+	}
 	runner, surface, err := uihost.Open(m.app, uihost.Options{Surface: tango.SurfaceOptions{
-		Title: "ohtty", Width: 1140, Height: 720, MinWidth: minWindowWidth, MinHeight: minWindowHeight, Resizable: true, Centered: true,
+		Title: "ohtty", Width: width, Height: 720, MinWidth: minWindowWidth, MinHeight: minWindowHeight, Resizable: true, Centered: true,
 		Appearance: windowAppearance(), AcceptFiles: true,
 	}, Theme: themeMode, Flavor: func(dark bool, _ *theme.Color) *theme.Theme {
 		return configuredWorkspaceTheme(dark, m.sidebar.TerminalAppearance)

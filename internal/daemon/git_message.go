@@ -54,7 +54,7 @@ func readGitCommitPrompt(ctx context.Context, repo gitRepository) ([]byte, bool,
 	return prompt, truncated, nil
 }
 
-func (d *Daemon) gitMessageProvider(ctx context.Context) (agent.ID, string, string) {
+func (d *Daemon) gitMessageProvider() (agent.ID, string, string) {
 	d.mu.Lock()
 	settings := d.state.Settings
 	provider := settings.GitCommitAI.Provider
@@ -76,18 +76,9 @@ func (d *Daemon) gitMessageProvider(ctx context.Context) (agent.ID, string, stri
 	if executable == "" {
 		executable = descriptor.Program
 	}
-	if !filepath.IsAbs(executable) {
-		var err error
-		executable, err = exec.LookPath(executable)
-		if err != nil {
-			return provider, "", "unavailable"
-		}
-	}
-	if err := agent.GitMessageAuth(ctx, provider, executable); err != nil {
-		if errors.Is(err, agent.ErrGitMessageAuth) {
-			return provider, executable, "sign-in"
-		}
-		return provider, executable, "unavailable"
+	executable, err := exec.LookPath(executable)
+	if err != nil {
+		return provider, "", "unavailable"
 	}
 	return provider, executable, "ready"
 }
@@ -128,7 +119,7 @@ func (d *Daemon) streamGitMessage(ctx context.Context, scope ipc.Control, emit f
 	send := func(status, text, detail string, truncated bool) {
 		emit(ipc.GitMessageEvent{Token: token, Status: status, Text: text, Detail: detail, Truncated: truncated})
 	}
-	provider, executable, status := d.gitMessageProvider(ctx)
+	provider, executable, status := d.gitMessageProvider()
 	if status != "ready" {
 		send(status, "", string(provider), false)
 		return
@@ -185,7 +176,7 @@ func (p *gitWritePeer) beginGitMessage(id uint64, scope ipc.Control) {
 			p.mu.Unlock()
 		}()
 		if scope.Op == "gitMessageStatus" {
-			provider, _, status := p.daemon.gitMessageProvider(ctx)
+			provider, _, status := p.daemon.gitMessageProvider()
 			p.reply(id, ipc.Result{GitMessage: &ipc.GitMessageEvent{Status: status, Detail: string(provider)}})
 			return
 		}

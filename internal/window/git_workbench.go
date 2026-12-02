@@ -217,8 +217,9 @@ func (w *Window) gitWorkbenchMenu(c *ui.Context) {
 			Disabled: b.busy || b.mode == "" || w.inspection.git.status.Head == ""},
 		{Key: "worktree", Label: gitText("worktrees"), Icon: lucide.GitBranch, Disabled: w.isRemoteInspectionTab()},
 	}
-	menu := ui.Dropdown(c, items).Size(ui.Small).Check("tree", &b.tree)
-	menu.Button("⋯")
+	menu := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Size(ui.Small).Check("tree", &b.tree), func() {
+		ui.Button(c, "⋯").Small().Text()
+	})
 	switch menu.Clicked() {
 	case "soft-undo":
 		w.confirmGitSoftUndo()
@@ -343,7 +344,6 @@ func (w *Window) gitWorkbenchDialogs(c *ui.Context) {
 	if b.pending != nil {
 		open := true
 		modal := adaptiveModal(c, &open, b.confirmTitle, confirmWidth)
-		modal.Body(func() { ui.Text(c, b.confirmDetail) })
 		modal.Footer(func() {
 			if ui.Button(c, gitText("cancel")).Text().Clicked() {
 				b.pending = nil
@@ -356,6 +356,7 @@ func (w *Window) gitWorkbenchDialogs(c *ui.Context) {
 				}
 			}
 		})
+		modal.Body(func() { ui.Text(c, b.confirmDetail) })
 		if !open {
 			b.pending = nil
 		}
@@ -387,7 +388,7 @@ func (w *Window) gitWorkbenchDialogs(c *ui.Context) {
 		})
 	}
 	if b.undoOpen {
-		modal := adaptiveModal(c, &b.undoOpen, gitText("recentUndo"), detailWidth)
+		modal := adaptiveModal(c, &b.undoOpen, gitText("recentUndo"), detailWidth).NoFooter()
 		scrollModalBody(c, modal, false, func() {
 			if len(b.undo) == 0 {
 				ui.Text(c, gitText("undoEmpty")).Secondary()
@@ -407,10 +408,6 @@ func (w *Window) gitWorkbenchDialogs(c *ui.Context) {
 	}
 	if b.terminalOpen {
 		modal := adaptiveModal(c, &b.terminalOpen, gitText("terminal"), detailWidth)
-		modal.Body(func() {
-			ui.Text(c, gitText("terminalInstructions")).Secondary()
-			ui.Text(c, b.terminalCommand).Layout(layout.MinW(0), layout.Pad(8))
-		})
 		modal.Footer(func() {
 			if ui.Button(c, gitText("copy")).Small().Clicked() && w.manager != nil {
 				w.fileActionError(clipboard.WriteText(w.manager.app, b.terminalCommand))
@@ -419,6 +416,10 @@ func (w *Window) gitWorkbenchDialogs(c *ui.Context) {
 				b.terminalOpen = false
 				w.openGitTerminal()
 			}
+		})
+		modal.Body(func() {
+			ui.Text(c, gitText("terminalInstructions")).Secondary()
+			ui.Text(c, b.terminalCommand).Layout(layout.MinW(0), layout.Pad(8))
 		})
 	}
 }

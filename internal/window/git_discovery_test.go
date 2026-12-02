@@ -93,3 +93,33 @@ func TestGitDiscoveryLimitNoticeDoesNotOverlapRows(t *testing.T) {
 		t.Fatalf("notice %+v overlaps repository row %+v", notice, row)
 	}
 }
+
+func TestGitDiscoveryRescanSitsAtEndOfHeader(t *testing.T) {
+	for _, loading := range []bool{false, true} {
+		w := Window{home: "/home/demo", client: &client.Client{}}
+		w.client.Welcome.Capabilities = ipc.GitDiscoveryV1
+		w.inspection.git = gitInspection{directory: "/home/demo", status: &ipc.GitStatus{}, discoveryLoading: loading, discovery: &ipc.GitDiscovery{
+			Entries: []ipc.GitRepositoryEntry{{Path: []byte("projects/alpha"), Kind: "repository", Branch: "main"}},
+		}}
+		d := ui.NewDriver(func(c *ui.Context) {
+			ui.Column(c, func() { w.gitPage(c) }, layout.Fill())
+		}, ui.DriverOptions{Width: 960, Height: 400, Accessibility: true})
+		d.Settle()
+		title, ok := d.FindText("发现的仓库")
+		if !ok {
+			t.Fatal("missing discovery title")
+		}
+		buttons := d.A11yFindAll(a11y.RoleButton, "重新扫描")
+		if len(buttons) != 1 {
+			t.Fatalf("loading=%v: want one rescan button, got %d", loading, len(buttons))
+		}
+		b := buttons[0].Bounds
+		titleMid, buttonMid := title.Y+title.H/2, b.Y+b.H/2
+		if d := titleMid - buttonMid; d > 3 || d < -3 {
+			t.Fatalf("loading=%v: rescan %+v not on the title row %+v", loading, b, title)
+		}
+		if b.X+b.W < 960-40 {
+			t.Fatalf("loading=%v: rescan %+v is not at the right end", loading, b)
+		}
+	}
+}

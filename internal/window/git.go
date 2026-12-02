@@ -340,10 +340,10 @@ func (w *Window) gitPage(c *ui.Context) {
 	case g.status == nil:
 		gitEmpty(c, gitText("loading"))
 	case !g.status.Repository:
-		toolButton(c, lucide.RefreshCw, gitText("refresh"), false, func() { w.refreshGit(true) })
 		if w.client != nil && w.client.Welcome.Capabilities&ipc.GitDiscoveryV1 != 0 {
 			w.gitDiscoveryPanel(c)
 		} else {
+			toolButton(c, lucide.RefreshCw, gitText("refresh"), false, func() { w.refreshGit(true) })
 			gitEmpty(c, gitText("noRepo"))
 		}
 	default:

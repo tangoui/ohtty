@@ -9,6 +9,8 @@ import (
 func inheritedMarker(key string) bool {
 	key = strings.ToUpper(key)
 	switch key {
+	case "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY":
+		return false
 	case "CLAUDECODE", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID",
 		"CODEX_CI", "CODEX_VERSION", "__CFBUNDLEIDENTIFIER", "TERM_SESSION_ID":
 		return true

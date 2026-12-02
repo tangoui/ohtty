@@ -183,6 +183,9 @@ func (w *Window) runGitCommit(draft *gitCommitDraft, intent ipc.GitWriteRequest)
 			draft.recordResult(result)
 		}
 		if result.Status == ipc.GitWriteSuccess {
+			if status := w.inspection.git.status; status != nil && result.Head != "" {
+				status.Head, status.Unborn = result.Head, false
+			}
 			w.refreshGit(true)
 		}
 	})

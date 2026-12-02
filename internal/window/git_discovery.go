@@ -87,6 +87,8 @@ func (w *Window) gitDiscoveryPanel(c *ui.Context) {
 		ui.Row(c, func() {
 			ui.Text(c, i18n.Text("git.discovered")).Weight(text.Medium)
 			ui.Input(c, &g.discoveryFilter).Placeholder(i18n.Text("git.search")).A11yLabel(i18n.Text("git.filter")).Layout(layout.Grow(1), layout.MaxW(280))
+			ui.Div(c, layout.Grow(1))
+			w.gitRescanButton(c)
 		}, layout.Middle(), layout.Gap(12), layout.PadVH(4, 12))
 		if g.discoveryLoading {
 			gitDiscoveryNotice(c, lucide.LoaderCircle, i18n.Text("git.scanning"), c.Theme.TextSecondary)
@@ -297,4 +299,24 @@ func gitDiscoveryNotice(c *ui.Context, glyph *icon.Icon, label string, color the
 		ui.Icon(c, glyph).Size(14).Color(color)
 		ui.Text(c, label).Size(c.Theme.FontSizeSM).Color(color).NoWrap().Ellipsis().Layout(layout.MinW(0))
 	}, layout.H(28), layout.Shrink(0), layout.Middle(), layout.Gap(6), layout.PadVH(0, 12+gitDiscoveryPad))
+}
+
+// gitRescanButton sits at the end of the discovery header and spins while
+// the scan runs.
+func (w *Window) gitRescanButton(c *ui.Context) {
+	g := &w.inspection.git
+	label := i18n.Text("git.rescan")
+	ui.Tooltip(c, label, func() {
+		ui.Disabled(c, g.discoveryLoading, func() {
+			if g.discoveryLoading {
+				ui.Row(c, func() {
+					ui.Icon(c, lucide.LoaderCircle).Size(16).Color(c.Theme.TextSecondary).Spin()
+				}, layout.Size(28, 28), layout.Center()).Semantics(a11y.RoleButton, label)
+				return
+			}
+			if ui.IconButton(c, lucide.RefreshCw, label).Size(28, 16).Clicked() {
+				w.refreshGit(true)
+			}
+		})
+	})
 }
