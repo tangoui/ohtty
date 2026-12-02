@@ -175,10 +175,10 @@ func (w *Window) sidebarEmpty(c *ui.Context) {
 
 func (w *Window) sidebarHeader(c *ui.Context) {
 	ui.Row(c, func() {
-		if w.manager != nil && windowAppearance().TitleBar != 0 {
+		if w.manager != nil && systemTrafficLights() {
 			ui.Row(c, func() {}, layout.W(66), layout.Shrink(0))
 		}
-		ui.Row(c, func() {}, layout.Fill())
+		titleDragArea(c, workspaceTitleHeight-titleControlBottomInset())
 		size := float32(24)
 		if w.sidebarPixels() < 220 {
 			size = 18
@@ -234,7 +234,7 @@ func hostLabel(host string) string {
 func (w *Window) compactSidebar(c *ui.Context) {
 	attention, regular := w.compactSessionGroups()
 	ui.Column(c, func() {
-		if w.manager != nil && windowAppearance().TitleBar != 0 {
+		if w.manager != nil && systemTrafficLights() {
 			ui.Row(c, func() {}, layout.H(workspaceTitleHeight+4))
 		}
 		ui.Scroll(c, func() {

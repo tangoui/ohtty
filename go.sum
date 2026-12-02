@@ -23,8 +23,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833 h1:m7a30wJ45djC/ls5amVj1TymLhb/pO+n3fG+Cjm05nY=
 github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833/go.mod h1:8/zr1Tv0+cKpVtGCEB/7YfRXr2TszsMxMXLaT8YuBgU=
-github.com/tangoui/tango v0.5.2-0.20261202123752-1dd67bc3605b h1:inab3MMl2DJ3tJZuuX+f/gsygIxjvMIIZXZAXH85FXU=
-github.com/tangoui/tango v0.5.2-0.20261202123752-1dd67bc3605b/go.mod h1:T9sdHDwSQlwi0ac9TE5eMDpwMyDckx4QbSxzVdiMwcc=
+github.com/tangoui/tango v0.5.2-0.20261202135539-3032f9ce7ff1 h1:bGBSVt8UcdJKDsC3HMXX7jUxYsyofozLPJ45abaPLT0=
+github.com/tangoui/tango v0.5.2-0.20261202135539-3032f9ce7ff1/go.mod h1:T9sdHDwSQlwi0ac9TE5eMDpwMyDckx4QbSxzVdiMwcc=
 go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
 go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.57.0 h1:3ZVCjf8Ggz7zneR/EHRVx68Ctf+2pmIMP2UFhh9cC6M=

@@ -158,7 +158,7 @@ func (w *Window) settingsWorkspace(c *ui.Context) {
 		commit: func(value float32) { w.setPageSplit("settings", value) }}
 	split.body(c, func() {
 		ui.Column(c, func() {
-			ui.Row(c, func() {}, layout.H(workspaceTitleHeight))
+			ui.Row(c, func() { titleDragArea(c, workspaceTitleHeight) }, layout.H(workspaceTitleHeight))
 			if ui.Button(c, i18n.Text("settings.back")).Icon(lucide.ArrowLeft).Text().Small().Clicked() {
 				w.closeSettings()
 			}
@@ -175,22 +175,37 @@ func (w *Window) settingsWorkspace(c *ui.Context) {
 			w.settingsNavigationGroup(c, i18n.Text("settings.system"), systemSettingsSections())
 		}, layout.Fill(), layout.PadVH(0, 12), layout.Gap(5))
 	}, func() {
+		// A frameless window keeps its buttons in a title row above the
+		// card, as the workspace's tab bar does (window_frame.go).
+		controls := drawsWindowControls(c)
+		top := float32(8)
+		if controls {
+			top = 0
+		}
 		ui.Column(c, func() {
-			ui.Row(c, func() {
-				ui.Text(c, i18n.Text("settings.breadcrumb", "section", settingsSectionTitle(w.settingsSection))).Size(c.Theme.FontSizeSM).Secondary()
-			}, layout.H(42), layout.Middle(), layout.PadVH(0, 22))
-			ui.Scroll(c, func() {
+			if controls {
 				ui.Row(c, func() {
-					ui.Column(c, func() {
-						w.settingsContent(c)
-						if w.settingsError != "" {
-							ui.Text(c, w.settingsError).Secondary()
-						}
-					}, layout.Fill(), layout.MaxW(settingsWidth.fit(c.Size().W)), layout.MinW(0), layout.Gap(18))
-				}, layout.Fill(), layout.Center(), layout.PadVH(18, 22))
-			}, layout.Fill(), layout.MinH(0), layout.MinW(0))
-		}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Top: 8, Right: 8, Bottom: 8})).
-			Bg(workspaceCard(c.Theme)).Border(1, c.Theme.BorderSecondary).Radius(10).Clip()
+					titleDragArea(c, workspaceTitleHeight)
+					windowControls(c, workspaceTitleHeight)
+				}, layout.H(workspaceTitleHeight), layout.Middle(), layout.Shrink(0))
+			}
+			ui.Column(c, func() {
+				ui.Row(c, func() {
+					ui.Text(c, i18n.Text("settings.breadcrumb", "section", settingsSectionTitle(w.settingsSection))).Size(c.Theme.FontSizeSM).Secondary()
+				}, layout.H(42), layout.Middle(), layout.PadVH(0, 22))
+				ui.Scroll(c, func() {
+					ui.Row(c, func() {
+						ui.Column(c, func() {
+							w.settingsContent(c)
+							if w.settingsError != "" {
+								ui.Text(c, w.settingsError).Secondary()
+							}
+						}, layout.Fill(), layout.MaxW(settingsWidth.fit(c.Size().W)), layout.MinW(0), layout.Gap(18))
+					}, layout.Fill(), layout.Center(), layout.PadVH(18, 22))
+				}, layout.Fill(), layout.MinH(0), layout.MinW(0))
+			}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Top: top, Right: 8, Bottom: 8})).
+				Bg(workspaceCard(c.Theme)).Border(1, c.Theme.BorderSecondary).Radius(10).Clip()
+		}, layout.Fill(), layout.MinW(0), layout.MinH(0))
 	})
 	if w.settingsSection == hostsSection {
 		w.sshHostDrawer(c)

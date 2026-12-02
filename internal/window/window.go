@@ -417,12 +417,11 @@ type Window struct {
 	settingsSaving                     bool
 }
 
+// windowAppearance hides the system title bar everywhere: the title rows
+// are drawn by the page (window_frame.go). Tango's macOS GPU canvases also
+// require the opaque window this keeps.
 func windowAppearance() tango.Appearance {
-	if runtime.GOOS == "darwin" {
-		// Tango's macOS GPU canvases require an opaque window.
-		return tango.Appearance{TitleBar: tango.TitleBarHidden}
-	}
-	return tango.Appearance{}
+	return tango.Appearance{TitleBar: tango.TitleBarHidden}
 }
 
 func (w *Window) applyTarget() {

@@ -1,0 +1,58 @@
+package window
+
+import (
+	"runtime"
+
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/theme"
+)
+
+// ohtty draws its own title rows on every platform (TitleBarHidden). macOS
+// keeps its traffic lights over them; elsewhere the window is frameless:
+// windowControls draws the window buttons and Tango resizes the window from
+// its edges.
+
+// systemTrafficLights reports whether the system draws the window buttons
+// over the title rows (macOS), which then leave room for them.
+func systemTrafficLights() bool { return runtime.GOOS == "darwin" }
+
+// titleDragArea fills the empty part of a title row: pressing it moves the
+// window and a double click maximizes or restores it (ui.TitleBar).
+func titleDragArea(c *ui.Context, height float32) {
+	ui.ConfigProvider(c).Components(theme.Components{TitleBar: theme.TitleBarToken{
+		Height: height, Bg: theme.Transparent, BorderColor: theme.Transparent,
+		PaddingInline: theme.ZeroPx, Gap: theme.ZeroPx,
+	}}).Body(func() {
+		ui.TitleBar(c).Controls(ui.WindowControlsNone).Layout(layout.Grow(1), layout.MinW(0))
+	})
+}
+
+// drawsWindowControls reports whether the title row ends with the window
+// buttons: the window is frameless and has no system buttons. Pages drawn
+// without a window frame (tests, previews) draw none.
+func drawsWindowControls(c *ui.Context) bool {
+	f, ok := c.Window().(ui.WindowFrame)
+	if !ok {
+		return false
+	}
+	info := f.FrameInfo()
+	return !info.SystemTitleBar && !info.SystemButtons
+}
+
+// windowControls ends a title row with the minimize, maximize and close
+// buttons of a frameless window.
+func windowControls(c *ui.Context, height float32) {
+	if drawsWindowControls(c) {
+		ui.WindowControls(c).Height(height)
+	}
+}
+
+// titleRowEnd is the end padding of a title row: the window buttons sit in
+// the window's corner.
+func titleRowEnd(c *ui.Context) float32 {
+	if drawsWindowControls(c) {
+		return 0
+	}
+	return 8
+}

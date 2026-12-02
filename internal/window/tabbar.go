@@ -54,7 +54,7 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 			titles = w.visibleTabTitles(*session, entries, false)
 		}
 		if w.sidebarCollapsed {
-			if windowAppearance().TitleBar != 0 {
+			if systemTrafficLights() {
 				// The compact sidebar is narrower than the native title buttons.
 				ui.Row(c, func() {}, layout.W(32), layout.Shrink(0))
 			}
@@ -74,9 +74,11 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 					}
 				}, layout.H(workspaceTitleHeight-inset), layout.Middle(), layout.Gap(3),
 					layout.Padding(geom.Insets{Left: tabLeadingGutter, Right: w.tabScrollTail}))
-			}, layout.Fill(), layout.H(workspaceTitleHeight), layout.MinW(0),
+			}, layout.Shrink(1), layout.H(workspaceTitleHeight), layout.MinW(0),
 				layout.Self(layout.AlignStart), layout.Margin(geom.Insets{Bottom: -inset}))
 		})
+		// The rest of the row moves the window (window_frame.go).
+		titleDragArea(c, workspaceTitleHeight-inset)
 		tabs.Semantics(a11y.RoleTabList, i18n.Text("sidebar.sessionTabs"))
 		w.wheelTabs(c, tabs)
 		w.alignTabScroll(c, tabs, bounds)
@@ -92,8 +94,9 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 			w.tabOverflow(c)
 			w.tabCreationControls(c)
 		}
+		windowControls(c, workspaceTitleHeight)
 	}, layout.H(workspaceTitleHeight), layout.Gap(4), layout.Middle(),
-		layout.Padding(geom.Insets{Left: 2, Right: 8, Bottom: titleControlBottomInset()})).Bg(tabBarBackground(c.Theme))
+		layout.Padding(geom.Insets{Left: 2, Right: titleRowEnd(c), Bottom: titleControlBottomInset()})).Bg(tabBarBackground(c.Theme))
 	return session
 }
 
@@ -418,7 +421,7 @@ const (
 )
 
 func titleControlBottomInset() float32 {
-	if windowAppearance().TitleBar != 0 {
+	if systemTrafficLights() {
 		return 6 // macOS places the traffic-light center 16 pt from the content top.
 	}
 	return 0
