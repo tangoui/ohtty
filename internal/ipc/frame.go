@@ -30,6 +30,16 @@ const (
 	GitUpdates
 	GitDiscoveryProgress
 	AgentInventoryChanged
+	GitWriteData
+	GitWriteAccepted
+	GitWritePrepareData
+	GitWriteAck
+	GitMessageData
+	AIRequest
+	AIResponse
+	AIResourceUpdate
+	FileSearchProgress
+	FileSaveRequest
 )
 
 const (
@@ -52,18 +62,29 @@ type Frame struct {
 }
 
 func ReadFrame(r io.Reader, limit uint32) (Frame, error) {
+	return readFrame(r, limit, limit)
+}
+
+func readFileSaveFrame(r io.Reader) (Frame, error) {
+	return readFrame(r, MaxFrame, MaxInspection)
+}
+
+func readFrame(r io.Reader, limit, saveLimit uint32) (Frame, error) {
 	var head [4 + frameHeader]byte
 	if _, err := io.ReadFull(r, head[:4]); err != nil {
 		return Frame{}, err
 	}
 	length := binary.BigEndian.Uint32(head[:4])
-	if length < frameHeader || length > limit {
+	if length < frameHeader || length > saveLimit {
 		return Frame{}, ErrFrameSize
 	}
 	if _, err := io.ReadFull(r, head[4:]); err != nil {
 		return Frame{}, err
 	}
 	f := Frame{Kind: Kind(head[4]), ID: binary.BigEndian.Uint64(head[5:13]), Stream: binary.BigEndian.Uint64(head[13:21]), Sequence: binary.BigEndian.Uint64(head[21:29])}
+	if length > limit && f.Kind != FileSaveRequest {
+		return Frame{}, ErrFrameSize
+	}
 	if length > frameHeader {
 		f.Payload = make([]byte, length-frameHeader)
 		_, err := io.ReadFull(r, f.Payload)
@@ -73,7 +94,11 @@ func ReadFrame(r io.Reader, limit uint32) (Frame, error) {
 }
 
 func WriteFrame(w io.Writer, f Frame) error {
-	if len(f.Payload) > MaxFrame-frameHeader {
+	limit := MaxFrame
+	if f.Kind == FileSaveRequest {
+		limit = MaxInspection
+	}
+	if len(f.Payload) > limit-frameHeader {
 		return ErrFrameSize
 	}
 	var header [4 + frameHeader]byte
@@ -105,13 +130,15 @@ func writeFull(w io.Writer, data []byte) error {
 type Hello struct {
 	Min, Max     uint16
 	Capabilities uint64
+	AI           *AIHint `json:",omitempty"`
 }
 
 type Welcome struct {
 	Version      uint16
 	Capabilities uint64
 	Instance     string
-	Error        string `json:",omitempty"`
+	Error        string  `json:",omitempty"`
+	AI           *AIHint `json:"-"`
 }
 
 const ReplayV1 uint64 = 1
@@ -135,9 +162,13 @@ const ChatV1 uint64 = 1 << 21
 const ChatComposerV1 uint64 = 1 << 22
 const RemoteFileChangesV1 uint64 = 1 << 23
 const AgentInventoryV1 uint64 = 1 << 24
+const AIControlV1 uint64 = 1 << 27
+
+const WorkspaceSearchV1 uint64 = 1 << 30
+const FileDocumentV1 uint64 = 1 << 31
 
 func LocalHello() Hello {
-	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1 | GitPolishV1 | SFTPPolishV1 | AgentToolsV1 | ChatV1 | ChatComposerV1 | RemoteFileChangesV1 | AgentInventoryV1}
+	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1 | GitPolishV1 | SFTPPolishV1 | AgentToolsV1 | ChatV1 | ChatComposerV1 | RemoteFileChangesV1 | AgentInventoryV1 | GitWriteV1 | SSHGitWriteV1 | AIControlV1 | WorkspaceSearchV1 | FileDocumentV1}
 }
 
 func Negotiate(client, server Hello) (Welcome, error) {
@@ -160,6 +191,10 @@ func ServerHandshake(conn net.Conn, instance string) (Welcome, error) {
 		return Welcome{}, ErrProtocol
 	}
 	welcome, negotiation := Negotiate(hello, LocalHello())
+	if hello.AI != nil {
+		welcome.AI = hello.AI
+		welcome.Capabilities &= AIControlV1
+	}
 	welcome.Instance = instance
 	if negotiation != nil {
 		welcome.Error = negotiation.Error()

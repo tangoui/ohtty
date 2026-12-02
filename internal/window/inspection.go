@@ -24,13 +24,14 @@ const (
 )
 
 type inspectionPreference struct {
-	RespectIgnore bool         `json:",omitempty"`
-	ShowHidden    bool         `json:",omitempty"`
-	FilesWidth    float32      `json:",omitempty"`
-	GitWidth      float32      `json:",omitempty"`
-	FileRoot      string       `json:",omitempty"`
-	File          []byte       `json:",omitempty"`
-	Git           gitSelection `json:",omitzero"`
+	GitChanges, GitHistory gitSelection `json:",omitzero"`
+	RespectIgnore          bool         `json:",omitempty"`
+	ShowHidden             bool         `json:",omitempty"`
+	FilesWidth             float32      `json:",omitempty"`
+	GitWidth               float32      `json:",omitempty"`
+	FileRoot               string       `json:",omitempty"`
+	File                   []byte       `json:",omitempty"`
+	Git                    gitSelection `json:",omitzero"`
 }
 
 type gitSelection struct {
@@ -131,6 +132,7 @@ func (v *inspectionView) reset() {
 	v.files.closePreview()
 	v.git.closeDiff()
 	v.git.closeAllDiffs()
+	v.git.workbench.edit.close()
 	v.remoteFiles.viewer.closePreview()
 	v.files, v.git = fileInspection{}, gitInspection{}
 	v.remoteFiles = remoteFileView{}
@@ -148,6 +150,11 @@ func (w *Window) syncInspection(session *model.Session, tab *model.Tab) {
 	if v.session != session.ID || v.tab != id || v.directory != directory || v.client != w.client {
 		if v.client != w.client {
 			w.gitSummaries = nil
+		}
+		if v.page == gitPage {
+			if draft := w.gitDrafts[v.git.workbench.draftKey]; draft != nil {
+				draft.stopGitMessage()
+			}
 		}
 		v.reset()
 		v.client, v.session, v.tab, v.directory, v.page = w.client, session.ID, id, directory, page
@@ -179,6 +186,10 @@ type inspectionReply struct {
 }
 
 func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspectionReply)) {
+	w.requestInspectionProgress(key, req, nil, ready)
+}
+
+func (w *Window) requestInspectionProgress(key string, req ipc.Control, progress func([]ipc.FileMatch), ready func(inspectionReply)) {
 	v := &w.inspection
 	if w.client == nil || w.ctx == nil || w.manager == nil ||
 		w.client.Welcome.Capabilities&ipc.InspectionCapability(req.Op) == 0 {
@@ -197,7 +208,14 @@ func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspe
 	if req.TabID == "" {
 		req.TabID = w.view.tab
 	}
-	ctx, cancel := context.WithTimeout(w.ctx, 6*time.Second)
+	if w.aiInspectionTab != nil && req.PaneID == "" && req.SessionID == w.view.session && req.TabID == w.view.tab {
+		req.PaneID = w.view.pane
+	}
+	timeout := 6 * time.Second
+	if progress != nil {
+		timeout = 13 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(w.ctx, timeout)
 	call := &inspectionCall{cancel: cancel}
 	v.requests[key] = call
 	profile, remote := w.manager.profile, w.client
@@ -215,6 +233,14 @@ func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspe
 						w.post(func() {
 							if v.requests[key] == call && w.view.tab == originTab {
 								w.addDiscoveredRepository(entry)
+							}
+						})
+					})
+				} else if progress != nil {
+					err = conn.SearchWorkspaceFiles(ctx, req, &result, func(batch []ipc.FileMatch) {
+						w.post(func() {
+							if v.requests[key] == call && w.view.session == originSession && w.view.tab == originTab {
+								progress(batch)
 							}
 						})
 					})

@@ -52,6 +52,8 @@ type terminal struct {
 	host                     *remoteHost
 	ssh                      bool
 	fallbackOnExit           bool
+	aiTerminal               aiTerminalState
+	aiChange                 chan struct{}
 }
 
 func newTerminal(process Process, onEvent func(*terminal, []vt.Event)) *terminal {
@@ -60,7 +62,7 @@ func newTerminal(process Process, onEvent func(*terminal, []vt.Event)) *terminal
 		inputQueue: make(chan []byte, 128), reaped: make(chan struct{}),
 		onEvents: onEvent,
 	}
-	t.emulator = vt.New(t.vtOptions())
+	t.emulator = newAIEmulator(t)
 	go func() {
 		t.exitCode, _ = process.Wait()
 		close(t.reaped)
@@ -75,7 +77,12 @@ func (t *terminal) vtOptions() vt.Options {
 				t.replies = append(t.replies, append([]byte(nil), b...))
 			}
 		},
-		OnEvent: func(event vt.Event) { t.events = append(t.events, event) },
+		OnEvent: func(event vt.Event) {
+			if t.emulator != nil {
+				t.aiTerminal.observe(t.emulator, event)
+			}
+			t.events = append(t.events, event)
+		},
 	}
 }
 
@@ -125,6 +132,7 @@ func (t *terminal) output(b []byte) {
 		t.recordOutput(b)
 	}
 	t.lastOutput = time.Now()
+	t.signalAIChangeLocked()
 	for _, reply := range t.replies {
 		select {
 		case t.inputQueue <- reply:
@@ -161,7 +169,8 @@ func (t *terminal) attach(peer *ipc.Peer, id uint64, replay bool) error {
 	}
 	grid := t.grid
 	grid.Cols, grid.Rows = t.emulator.Screen().Size()
-	frames := []ipc.Frame{ipc.Marshal(ipc.AttachStart, 0, id, t.sequence, ipc.Start{Grid: grid, Replay: len(snapshot) > 0})}
+	start := ipc.Start{Grid: grid, Replay: len(snapshot) > 0, CleanPrompt: t.aiTerminal.idle && !t.stopped}
+	frames := []ipc.Frame{ipc.Marshal(ipc.AttachStart, 0, id, t.sequence, start)}
 	if len(snapshot) > 0 {
 		for len(snapshot) > 0 {
 			n := min(len(snapshot), 64<<10)
@@ -277,6 +286,10 @@ func (t *terminal) input(peer *ipc.Peer, id uint64, b []byte) error {
 	}
 	select {
 	case t.inputQueue <- b:
+		if !automaticFocusInput(b) {
+			t.aiTerminal.userInput(b)
+			t.signalAIChangeLocked()
+		}
 		return nil
 	default:
 		return errors.New("terminal input queue full")
@@ -287,6 +300,7 @@ func (t *terminal) stopLocked() {
 	if !t.stopped {
 		close(t.inputQueue)
 		t.stopped = true
+		t.signalAIChangeLocked()
 	}
 }
 
@@ -297,6 +311,7 @@ func (t *terminal) retire() {
 		return
 	}
 	t.retired = true
+	t.signalAIChangeLocked()
 	t.broadcast(ipc.StreamEnd, nil)
 	clear(t.streams)
 	t.stopLocked()

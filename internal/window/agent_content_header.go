@@ -63,9 +63,21 @@ func agentSurfaceSwitch(c *ui.Context, surface string, blocked bool, hint string
 	})
 }
 
+// compactControls renders body with small controls shrunk below the tab
+// height so header and footer bars stay lighter than the tab strip.
+func compactControls(c *ui.Context, body func()) {
+	th := *c.Theme
+	th.ControlHeightSM = compactControlHeight
+	ui.ConfigProvider(c).Theme(&th).Body(body)
+}
+
+// compactControlHeight is the button height used in workspace header and
+// footer bars; it stays below tabPillHeight.
+const compactControlHeight = 24
+
 func workspaceContentHeader(c *ui.Context, label string, body func()) {
-	header := ui.Row(c, body, layout.H(36), layout.Shrink(0), layout.Middle(), layout.Gap(8),
-		layout.Padding(geom.Insets{Left: 14, Right: 10}))
+	header := ui.Row(c, func() { compactControls(c, body) }, layout.H(32), layout.Shrink(0), layout.Middle(), layout.Gap(8),
+		layout.Padding(geom.Insets{Left: 14, Right: 8}))
 	header.Semantics(a11y.RoleGroup, label).PaintOver(func(list *paint.List, bounds geom.Rect) {
 		list.Fill(geom.R(bounds.X, bounds.Bottom()-1, bounds.W, 1), geom.Radii{}, c.Theme.BorderSecondary)
 	})
@@ -83,7 +95,7 @@ func (w *Window) toolOperationHeader(c *ui.Context, tab *model.Tab) bool {
 		}
 		workspaceContentHeader(c, i18n.Text("chat.toolActionHeader"), func() {
 			agentBadge(c, pane.Command.AgentName, workspaceAgentIconSize)
-			ui.Text(c, title).Size(13).Weight(text.Weight(560)).NoWrap().Ellipsis().Layout(layout.MinW(0))
+			ui.Text(c, title).Size(12.5).Weight(text.Weight(560)).NoWrap().Ellipsis().Layout(layout.MinW(0))
 			ui.Div(c, layout.Grow(1))
 			if pane.Status == model.Running && ui.Button(c, i18n.Text("chat.viewAITools")).Small().Icon(lucide.Settings2).Clicked() {
 				w.openToolOperationSettings(w.view.session, tab, job.picker)

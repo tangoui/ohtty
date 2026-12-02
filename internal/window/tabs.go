@@ -65,6 +65,9 @@ func (t *sessionTabs) reconcile(sessions []model.Session) {
 }
 
 func (w *Window) currentTab(session *model.Session) *model.Tab {
+	if w.aiInspectionTab != nil {
+		return w.aiInspectionTab
+	}
 	return session.Tab(w.view.tab)
 }
 
@@ -79,6 +82,9 @@ func (w *Window) loadCurrentTabs() {
 }
 
 func (w *Window) activateTabLocally(id string) {
+	if w.view.tab != id && w.confirmWorkspaceLeave(func() { w.activateTabLocally(id) }) {
+		return
+	}
 	if w.view.tab != id {
 		w.notificationFocus = ""
 		if w.tabHistory == nil {
@@ -97,7 +103,7 @@ func (w *Window) activateTabLocally(id string) {
 
 func (w *Window) selectTab(id string) {
 	session := w.state.Session(w.view.session)
-	if session.Tab(id) == nil {
+	if session.Tab(id) == nil || id != w.view.tab && w.confirmWorkspaceLeave(func() { w.selectTab(id) }) {
 		return
 	}
 	w.activateTabLocally(id)
@@ -140,6 +146,9 @@ func (w *Window) openInspectionTab(kind model.TabKind, relative []byte) {
 }
 
 func (w *Window) openInspectionTabIn(kind model.TabKind, relative []byte, sessionDirectory bool) {
+	if w.confirmWorkspaceLeave(func() { w.openInspectionTabIn(kind, relative, sessionDirectory) }) {
+		return
+	}
 	if current := w.currentTab(w.state.Session(w.view.session)); !sessionDirectory && current != nil && current.HostID != "" && w.remoteToolsAvailable() {
 		if kind == model.FilesTab {
 			kind = model.SFTPTab
@@ -219,6 +228,9 @@ func (w *Window) closeTabsRight(id string) {
 func (w *Window) closeTabs(ids []string) {
 	session := w.state.Session(w.view.session)
 	if session == nil || len(ids) == 0 {
+		return
+	}
+	if slices.Contains(ids, w.view.tab) && w.confirmWorkspaceLeave(func() { w.closeTabs(ids) }) {
 		return
 	}
 	if len(ids) == len(session.Tabs) && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool { return !w.emptyChatTab(tab) }) {

@@ -55,6 +55,8 @@ type fileInspection struct {
 	trashOpen          bool
 	markdown           bool
 	search             fileSearchView
+	workspaceSearch    workspaceSearchView
+	document           workspaceDocument
 	previewLine        int
 }
 
@@ -66,6 +68,8 @@ type fileRootSource struct {
 }
 
 func (f *fileInspection) closePreview() {
+	f.document.closeDiff()
+	f.document = workspaceDocument{}
 	if f.text != nil {
 		f.text.Close()
 		f.text = nil
@@ -102,6 +106,7 @@ func (w *Window) reloadFiles(source fileRootSource) {
 	f.treeFocus = ""
 	f.edit, f.trash, f.trashOpen = fileInlineEdit{}, "", false
 	f.search = fileSearchView{}
+	f.workspaceSearch = workspaceSearchView{}
 	f.treeVersion++
 	w.loadDirectory(".")
 }
@@ -164,13 +169,18 @@ func (f *fileInspection) treeNodes(parent string) []ui.TreeNode {
 
 func (w *Window) loadFile(name string) {
 	f := &w.inspection.files
+	w.inspection.cancelCalls("files:watch")
 	f.closePreview()
 	if name == "" {
 		w.inspection.cancelCalls("files:preview")
 		return
 	}
-	req := ipc.InspectionRequest{Path: []byte(name), Root: f.root.Path, UseSessionDir: !f.source.follow, UsePinnedRoot: f.source.pinned}
-	w.requestInspection("files:preview", ipc.Control{Op: "readFile", PaneID: f.source.pane, Inspect: req}, func(reply inspectionReply) {
+	op := "readFile"
+	if w.client != nil && w.client.Welcome.Capabilities&ipc.FileDocumentV1 != 0 {
+		op = "openDocument"
+		f.document.name = name
+	}
+	w.requestInspection("files:preview", w.workspaceDocumentRequest(op, name), func(reply inspectionReply) {
 		if reply.err != nil {
 			f.error = reply.err.Error()
 			return
@@ -228,10 +238,24 @@ func (w *Window) filePage(c *ui.Context, session *model.Session) {
 		ignoreChanged := fileToolbarSwitch(c, i18n.Text("remote.respectGitignore"), &pref.RespectIgnore)
 		hiddenChanged := fileToolbarSwitch(c, i18n.Text("remote.showHiddenFiles"), &pref.ShowHidden)
 		if ignoreChanged || hiddenChanged {
-			w.saveInspectionPreference(pref)
-			w.syncFiles(session, w.currentTab(session), pref)
+			update := func() {
+				w.saveInspectionPreference(pref)
+				w.syncFiles(session, w.currentTab(session), pref)
+			}
+			if !w.confirmWorkspaceLeave(update) {
+				update()
+			}
 		}
-		toolButton(c, lucide.RefreshCw, i18n.Text("remote.refreshFiles"), false, func() { w.reloadFiles(f.source) })
+		if w.hasWorkspaceSearch() {
+			toolButton(c, lucide.FileSearch, i18n.Text("fileWorkspace.quickOpen"), false, w.showWorkspaceQuickOpen)
+			toolButton(c, lucide.Search, i18n.Text("fileWorkspace.fullSearch"), false, func() { w.beginFileSearch(".") })
+		}
+		toolButton(c, lucide.RefreshCw, i18n.Text("remote.refreshFiles"), false, func() {
+			refresh := func() { w.reloadFiles(f.source) }
+			if !w.confirmWorkspaceLeave(refresh) {
+				refresh()
+			}
+		})
 	}, layout.PadVH(4, 10), layout.Gap(8), layout.Middle()).Bg(c.Theme.BgContainer)
 	switch f.root.Fallback {
 	case "remote":
@@ -239,7 +263,9 @@ func (w *Window) filePage(c *ui.Context, session *model.Session) {
 	case "unavailable":
 		ui.Text(c, i18n.Text("remote.unavailableDirectoryFallback")).Secondary().Layout(layout.PadVH(3, 10))
 	}
+	w.workspaceWatch(c)
 	w.inspectionSplit(c, func() { w.fileTree(c) }, func() { w.filePreview(c) })
+	w.workspaceQuickOpen(c)
 	w.confirmFileTrash(c)
 }
 
@@ -278,6 +304,9 @@ func (w *Window) inspectionSplit(c *ui.Context, left, right func()) {
 func (w *Window) fileTree(c *ui.Context) {
 	f := &w.inspection.files
 	tree := ui.Column(c, func() {
+		if w.workspaceFileFilter(c) {
+			return
+		}
 		if message := f.directoryErrors["."]; message != "" {
 			inspectionEmpty(c, message)
 			return
@@ -494,8 +523,8 @@ func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
 		if !ia.Clicked || ia.Clicks > 1 && !firstClickInFrame(c, row.Rect()) {
 			return
 		}
-		f.selected = []string{key}
 		if !entry.node.IsLeaf {
+			f.selected = []string{key}
 			w.setFileExpanded(c, key, !expanded)
 			return
 		}
@@ -531,6 +560,8 @@ func (w *Window) filePreview(c *ui.Context) {
 	f := &w.inspection.files
 	ui.Column(c, func() {
 		switch {
+		case f.workspaceSearch.fullOpen:
+			w.workspaceFullSearch(c)
 		case f.search.open:
 			w.fileSearchPanel(c)
 		case f.error != "":
@@ -539,6 +570,8 @@ func (w *Window) filePreview(c *ui.Context) {
 			inspectionPlaceholder(c, lucide.LoaderCircle, i18n.Text("remote.readingFile"))
 		case f.preview == nil:
 			inspectionPlaceholder(c, lucide.Eye, i18n.Text("remote.selectFileToPreview"))
+		case f.document.name != "":
+			w.workspaceDocumentView(c)
 		default:
 			filePreviewContent(c, f, string(w.inspectionPreference().File))
 		}

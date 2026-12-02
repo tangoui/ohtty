@@ -176,7 +176,7 @@ for line in sys.stdin:
 	binary := filepath.Join(root, "ohtty")
 	if packaged := os.Getenv("OHTTY_CHAT_BINARY"); packaged != "" {
 		binary = packaged
-	} else if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
+	} else if output, err := exec.CommandContext(t.Context(), "go", "build", "-tags", "tango_dev", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, output)
 	}
 	profile, err := ipc.NewProfile(root)

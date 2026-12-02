@@ -6,6 +6,7 @@ const (
 	InspectionChunk = 256 << 10
 	MaxInspection   = 8 << 20
 	FilePreviewMax  = 2 << 20
+	FileDocumentMax = 5 << 20
 )
 
 type DiffKind string
@@ -18,7 +19,14 @@ const (
 )
 
 type InspectionRequest struct {
+	GitPreviewSide       string   `json:",omitempty"`
+	GitPreviewOffset     int64    `json:",omitempty"`
+	GitPreviewToken      string   `json:",omitempty"`
 	GitIgnoreDirectories []string `json:",omitempty"`
+
+	SearchCase, SearchWholeWord, SearchRegex bool   `json:",omitempty"`
+	DocumentData                             []byte `json:",omitempty"`
+	DocumentRevision                         string `json:",omitempty"`
 
 	Path, Previous   []byte   `json:",omitempty"`
 	Name             []byte   `json:",omitempty"`
@@ -58,13 +66,17 @@ type FilePreview struct {
 	MIME              string
 	Special           string `json:",omitempty"`
 	Binary, Truncated bool
+	Revision          string `json:",omitempty"`
+	ReadOnly          string `json:",omitempty"`
 }
 
 type GitChange struct {
-	Path, Previous  []byte
-	Index, Worktree string
-	Submodule       string `json:",omitempty"`
-	Added, Removed  int    `json:",omitempty"`
+	IndexAdded, IndexRemoved       int `json:",omitempty"`
+	WorktreeAdded, WorktreeRemoved int `json:",omitempty"`
+	Path, Previous                 []byte
+	Index, Worktree                string
+	Submodule                      string `json:",omitempty"`
+	Added, Removed                 int    `json:",omitempty"`
 }
 
 type GitStatus struct {
@@ -86,10 +98,19 @@ type GitHistory struct {
 	Commits     []GitCommit
 }
 
+type GitDiffPreview struct {
+	Data        []byte
+	Size        int64
+	MIME, Token string
+}
+
 type GitDiff struct {
-	Patch, Before, After []byte
-	Binary, Truncated    bool
-	Added, Removed       int `json:",omitempty"`
+	Preview               *GitDiffPreview `json:",omitempty"`
+	BeforeSize, AfterSize int64           `json:",omitempty"`
+	PatchToken            string          `json:",omitempty"`
+	Patch, Before, After  []byte
+	Binary, Truncated     bool
+	Added, Removed        int `json:",omitempty"`
 }
 
 type GitDiscovery struct {
@@ -103,20 +124,22 @@ type GitRepositoryEntry struct {
 	Changes      int
 }
 type InspectionResult struct {
+	GitWriteMode GitWriteMode  `json:",omitempty"`
 	SFTP         *SFTPStatus   `json:",omitempty"`
 	Repositories *GitDiscovery `json:",omitempty"`
 
-	Root      InspectionRoot
-	Directory *Directory        `json:",omitempty"`
-	File      *FilePreview      `json:",omitempty"`
-	Status    *GitStatus        `json:",omitempty"`
-	Commits   []GitCommit       `json:",omitempty"`
-	History   *GitHistory       `json:",omitempty"`
-	Commit    *GitCommit        `json:",omitempty"`
-	Changes   []GitChange       `json:",omitempty"`
-	Diff      *GitDiff          `json:",omitempty"`
-	Path      *ResolvedFilePath `json:",omitempty"`
-	Search    *FileSearch       `json:",omitempty"`
+	Root         InspectionRoot
+	Directory    *Directory        `json:",omitempty"`
+	File         *FilePreview      `json:",omitempty"`
+	Status       *GitStatus        `json:",omitempty"`
+	Commits      []GitCommit       `json:",omitempty"`
+	History      *GitHistory       `json:",omitempty"`
+	Commit       *GitCommit        `json:",omitempty"`
+	Changes      []GitChange       `json:",omitempty"`
+	Diff         *GitDiff          `json:",omitempty"`
+	Path         *ResolvedFilePath `json:",omitempty"`
+	Search       *FileSearch       `json:",omitempty"`
+	FileConflict bool              `json:",omitempty"`
 }
 
 type FileSearch struct {
@@ -125,9 +148,14 @@ type FileSearch struct {
 }
 
 type FileMatch struct {
-	Path []byte
-	Line int
-	Text string
+	Path   []byte
+	Line   int
+	Text   string
+	Ranges []FileMatchRange `json:",omitempty"`
+}
+
+type FileMatchRange struct {
+	Start, End int // Byte offsets in Text.
 }
 
 type ResolvedFilePath struct {
@@ -137,6 +165,8 @@ type ResolvedFilePath struct {
 
 func InspectionCapability(op string) uint64 {
 	switch op {
+	case "gitWrite", "gitWriteCancel":
+		return GitWriteV1
 	case "remoteFileNavigate", "remoteFileChange", "remoteFileTerminal", "remoteTransferClear":
 		return SFTPPolishV1
 	case "sshTool", "openRemoteTab", "remoteFileList", "remoteFileRead", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry":
@@ -149,6 +179,10 @@ func InspectionCapability(op string) uint64 {
 		return FileWritesV1
 	case "searchFiles":
 		return FileSearchV1
+	case "findFileNames", "findInFiles":
+		return WorkspaceSearchV1
+	case "openDocument", "saveDocument":
+		return FileDocumentV1
 	case "openInspectionTab", "openFileTerminalTab":
 		return TypedTabsV1
 	case "discoverGit", "gitWorktrees", "openGitWorktree":

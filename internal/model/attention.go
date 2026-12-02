@@ -124,6 +124,7 @@ func (s NotificationSettings) clone() NotificationSettings {
 }
 
 type AttentionEvent struct {
+	Key                       string       `json:",omitempty"`
 	TerminalHost              TerminalHost `json:",omitzero"`
 	Sequence                  uint64
 	HostID, SessionID, PaneID string
@@ -139,6 +140,13 @@ type AttentionEvent struct {
 	Attempted                 bool   `json:",omitempty"`
 	DeliveredID               string `json:",omitempty"`
 	NotificationFallback      bool   `json:",omitempty"`
+}
+
+func (e AttentionEvent) AttentionKey() string {
+	if e.Key != "" {
+		return e.Key
+	}
+	return e.PaneID
 }
 
 type Attention struct {
@@ -158,11 +166,12 @@ func (a *Attention) Publish(event AttentionEvent, read bool) AttentionEvent {
 	if a.Latest == nil {
 		a.Latest = make(map[string]AttentionEvent)
 	}
-	a.QueueWithdrawal(a.Latest[event.PaneID].DeliveredID)
+	key := event.AttentionKey()
+	a.QueueWithdrawal(a.Latest[key].DeliveredID)
 	a.Sequence++
 	event.Sequence = a.Sequence
 	event.Unread = !read
-	a.Latest[event.PaneID] = event
+	a.Latest[key] = event
 	return event
 }
 

@@ -25,11 +25,38 @@ func (d *Daemon) gitChangedLocked(sessionID string) {
 	}
 }
 
-func (d *Daemon) inspect(ctx context.Context, req ipc.Control) ipc.Result {
-	return d.inspectWithGitProgress(ctx, req, nil)
+func (d *Daemon) refreshGitWrite(sessionID, worktree string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	affected := []string{sessionID}
+	for _, session := range d.state.Sessions {
+		if session.ID == sessionID {
+			continue
+		}
+		for _, tab := range session.Tabs {
+			if tab.Kind == model.GitTab && tab.HostID == "" &&
+				(tab.Directory == worktree || strings.HasPrefix(tab.Directory, worktree+string(filepath.Separator))) {
+				affected = append(affected, session.ID)
+				break
+			}
+		}
+	}
+	for _, id := range affected {
+		d.gitVersions[id]++
+	}
+	if len(d.gitWatchers) > 0 {
+		frame := ipc.Marshal(ipc.GitUpdates, 0, 0, 0, d.gitVersions)
+		for peer := range d.gitWatchers {
+			peer.Send(frame)
+		}
+	}
 }
 
-func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, progress func(ipc.GitRepositoryEntry)) ipc.Result {
+func (d *Daemon) inspect(ctx context.Context, req ipc.Control) ipc.Result {
+	return d.inspectWithProgress(ctx, req, nil, nil)
+}
+
+func (d *Daemon) inspectWithProgress(ctx context.Context, req ipc.Control, progress func(ipc.GitRepositoryEntry), fileProgress func([]ipc.FileMatch)) ipc.Result {
 	select {
 	case d.inspectSlots <- struct{}{}:
 		defer func() { <-d.inspectSlots }()
@@ -151,6 +178,37 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 			return fail(err)
 		}
 		result.Search = &matches
+	case "findFileNames", "findInFiles":
+		matches, err := searchWorkspaceFiles(ctx, root, req.Inspect, req.Op == "findFileNames", fileProgress)
+		if err != nil {
+			return fail(err)
+		}
+		result.Search = &matches
+	case "openDocument", "saveDocument":
+		if req.Inspect.Root == "" {
+			return fail(errors.New("select an inspection directory"))
+		}
+		path, err := inspectionPath(req.Inspect.Path, false)
+		if err != nil {
+			return fail(err)
+		}
+		var file ipc.FilePreview
+		if req.Op == "openDocument" {
+			file, err = readWorkspaceDocument(root, path)
+		} else {
+			d.fileSaveMu.Lock()
+			file, result.FileConflict, err = saveWorkspaceDocument(ctx, root, path, req.Inspect.DocumentRevision, req.Inspect.DocumentData)
+			d.fileSaveMu.Unlock()
+			if err == nil && !result.FileConflict {
+				d.mu.Lock()
+				d.gitChangedLocked(req.SessionID)
+				d.mu.Unlock()
+			}
+		}
+		if err != nil {
+			return fail(err)
+		}
+		result.File = &file
 	case "createFile", "createDirectory", "renameFile", "copyFile", "trashFile":
 		if req.Inspect.Root == "" {
 			return fail(errors.New("select an inspection directory"))
@@ -240,8 +298,11 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 		}
 		switch req.Op {
 		case "gitStatus":
-			status, statusErr := repo.status(ctx)
+			status, statusErr := repo.workbenchStatus(ctx)
 			result.Status, err = &status, statusErr
+			if status.Repository {
+				result.GitWriteMode = ipc.GitWriteLocal
+			}
 		case "gitLog":
 			var page ipc.GitHistory
 			page, err = repo.history(ctx, req.Inspect)
@@ -341,6 +402,9 @@ func (d *Daemon) openInspectionRoot(req ipc.Control) (*os.Root, ipc.InspectionRo
 			return nil, ipc.InspectionRoot{}, errors.New("pane is unavailable")
 		}
 		current, remote = pane.CurrentDir, pane.CurrentDirRemote
+		if pane.ViewKind != "" && !remote {
+			fixed = pane.CurrentDir
+		}
 	}
 	d.mu.Unlock()
 
@@ -360,7 +424,7 @@ func (d *Daemon) openInspectionRoot(req ipc.Control) (*os.Root, ipc.InspectionRo
 		return verifyInspectionRoot(req, root, ipc.InspectionRoot{Path: fixed})
 	}
 	capability := ipc.InspectionCapability(req.Op)
-	files := capability == ipc.FilesV1 || capability == ipc.FileActionsV1 || capability == ipc.FileWritesV1 || capability == ipc.FileSearchV1
+	files := capability == ipc.FilesV1 || capability == ipc.FileActionsV1 || capability == ipc.FileWritesV1 || capability == ipc.FileSearchV1 || capability == ipc.WorkspaceSearchV1 || capability == ipc.FileDocumentV1
 	if files {
 		if req.Inspect.UsePinnedRoot && filepath.IsAbs(pinned) {
 			real, err := filepath.EvalSymlinks(pinned)

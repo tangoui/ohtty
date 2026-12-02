@@ -418,6 +418,9 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 					default:
 						ui.Text(c, title).Size(titleSize).Weight(text.Weight(560)).NoWrap().Ellipsis().
 							Layout(layout.Grow(1), layout.MinW(0))
+						if _, active := w.aiActivity("", s.ID); active {
+							ui.Text(c, "AI").Size(11).Color(aiActivityColor(c.Theme.Dark)).NoWrap()
+						}
 						if meta != "" {
 							ui.Text(c, meta).Size(11).Color(c.Theme.TextTertiary).NoWrap().Layout(layout.Shrink(0))
 						}

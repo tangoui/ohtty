@@ -32,7 +32,7 @@ func (d *Daemon) recoverTerminals() {
 	for i := range next.Sessions {
 		s := &next.Sessions[i]
 		for _, previous := range s.AllPanes() {
-			if previous.RecoveryPaused {
+			if previous.RecoveryPaused || previous.ViewKind != "" {
 				continue
 			}
 			pane, term := d.recoverPane(s, previous)

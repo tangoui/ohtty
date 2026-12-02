@@ -1,6 +1,8 @@
 package ipc
 
 type RemoteTool struct {
+	Offset      int64            `json:",omitempty"`
+	GitWrite    *GitWriteRequest `json:",omitempty"`
 	Directory   string
 	Path        []byte
 	NewName     string `json:",omitempty"`

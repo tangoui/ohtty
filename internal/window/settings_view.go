@@ -37,6 +37,7 @@ const (
 	shortcutsSection  = "shortcuts"
 	aboutSection      = "about"
 	agentToolsSection = "agentTools"
+	aiControlSection  = "aiControl"
 	hostsSection      = "hosts"
 	knownHostsSection = "knownHosts"
 )
@@ -44,7 +45,7 @@ const (
 var settingsSections = []settingsSection{
 	{generalSection, lucide.Settings2}, {appearanceSection, lucide.Palette}, {alertsSection, lucide.Bell},
 	{hooksSection, lucide.Code}, {shortcutsSection, lucide.Keyboard}, {aboutSection, lucide.Info},
-	{agentToolsSection, lucide.Terminal},
+	{agentToolsSection, lucide.Terminal}, {aiControlSection, lucide.Shield},
 }
 
 var remoteSettingsSections = []settingsSection{{hostsSection, lucide.Server}, {knownHostsSection, lucide.KeyRound}}
@@ -230,6 +231,7 @@ func (w *Window) queueSettingsSave() {
 		next.NewTabAction = w.newTabAction
 	}
 	next.Notifications = w.notificationSettings
+	next.GitCommitAI = w.gitCommitAI
 	next.AgentHookMode = w.agentHookMode
 	next.DisableHistory = !w.saveTerminalHistory
 	next.RestoreCommands = w.restoreCommands
@@ -326,6 +328,8 @@ func (w *Window) settingsContent(c *ui.Context) {
 		w.hookSettings(c)
 	case agentToolsSection:
 		w.agentToolSettings(c)
+	case aiControlSection:
+		w.aiControlSettings(c)
 	case shortcutsSection:
 		w.shortcutSettings(c)
 	case hostsSection:
@@ -388,6 +392,7 @@ func (w *Window) settingsContent(c *ui.Context) {
 				}
 			})
 		})
+		w.gitCommitAISettings(c)
 		w.terminalRecoverySettings(c)
 		w.updateSettings(c)
 	}

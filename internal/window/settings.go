@@ -31,7 +31,7 @@ func (w *Window) setSidebarWidth(pixels float32) {
 }
 
 func (w *Window) persistSidebar() {
-	if w.manager == nil {
+	if w.manager == nil || w.aiInspectionTab != nil {
 		return
 	}
 	settings := w.manager.sidebar

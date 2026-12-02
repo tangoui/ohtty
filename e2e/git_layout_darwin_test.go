@@ -126,6 +126,7 @@ func TestE2EGitLayout(t *testing.T) {
 				t.Errorf("empty worktree label is not indented: label %+v, worktree row %+v", empty, child)
 			}
 			win.Find(a11y.RoleButton, "kkdesk").Click()
+			win.Find(a11y.RoleRadio, "历史").Click()
 			history := win.Find(a11y.RoleButton, "提交历史")
 			commit := win.Find(a11y.RoleButton, subject)
 			win.Find(a11y.RoleButton, "加载更多提交").Wait()
@@ -186,7 +187,7 @@ func TestE2EGitLayout(t *testing.T) {
 			if header.X < previous.X+previous.W+4 || next.X < header.X+header.W+4 || header.W <= 0 {
 				t.Errorf("hunk title is outside its controls: previous %+v, title %+v, next %+v", previous, header, next)
 			}
-			win.Press("CmdOrCtrl+1")
+			win.Press("CmdOrCtrl+Shift+[")
 			win.Find(a11y.RoleTextbox, "Terminal").Wait()
 		})
 	}

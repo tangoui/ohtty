@@ -3,11 +3,13 @@ package client
 import "github.com/tangoui/ohtty/internal/ipc"
 
 type pendingResult struct {
-	progress   func(ipc.GitRepositoryEntry)
-	response   chan ipc.Result
-	inspection bool
-	chunks     ipc.InspectionResponse
-	done       bool
+	gitMessage   func(ipc.GitMessageEvent)
+	progress     func(ipc.GitRepositoryEntry)
+	fileProgress func([]ipc.FileMatch)
+	response     chan ipc.Result
+	inspection   bool
+	chunks       ipc.InspectionResponse
+	done         bool
 }
 
 // accept is used only by the client's reader.

@@ -204,8 +204,7 @@ func (w *Window) fileTreeMenuAction(action, key string, directory bool) {
 	case "find":
 		w.beginFileSearch(parent)
 	case "markdown":
-		w.previewFileItem(key)
-		f.markdown = true
+		w.chooseWorkspaceFileMode(key, 0, true)
 	case "file-git-history":
 		w.startFileGitHistory([]byte(key), false)
 	default:
@@ -240,15 +239,43 @@ func (w *Window) gitContextMenu(c *ui.Context, row *ui.Box, selected gitSelectio
 	}, ui.ContextMenuOptions{Width: 250, NoAutoSelect: true})
 }
 
-func (w *Window) previewFileItem(path string) {
+func (w *Window) previewFileItem(name string) {
+	w.chooseWorkspaceFile(name, 0)
+}
+
+func (w *Window) chooseWorkspaceFile(name string, line int) {
+	w.chooseWorkspaceFileMode(name, line, false)
+}
+
+func (w *Window) chooseWorkspaceFileMode(name string, line int, markdown bool) {
 	f := &w.inspection.files
-	f.search = fileSearchView{}
-	w.inspection.cancelCalls("files:search")
-	f.selected = []string{path}
 	pref := w.inspectionPreference()
-	pref.FileRoot, pref.File = f.root.Path, []byte(path)
-	w.saveInspectionPreference(pref)
-	w.loadFile(path)
+	same := pref.FileRoot == f.root.Path && string(pref.File) == name && f.preview != nil
+	if !same && w.confirmWorkspaceLeave(func() { w.chooseWorkspaceFileMode(name, line, markdown) }) {
+		return
+	}
+	f.search = fileSearchView{}
+	f.workspaceSearch.fullOpen = false
+	w.inspection.cancelCalls("files:search")
+	w.inspection.cancelCalls("files:full-search")
+	f.selected = []string{name}
+	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+		if !slices.Contains(f.expanded, parent) {
+			f.expanded = append(f.expanded, parent)
+			f.fileRows = nil
+		}
+		w.loadDirectory(parent)
+	}
+	if !same {
+		pref.FileRoot, pref.File = f.root.Path, []byte(name)
+		w.saveInspectionPreference(pref)
+		w.loadFile(name)
+	}
+	f.markdown = markdown
+	if line > 0 {
+		f.previewLine = line
+	}
+	w.invalidate()
 }
 
 func (w *Window) fileContextAction(action, path string, git *gitSelection) {
@@ -258,7 +285,10 @@ func (w *Window) fileContextAction(action, path string, git *gitSelection) {
 		w.previewFileItem(path)
 		return
 	case "refresh":
-		w.reloadFiles(f.source)
+		refresh := func() { w.reloadFiles(f.source) }
+		if !w.confirmWorkspaceLeave(refresh) {
+			refresh()
+		}
 		return
 	case "diff":
 		if git != nil {

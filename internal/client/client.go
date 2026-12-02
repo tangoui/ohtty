@@ -88,15 +88,34 @@ func (c *Client) DiscoverGit(ctx context.Context, request ipc.Control, result *i
 	return c.call(ctx, c.next.Add(1), request, result, progress)
 }
 
+func (c *Client) SearchWorkspaceFiles(ctx context.Context, request ipc.Control, result *ipc.Result, progress func([]ipc.FileMatch)) error {
+	return c.callWithCallbacks(ctx, c.next.Add(1), request, result, nil, nil, nil, progress)
+}
+
 func (c *Client) call(ctx context.Context, id uint64, request ipc.Control, result *ipc.Result, progress func(ipc.GitRepositoryEntry)) error {
+	return c.callWithUpload(ctx, id, request, result, progress, nil)
+}
+
+func (c *Client) callWithUpload(ctx context.Context, id uint64, request ipc.Control, result *ipc.Result, progress func(ipc.GitRepositoryEntry), upload func(uint64) error) error {
+	return c.callWithCallbacks(ctx, id, request, result, progress, upload, nil, nil)
+}
+
+func (c *Client) callWithCallbacks(ctx context.Context, id uint64, request ipc.Control, result *ipc.Result, progress func(ipc.GitRepositoryEntry), upload func(uint64) error, message func(ipc.GitMessageEvent), fileProgress func([]ipc.FileMatch)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	f := ipc.Marshal(ipc.Request, id, 0, 0, request)
-	if len(f.Payload)+64 > ipc.MaxFrame {
+	kind, limit := ipc.Request, ipc.MaxFrame
+	if request.Op == "saveDocument" {
+		if c.Welcome.Capabilities&ipc.FileDocumentV1 == 0 {
+			return ipc.ErrProtocol
+		}
+		kind, limit = ipc.FileSaveRequest, ipc.MaxInspection
+	}
+	f := ipc.Marshal(kind, id, 0, 0, request)
+	if len(f.Payload)+64 > limit {
 		return ipc.ErrFrameSize
 	}
-	ready := &pendingResult{response: make(chan ipc.Result, 1), inspection: ipc.InspectionCapability(request.Op) != 0, progress: progress}
+	ready := &pendingResult{response: make(chan ipc.Result, 1), inspection: ipc.InspectionCapability(request.Op) != 0, progress: progress, gitMessage: message, fileProgress: fileProgress}
 	c.mu.Lock()
 	c.pending[id] = ready
 	c.mu.Unlock()
@@ -105,8 +124,17 @@ func (c *Client) call(ctx context.Context, id uint64, request ipc.Control, resul
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}()
-	if !c.peer.Send(f) {
+	send := c.peer.Send
+	if kind == ipc.FileSaveRequest {
+		send = c.peer.SendFileSave
+	}
+	if !send(f) {
 		return io.ErrClosedPipe
+	}
+	if upload != nil {
+		if err := upload(id); err != nil {
+			return err
+		}
 	}
 	select {
 	case <-ctx.Done():
@@ -161,6 +189,17 @@ func (c *Client) read() {
 			if pending != nil && !pending.accept(f) {
 				return
 			}
+		case ipc.GitMessageData:
+			c.mu.Lock()
+			pending := c.pending[f.ID]
+			c.mu.Unlock()
+			if pending != nil && pending.gitMessage != nil {
+				var event ipc.GitMessageEvent
+				if ipc.Decode(f.Payload, &event) != nil {
+					return
+				}
+				pending.gitMessage(event)
+			}
 		case ipc.GitDiscoveryProgress:
 			c.mu.Lock()
 			pending := c.pending[f.ID]
@@ -169,6 +208,16 @@ func (c *Client) read() {
 				var entry ipc.GitRepositoryEntry
 				if ipc.Decode(f.Payload, &entry) == nil {
 					pending.progress(entry)
+				}
+			}
+		case ipc.FileSearchProgress:
+			c.mu.Lock()
+			pending := c.pending[f.ID]
+			c.mu.Unlock()
+			if pending != nil && pending.fileProgress != nil {
+				var batch []ipc.FileMatch
+				if ipc.Decode(f.Payload, &batch) == nil {
+					pending.fileProgress(batch)
 				}
 			}
 		case ipc.State:

@@ -78,6 +78,7 @@ func (c Command) AgentKind() CommandKind {
 }
 
 type Pane struct {
+	ViewKind         TabKind     `json:"viewKind,omitempty"`
 	LaunchSessionID  string      `json:"launchSessionId,omitempty"`
 	ChatOpen         bool        `json:"chatOpen,omitempty"`
 	ForkedFrom       string      `json:"forkedFrom,omitempty"`
@@ -142,8 +143,17 @@ const (
 	NewTabRepeat NewTabAction = "repeat"
 )
 
+type GitCommitAISettings struct {
+	Provider agent.ID `json:"provider,omitempty"`
+	Disabled bool     `json:"disabled,omitempty"`
+}
+
 type Settings struct {
+	GitCommitAI      GitCommitAISettings                `json:"gitCommitAI,omitzero"`
+	AIConfirmSame    bool                               `json:"aiConfirmSame,omitempty"`
+	AIDenyCross      bool                               `json:"aiDenyCross,omitempty"`
 	Language         i18n.Language                      `json:"language,omitempty"`
+	AIControl        bool                               `json:"aiControl,omitempty"`
 	NewTabAction     NewTabAction                       `json:"newTabAction,omitempty"`
 	ChatComposers    map[string]agent.ComposerSelection `json:"chatComposers,omitempty"`
 	AgentHookMode    AgentHookMode                      `json:"agentHookMode,omitempty"`
@@ -424,13 +434,17 @@ func (n *Node) find(id string) *Node {
 }
 
 func (s *Session) Split(targetID, branchID string, direction Direction, pane Pane) error {
+	return s.SplitAt(targetID, branchID, direction, pane, false)
+}
+
+func (s *Session) SplitAt(targetID, branchID string, direction Direction, pane Pane, before bool) error {
 	if len(s.Tabs) != 0 {
 		tab := s.TabForPane(targetID)
 		if tab == nil {
 			return errors.New("pane no longer exists")
 		}
 		layout := Session{Root: tab.Root, Panes: tab.Panes}
-		err := layout.Split(targetID, branchID, direction, pane)
+		err := layout.SplitAt(targetID, branchID, direction, pane, before)
 		tab.Root, tab.Panes = layout.Root, layout.Panes
 		s.ProjectFirstTab()
 		return err
@@ -443,6 +457,9 @@ func (s *Session) Split(targetID, branchID string, direction Direction, pane Pan
 		return errors.New("invalid split")
 	}
 	*target = Node{ID: branchID, Direction: direction, Ratio: .5, First: &Node{PaneID: targetID}, Second: &Node{PaneID: pane.ID}}
+	if before {
+		target.First, target.Second = target.Second, target.First
+	}
 	s.Panes = append(s.Panes, pane)
 	return nil
 }

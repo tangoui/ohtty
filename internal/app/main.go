@@ -246,12 +246,23 @@ func Main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "git-write-helper":
+			if len(os.Args) != 2 {
+				os.Exit(2)
+			}
+			if err := daemon.RunGitWriteHelper(context.Background(), os.Stdin, os.Stdout); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
 		case "apply-update":
 			if err := update.RunInstaller(os.Args[2:]); err != nil {
 				log.Print(err)
 				os.Exit(1)
 			}
 			return
+		case "mcp", "ctl":
+			os.Exit(runAI(os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		case "exec-clean":
 			if len(os.Args) < 3 {
 				os.Exit(2)

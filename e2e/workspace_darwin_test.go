@@ -80,6 +80,7 @@ func workspaceFixtureWithDaemon(t *testing.T, seed func(string) model.State, ope
 	if err != nil {
 		t.Fatal(err)
 	}
+	d.EnableDesktopFixture()
 	go d.Serve(listener)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

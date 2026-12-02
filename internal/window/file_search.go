@@ -2,8 +2,6 @@ package window
 
 import (
 	"fmt"
-	"path"
-	"slices"
 
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -19,10 +17,14 @@ type fileSearchView struct {
 }
 
 func (w *Window) canSearchFiles() bool {
-	return w.client != nil && w.client.Welcome.Capabilities&ipc.FileSearchV1 != 0
+	return w.hasWorkspaceSearch() || w.client != nil && w.client.Welcome.Capabilities&ipc.FileSearchV1 != 0
 }
 
 func (w *Window) beginFileSearch(key string) {
+	if w.hasWorkspaceSearch() {
+		w.showWorkspaceFullSearch(key)
+		return
+	}
 	w.inspection.cancelCalls("files:search")
 	w.inspection.files.search = fileSearchView{directory: key, open: true, focus: true}
 	w.invalidate()
@@ -79,15 +81,7 @@ func (w *Window) fileSearchPanel(c *ui.Context) {
 				label := fmt.Sprintf("%s:%d · %s", inspectLabel(name), match.Line, inspectLabel(match.Text))
 				if ui.Button(c, label).Small().Text().Clicked() {
 					closeSearch()
-					for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-						if !slices.Contains(f.expanded, dir) {
-							f.expanded = append(f.expanded, dir)
-						}
-						w.loadDirectory(dir)
-					}
-					f.fileRows = nil
-					w.previewFileItem(name)
-					f.previewLine = match.Line
+					w.chooseWorkspaceFile(name, match.Line)
 					break
 				}
 			}

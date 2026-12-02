@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/pmezard/go-difflib/difflib"
 )
@@ -20,6 +21,9 @@ type Change struct {
 	remove        bool
 	mode          os.FileMode
 }
+
+var configWrites sync.Mutex
+var errPreserveStaged = errors.New("displaced file retained")
 
 func (c Config) Preview(undo bool) ([]Change, error) {
 	codex := filepath.Join(c.Home, ".codex")
@@ -76,9 +80,15 @@ func read(path string) ([]byte, os.FileMode, bool, error) {
 }
 
 func (c Config) Apply(changes []Change) error {
+	return c.apply(changes, c.recordNotify)
+}
+
+func (c Config) apply(changes []Change, after func([]Change) error) error {
 	if len(changes) == 0 {
 		return nil
 	}
+	configWrites.Lock()
+	defer configWrites.Unlock()
 	for _, change := range changes {
 		if err := validate(change); err != nil {
 			return err
@@ -96,30 +106,32 @@ func (c Config) Apply(changes []Change) error {
 		}
 	}
 	for i, change := range changes {
-		err := validate(change)
-		if err == nil {
-			if change.remove {
+		var err error
+		if change.remove {
+			if err = validate(change); err == nil {
 				err = os.Remove(change.Path)
-			} else {
-				err = write(change.Path, change.After, change.mode)
 			}
+		} else {
+			err = writeChecked(change)
 		}
 		if err != nil {
 			return errors.Join(err, rollback(changes[:i]))
 		}
 	}
-	if err := c.recordNotify(changes); err != nil {
-		return errors.Join(err, rollback(changes))
+	if after != nil {
+		if err := after(changes); err != nil {
+			return errors.Join(err, rollback(changes))
+		}
 	}
 	return nil
 }
 
 func validate(change Change) error {
-	current, _, exists, err := read(change.Path)
+	current, mode, exists, err := read(change.Path)
 	if err != nil {
 		return err
 	}
-	if exists != change.existed || !bytes.Equal(current, change.Before) {
+	if exists != change.existed || exists && mode != change.mode || !bytes.Equal(current, change.Before) {
 		return fmt.Errorf("%s changed since preview", change.Path)
 	}
 	return nil
@@ -145,6 +157,48 @@ func rollback(changes []Change) error {
 }
 
 func write(path string, data []byte, mode os.FileMode) error {
+	return stageWrite(path, data, mode, func(staged string) error { return os.Rename(staged, path) })
+}
+
+func writeChecked(change Change) error {
+	return stageWrite(change.Path, change.After, change.mode, func(staged string) error {
+		if err := validate(change); err != nil {
+			return err
+		}
+		if !change.existed {
+			return os.Link(staged, change.Path)
+		}
+		swapped, err := exchangeConfig(staged, change.Path)
+		if err != nil {
+			return err
+		}
+		if !swapped {
+			return os.Rename(staged, change.Path)
+		}
+		displaced := change
+		displaced.Path = staged
+		if validate(displaced) == nil {
+			return nil
+		}
+		conflict := fmt.Errorf("%s changed since preview", change.Path)
+		installed := change
+		installed.Before = change.After
+		if validate(installed) == nil {
+			restored, restoreErr := exchangeConfig(staged, change.Path)
+			if restored && restoreErr == nil {
+				return conflict
+			}
+			conflict = errors.Join(conflict, restoreErr)
+		}
+		backup := staged + ".conflict"
+		if err := os.Rename(staged, backup); err != nil {
+			return errors.Join(conflict, err, fmt.Errorf("%w at %s", errPreserveStaged, staged))
+		}
+		return errors.Join(conflict, fmt.Errorf("concurrent edit retained at %s", backup))
+	})
+}
+
+func stageWrite(path string, data []byte, mode os.FileMode, install func(string) error) (result error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -152,7 +206,11 @@ func write(path string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() {
+		if !errors.Is(result, errPreserveStaged) {
+			_ = os.Remove(file.Name())
+		}
+	}()
 	err = file.Chmod(mode)
 	if err == nil {
 		_, err = file.Write(data)
@@ -163,5 +221,5 @@ func write(path string, data []byte, mode os.FileMode) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return install(file.Name())
 }

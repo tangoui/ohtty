@@ -157,6 +157,10 @@ func (d *Daemon) startPreparedAgentPane(sessionID string, command model.Command,
 		if err != nil {
 			return model.Pane{}, nil, err
 		}
+		if pending != "" && command.Kind == model.Shell {
+			term.aiTerminal.idle = false
+			term.aiTerminal.userDirty = true
+		}
 		term.agentKind = provider
 		term.fallbackOnExit = restore && (term.agentKind == model.Claude || term.agentKind == model.Codex)
 		if command.Kind == model.Custom {

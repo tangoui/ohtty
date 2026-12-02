@@ -127,3 +127,54 @@ func parseGitBranch(status *ipc.GitStatus, record string) {
 		status.Behind, _ = strconv.Atoi(strings.TrimPrefix(behind, "-"))
 	}
 }
+
+func (repo gitRepository) workbenchStatus(ctx context.Context) (ipc.GitStatus, error) {
+	status, err := repo.status(ctx)
+	if err != nil || len(status.Changes) == 0 || (repo.remoteRun != nil && !repo.canonicalRemotePatch) {
+		return status, err
+	}
+	guards, err := repo.filterOverrides(ctx)
+	if err != nil {
+		return status, nil
+	}
+	repo.config = guards
+	for _, staged := range []bool{true, false} {
+		args := []string{"diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=dirty", "-M"}
+		if staged {
+			args = append(args, "--cached")
+		}
+		data, err := repo.run(ctx, nil, gitOutputMax, append(args, "--", ".")...)
+		if err != nil {
+			continue
+		}
+		changes := make(map[string]*ipc.GitChange, len(status.Changes))
+		for i := range status.Changes {
+			change := &status.Changes[i]
+			changes[string(change.Path)] = change
+		}
+		fields := bytes.Split(data, []byte{0})
+		for i := 0; i < len(fields); i++ {
+			parts := bytes.SplitN(fields[i], []byte{'\t'}, 3)
+			if len(parts) != 3 {
+				continue
+			}
+			name := parts[2]
+			if len(name) == 0 && i+2 < len(fields) {
+				i += 2
+				name = fields[i]
+			}
+			change := changes[string(trimGitPath(name, repo.prefix))]
+			if change == nil {
+				continue
+			}
+			added, _ := strconv.Atoi(string(parts[0]))
+			removed, _ := strconv.Atoi(string(parts[1]))
+			if staged {
+				change.IndexAdded, change.IndexRemoved = added, removed
+			} else {
+				change.WorktreeAdded, change.WorktreeRemoved = added, removed
+			}
+		}
+	}
+	return status, nil
+}

@@ -21,8 +21,9 @@ func (g Grid) Valid() bool {
 }
 
 type Start struct {
-	Grid   Grid
-	Replay bool
+	Grid        Grid
+	Replay      bool
+	CleanPrompt bool `json:",omitempty"`
 }
 
 type HookReport struct {
@@ -39,6 +40,9 @@ type HookReport struct {
 }
 
 type Control struct {
+	GitWrite        *GitWriteRequest `json:",omitempty"`
+	AIAdmin         *AIAdmin         `json:",omitempty"`
+	AIControl       *bool            `json:",omitempty"`
 	TerminalPalette *TerminalPalette `json:",omitempty"`
 	ForwardRule     model.SSHForward `json:",omitzero"`
 	RemoteTool      RemoteTool       `json:",omitzero"`
@@ -89,38 +93,43 @@ type CodexHookDeclaration struct {
 }
 
 type Result struct {
-	UpdateProcess      *UpdateProcess         `json:",omitempty"`
-	CodexHooks         []CodexHookDeclaration `json:",omitempty"`
-	Permissions        *permissions.Snapshot  `json:",omitempty"`
-	CodexHookConsent   string                 `json:",omitempty"`
-	LegacyPalettePanes []string               `json:",omitempty"`
-	RemoteOutput       *RemoteOutput          `json:",omitempty"`
-	Transfers          []FileTransfer         `json:",omitempty"`
-	ForwardRules       []model.SSHForward     `json:",omitempty"`
-	SSHKnown           []auth.KnownHostEntry  `json:",omitempty"`
-	SSH                *model.SSHStatus       `json:",omitempty"`
-	SSHHosts           []model.SSHHost        `json:",omitempty"`
-	SSHWarnings        []string               `json:",omitempty"`
-	SessionID          string                 `json:",omitempty"`
-	PaneID             string                 `json:",omitempty"`
-	TabID              string                 `json:",omitempty"`
-	State              *model.State           `json:",omitempty"`
-	Error              string                 `json:",omitempty"`
-	ErrorEnglish       string                 `json:",omitempty"`
-	Code               string                 `json:",omitempty"`
-	Attention          *model.Attention       `json:",omitempty"`
-	Inspect            *InspectionResult      `json:",omitempty"`
-	Host               *HostState             `json:",omitempty"`
-	Agents             []agent.Inventory      `json:",omitempty"`
-	Inventory          *AgentInventoryStatus  `json:",omitempty"`
-	InventoryScan      *AgentInventoryScan    `json:",omitempty"`
-	ToolPlan           *agent.ToolPlan        `json:",omitempty"`
-	Chat               *ChatResult            `json:",omitempty"`
-	ChatHost           *ChatHostSnapshot      `json:",omitempty"`
-	ToolQueued         bool                   `json:",omitempty"`
-	ChatHandoffProblem string                 `json:",omitempty"`
-	ChatAuthRequired   bool                   `json:",omitempty"`
-	ChatCandidates     []ChatCandidate        `json:",omitempty"`
+	GitMessage           *GitMessageEvent       `json:",omitempty"`
+	GitWriteCapabilities uint64                 `json:",omitempty"`
+	GitWrite             *GitWriteResult        `json:",omitempty"`
+	UpdateProcess        *UpdateProcess         `json:",omitempty"`
+	CodexHooks           []CodexHookDeclaration `json:",omitempty"`
+	Permissions          *permissions.Snapshot  `json:",omitempty"`
+	CodexHookConsent     string                 `json:",omitempty"`
+	LegacyPalettePanes   []string               `json:",omitempty"`
+	RemoteOutput         *RemoteOutput          `json:",omitempty"`
+	Transfers            []FileTransfer         `json:",omitempty"`
+	ForwardRules         []model.SSHForward     `json:",omitempty"`
+	SSHKnown             []auth.KnownHostEntry  `json:",omitempty"`
+	SSH                  *model.SSHStatus       `json:",omitempty"`
+	SSHHosts             []model.SSHHost        `json:",omitempty"`
+	SSHWarnings          []string               `json:",omitempty"`
+	SessionID            string                 `json:",omitempty"`
+	PaneID               string                 `json:",omitempty"`
+	TabID                string                 `json:",omitempty"`
+	State                *model.State           `json:",omitempty"`
+	Error                string                 `json:",omitempty"`
+	ErrorEnglish         string                 `json:",omitempty"`
+	Code                 string                 `json:",omitempty"`
+	Attention            *model.Attention       `json:",omitempty"`
+	Inspect              *InspectionResult      `json:",omitempty"`
+	Host                 *HostState             `json:",omitempty"`
+	Agents               []agent.Inventory      `json:",omitempty"`
+	Inventory            *AgentInventoryStatus  `json:",omitempty"`
+	InventoryScan        *AgentInventoryScan    `json:",omitempty"`
+	ToolPlan             *agent.ToolPlan        `json:",omitempty"`
+	Chat                 *ChatResult            `json:",omitempty"`
+	ChatHost             *ChatHostSnapshot      `json:",omitempty"`
+	ToolQueued           bool                   `json:",omitempty"`
+	ChatHandoffProblem   string                 `json:",omitempty"`
+	ChatAuthRequired     bool                   `json:",omitempty"`
+	ChatCandidates       []ChatCandidate        `json:",omitempty"`
+	AIConnections        []AIConnection         `json:",omitempty"`
+	AIWorkspace          *AIWorkspace           `json:",omitempty"`
 }
 
 type UpdateProcess struct {

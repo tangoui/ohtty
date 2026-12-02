@@ -33,7 +33,7 @@ func TestT34IsolatedAgentFork(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	binary := filepath.Join(root, "ohtty")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, repositoryRoot)
+	build := exec.CommandContext(t.Context(), "go", "build", "-tags", "tango_dev", "-o", binary, repositoryRoot)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}

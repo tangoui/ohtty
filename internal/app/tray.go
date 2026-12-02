@@ -46,6 +46,16 @@ func runDaemon(app *tango.App, profile ipc.Profile, version string, permission *
 		return err
 	}
 	service.SetVersion(version)
+	service.SetAILocationHandler(func(session, tab, pane string) error {
+		args := windowArgs(profile, session)
+		if tab != "" {
+			args = append(args, "--tab", tab)
+		}
+		if pane != "" {
+			args = append(args, "--pane", pane)
+		}
+		return appctl.LaunchMain(args...)
+	})
 	bundle, _ := appctl.HelperBundlePath(helperApp)
 	login := loginItem(bundle)
 	// Scoped profiles must never change the production login item.

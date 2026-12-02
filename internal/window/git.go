@@ -26,6 +26,7 @@ import (
 )
 
 type gitInspection struct {
+	workbench                       gitWorkbenchState
 	discovery                       *ipc.GitDiscovery
 	discoveryFilter, discoveryError string
 	discoveryLoading                bool
@@ -183,6 +184,10 @@ func (w *Window) refreshGit(history bool) {
 		}
 		g.status = reply.data.Status
 		g.root = reply.data.Root
+		g.workbench.mode = reply.data.GitWriteMode
+		if g.status != nil && g.status.Repository && (history || w.gitDraft().generation.status == "") {
+			w.checkGitMessageStatus()
+		}
 		g.count = gitChangeCount(g.status)
 		w.inspection.cancelCalls("git:all:")
 		g.closeAllDiffs()
@@ -278,6 +283,15 @@ func (w *Window) loadDiff(sel gitSelection) {
 			bytes.Equal(g.diff.Patch, next.Patch) && bytes.Equal(g.diff.Before, next.Before) && bytes.Equal(g.diff.After, next.After) {
 			return
 		}
+		var top float64
+		if g.inline != nil {
+			top = g.inline.Modified.ScrollTop()
+		} else if g.patch != nil {
+			top = g.patch.ScrollTop()
+		}
+		g.workbench.diffScroll = top
+		g.workbench.selectedLines = nil
+		g.workbench.preview = gitWorkbenchPreview{}
 		g.closeDiff()
 		g.setGitDiff(next)
 	})
@@ -296,6 +310,10 @@ func (w *Window) selectGit(sel gitSelection) {
 		}
 	}
 	g.closeDiff()
+	g.workbench.edit.close()
+	g.workbench.diffScroll = 0
+	g.workbench.preview = gitWorkbenchPreview{}
+	g.workbench.lineSelect, g.workbench.selectedLines = false, nil
 	g.diffError = ""
 	pref.Git = sel
 	w.saveInspectionPreference(pref)
@@ -316,61 +334,20 @@ func (g *gitInspection) setGitDiff(data *ipc.GitDiff) {
 
 func (w *Window) gitPage(c *ui.Context) {
 	g := &w.inspection.git
-	ui.Row(c, func() {
-		label := inspectLabel(homePath(w.home, g.directory))
-		ui.Tooltip(c, label, func() {
-			ui.Text(c, label).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Ellipsis().Layout(layout.Fill(), layout.MinW(0))
-		}).Style(layout.MinW(0), layout.MaxW(300))
-		if s := g.status; s != nil && s.Repository {
-			ui.Icon(c, lucide.GitBranch).Size(16)
-			label := s.Branch
-			if s.Detached {
-				label = i18n.Text("git.detached")
-				if len(s.Head) >= 8 {
-					label += " · " + s.Head[:8]
-				}
-			}
-			ui.Text(c, label).Size(c.Theme.FontSizeSM).Weight(text.Medium).Ellipsis().Layout(layout.MinW(0), layout.MaxW(180))
-			if s.Upstream != "" {
-				ui.Text(c, fmt.Sprintf("%s  ↑%d ↓%d", s.Upstream, s.Ahead, s.Behind)).Size(c.Theme.FontSizeSM).Secondary().
-					Ellipsis().Layout(layout.MinW(0), layout.MaxW(160))
-			}
-			layoutLabel := "unified"
-			if g.parallel {
-				layoutLabel = "side-by-side"
-			}
-			if ui.Segmented(c, &layoutLabel, []ui.Option{{Value: "unified", Label: i18n.Text("git.unified")}, {Value: "side-by-side", Label: i18n.Text("git.sideBySide")}}).Size(ui.Small).A11yLabel(i18n.Text("git.diffLayout")).Changed() {
-				g.parallel = layoutLabel == "side-by-side"
-			}
-			if ui.Checkbox(c, i18n.Text("git.ignoreWhitespace"), &g.ignoreWhitespace).Changed() {
-				g.closeDiff()
-				w.inspection.cancelCalls("git:all:")
-				g.closeAllDiffs()
-				if sel := w.inspectionPreference().Git; len(sel.Path) > 0 {
-					w.loadDiff(sel)
-				}
-			}
-		}
-		w.worktreeMenu(c)
-		toolButton(c, lucide.RefreshCw, i18n.Text("git.refresh"), false, func() { w.refreshGit(true) })
-	}, layout.PadVH(4, 10), layout.Gap(8), layout.Middle(), layout.Shrink(0)).Bg(c.Theme.BgContainer)
 	switch {
 	case g.statusError != "":
 		gitEmpty(c, g.statusError)
 	case g.status == nil:
-		gitEmpty(c, i18n.Text("git.loadingStatus"))
+		gitEmpty(c, gitText("loading"))
 	case !g.status.Repository:
+		toolButton(c, lucide.RefreshCw, gitText("refresh"), false, func() { w.refreshGit(true) })
 		if w.client != nil && w.client.Welcome.Capabilities&ipc.GitDiscoveryV1 != 0 {
 			w.gitDiscoveryPanel(c)
 		} else {
-			gitEmpty(c, i18n.Text("git.outsideRepo"))
+			gitEmpty(c, gitText("noRepo"))
 		}
 	default:
-		if g.allChanges {
-			w.gitAllChanges(c)
-			return
-		}
-		w.inspectionSplit(c, func() { w.gitList(c) }, func() { w.gitDiff(c) })
+		w.gitWorkbench(c)
 	}
 }
 
@@ -427,7 +404,7 @@ func (g *gitInspection) changeRows() []gitListRow {
 
 func (g *gitInspection) rows(selected gitSelection) []gitListRow {
 	var rows []gitListRow
-	if len(g.historyPath) == 0 {
+	if len(g.historyPath) == 0 && g.workbench.activeView() != gitWorkbenchHistory {
 		rows = g.changeRows()
 	}
 	group := "git.commitHistory"
@@ -647,7 +624,11 @@ func (w *Window) gitDiff(c *ui.Context) {
 		case g.diff == nil:
 			inspectionEmpty(c, i18n.Text("git.selectFile"))
 		default:
-			w.showGitDiff(c, sel, g)
+			if g.workbench.activeView() == gitWorkbenchChanges && sel.Kind != ipc.CommitDiff {
+				w.gitWorkbenchDiff(c, sel, g)
+			} else {
+				w.showGitDiff(c, sel, g)
+			}
 		}
 	}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer)
 }
@@ -683,6 +664,7 @@ func (w *Window) showGitDiff(c *ui.Context, sel gitSelection, g *gitInspection) 
 			}
 			g.patch = editor.NewState(patch, "file.diff", th)
 			g.patch.Options.RenderLineHighlight = editor.RenderLineHighlightNone
+			g.patch.SetScrollTop(g.workbench.diffScroll)
 		}
 		g.patch.Theme = th
 	} else {
@@ -704,6 +686,7 @@ func (w *Window) showGitDiff(c *ui.Context, sel gitSelection, g *gitInspection) 
 			g.inline.Options.RenderMarginRevertIcon = false
 			g.inline.Modified.Options.ReadOnly = true
 			g.inline.Modified.Options.RenderLineHighlight = editor.RenderLineHighlightNone
+			g.inline.Modified.SetScrollTop(g.workbench.diffScroll)
 		}
 		g.inline.Options.Mode = diffview.Inline
 		if w.inspection.git.parallel {

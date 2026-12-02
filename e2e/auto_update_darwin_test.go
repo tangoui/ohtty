@@ -111,6 +111,26 @@ func TestE2EAutoUpdatePreservesPTY(t *testing.T) {
 		}
 		replacements[source] = target
 	}
+	// Allow only this test runner to seed the isolated profile through the
+	// legacy desktop API. The window and installer still use OS role checks.
+	runner, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err = filepath.EvalSymlinks(runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktopFixture := filepath.Join(dir, "ai_desktop_prod.go")
+	trust := fmt.Sprintf(`package daemon
+import "github.com/tangoui/ohtty/internal/ipc"
+func isDesktopTestPeer(p ipc.ProcessIdentity) bool { return p.PID == %d && sameExecutable(p.Executable, %q) }
+func devDesktopFixtureRole(ipc.ProcessIdentity) desktopRole { return desktopUnknown }
+`, os.Getpid(), runner)
+	if err := os.WriteFile(desktopFixture, []byte(trust), 0600); err != nil {
+		t.Fatal(err)
+	}
+	replacements[filepath.Join(repo, "internal/daemon/ai_desktop_prod.go")] = desktopFixture
 	overlay, err := json.Marshal(struct{ Replace map[string]string }{replacements})
 	if err != nil {
 		t.Fatal(err)
@@ -228,8 +248,13 @@ func TestE2EAutoUpdatePreservesPTY(t *testing.T) {
 	})
 	start(filepath.Join(installed, helper, "Contents/MacOS/ohtty"), "daemon")
 	var oldDaemon int
+	var loggedOriginalError bool
 	wait("original daemon", func() bool {
 		result, err := call(ipc.Control{Op: "updateProcess"})
+		if err != nil && strings.Contains(err.Error(), "invalid ohtty protocol") && !loggedOriginalError {
+			t.Logf("original daemon rejected test IPC: %v", err)
+			loggedOriginalError = true
+		}
 		if err != nil || result.UpdateProcess == nil || result.UpdateProcess.Version != oldVersion {
 			return false
 		}

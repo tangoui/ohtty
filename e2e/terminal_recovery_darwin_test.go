@@ -48,7 +48,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 		binary = filepath.Join(installed, "Contents", "Helpers", "ohtty.app", "Contents", "MacOS", "ohtty")
 	} else if packaged := os.Getenv("OHTTY_RECOVERY_BINARY"); packaged != "" {
 		binary = packaged
-	} else if out, err := exec.Command("go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
+	} else if out, err := exec.Command("go", "build", "-tags", "tango_dev", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v\n%s", err, out)
 	}
 	path := root + ":/usr/bin:/bin:/usr/sbin:/sbin"

@@ -151,8 +151,11 @@ func TestConversationTabAppearanceAndHeader(t *testing.T) {
 			}
 			assertForm("聊天")
 			capture("01-chat")
-			if header := find(a11y.RoleGroup, "Agent 对话顶栏"); header.Bounds.H != 36 {
-				t.Fatalf("header height = %v, want 36", header.Bounds.H)
+			if header := find(a11y.RoleGroup, "Agent 对话顶栏"); header.Bounds.H != 32 {
+				t.Fatalf("header height = %v, want 32", header.Bounds.H)
+			}
+			if radio := find(a11y.RoleRadio, "聊天").Bounds; radio.H > tabPillHeight {
+				t.Fatalf("header control height = %v, want at most the %v tab height", radio.H, tabPillHeight)
 			}
 			find(a11y.RoleRadio, "聊天")
 			shape := find(a11y.RoleButton, "修复续接 · 聊天形态菜单").Bounds

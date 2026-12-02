@@ -43,11 +43,14 @@ func (d *Daemon) findRemoteHost(request ipc.Control) (*terminal, string, string)
 	if tab.Kind == model.SSHTab {
 		pane := session.Pane(request.PaneID)
 		if pane != nil && session.TabForPane(pane.ID) == tab {
+			if pane.ViewKind != "" {
+				directory = pane.CurrentDir
+			}
 			if live := d.terminals[pane.ID]; live != nil && live.host != nil {
 				return live, tab.HostID, pane.CurrentDir
 			}
 		}
-		if len(tab.Panes) != 0 {
+		if directory == "" && len(tab.Panes) != 0 {
 			directory = tab.Panes[0].CurrentDir
 		}
 	}
@@ -209,10 +212,17 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 			return fail(i18n.NewError("backend.sessionClosed"))
 		}
 		tab := session.Tab(request.TabID)
-		if tab == nil || tab.Kind != model.SFTPTab || tab.HostID != hostID || tab.Directory != directory {
+		if tab == nil || tab.HostID != hostID {
 			return fail(i18n.NewError("backend.remoteDirectoryChanged"))
 		}
-		tab.Directory = target
+		pane := session.Pane(request.PaneID)
+		if pane != nil && pane.ViewKind == model.FilesTab && session.TabForPane(pane.ID) == tab && pane.CurrentDir == directory {
+			pane.CurrentDir = target
+		} else if tab.Kind == model.SFTPTab && tab.Directory == directory {
+			tab.Directory = target
+		} else {
+			return fail(i18n.NewError("backend.remoteDirectoryChanged"))
+		}
 		if err := d.save(next); err != nil {
 			return fail(err)
 		}
@@ -240,8 +250,17 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 		result := &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: repo.dir}}
 		switch request.Op {
 		case "gitStatus":
-			status, readErr := repo.status(ctx)
+			status, readErr := repo.workbenchStatus(ctx)
 			result.Status, err = &status, readErr
+			if status.Repository {
+				result.GitWriteMode = ipc.GitWriteTerminal
+				if terminal.host.client.Welcome.Capabilities&ipc.SSHGitWriteV1 != 0 {
+					probe, err := invoke(ipc.Control{Op: "sshTool", Name: "gitWriteProbe"})
+					if err == nil && probe.GitWriteCapabilities&ipc.SSHGitWriteV1 != 0 {
+						result.GitWriteMode = ipc.GitWriteSSH
+					}
+				}
+			}
 		case "gitLog":
 			var page ipc.GitHistory
 			page, err = repo.history(ctx, request.Inspect)
@@ -256,15 +275,27 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 			}
 		case "gitDiff":
 			repo.remotePreview = func(relative string) (gitDiffSide, error) {
-				answer, err := runFile("read", []byte(relative))
+				answer, err := invoke(ipc.Control{Op: "sshTool", Name: "read", RemoteTool: ipc.RemoteTool{Directory: repo.dir, Path: []byte(relative)}})
 				if err != nil {
 					return gitDiffSide{}, err
 				}
-				if answer.File == nil {
+				if answer.Inspect == nil || answer.Inspect.File == nil {
 					return gitDiffSide{}, ipc.ErrProtocol
 				}
-				file := answer.File
-				return gitDiffSide{data: file.Data, binary: file.Binary, truncated: file.Truncated}, nil
+				file := answer.Inspect.File
+				return gitDiffSide{data: file.Data, size: file.Size, binary: file.Binary, truncated: file.Truncated,
+					page: func(offset int64, token string) (*ipc.GitDiffPreview, error) {
+						out, err := invoke(ipc.Control{Op: "sshTool", Name: "readGitPage", RemoteTool: ipc.RemoteTool{
+							Directory: repo.dir, Path: []byte(relative), Offset: offset, Conflict: token,
+						}})
+						if err != nil {
+							return nil, err
+						}
+						if out.Inspect == nil || out.Inspect.Diff == nil || out.Inspect.Diff.Preview == nil {
+							return nil, ipc.ErrProtocol
+						}
+						return out.Inspect.Diff.Preview, nil
+					}}, nil
 			}
 			diff, readErr := repo.diff(ctx, nil, request.Inspect)
 			result.Diff, err = &diff, readErr
@@ -321,14 +352,14 @@ func remoteRepository(ctx context.Context, term *terminal, directory string) (gi
 	if !path.IsAbs(directory) && directory == "" {
 		directory = "."
 	}
-	runner := func(ctx context.Context, stdin []byte, limit int, args []string) ([]byte, error) {
+	runner := func(ctx context.Context, stdin []byte, offset int64, limit int, args []string) ([]byte, error) {
 		var response ipc.Result
 		peer, err := dialRemoteTool(ctx, term)
 		if err != nil {
 			return nil, err
 		}
 		defer peer.Close()
-		err = peer.Call(ctx, ipc.Control{Op: "sshTool", Name: "git", RemoteTool: ipc.RemoteTool{Command: args, Input: stdin, Limit: limit}}, &response)
+		err = peer.Call(ctx, ipc.Control{Op: "sshTool", Name: "git", RemoteTool: ipc.RemoteTool{Command: args, Input: stdin, Limit: limit, Offset: offset}}, &response)
 		if err != nil {
 			return nil, err
 		}
@@ -344,7 +375,12 @@ func remoteRepository(ctx context.Context, term *terminal, directory string) (gi
 		}
 		return out.Data, nil
 	}
-	repo := gitRepository{dir: directory, remoteRun: runner, legacyRemote: term.host.client.Welcome.Capabilities&ipc.GitPolishV1 == 0}
+	repo := gitRepository{dir: directory, remoteRun: func(ctx context.Context, stdin []byte, limit int, args []string) ([]byte, error) {
+		return runner(ctx, stdin, 0, limit, args)
+	}, remoteRange: func(ctx context.Context, offset int64, limit int, args []string) ([]byte, error) {
+		return runner(ctx, nil, offset, limit, args)
+	}, legacyRemote: term.host.client.Welcome.Capabilities&ipc.GitPolishV1 == 0,
+		canonicalRemotePatch: term.host.client.Welcome.Capabilities&ipc.SSHGitWriteV1 != 0}
 	data, err := repo.run(ctx, nil, 64<<10, "rev-parse", "--show-toplevel")
 	if gitExitCode(err) == 128 {
 		return repo, nil
@@ -410,15 +446,11 @@ func dialRemoteTool(ctx context.Context, term *terminal) (*client.Client, error)
 	if term.host.client.Welcome.Capabilities&ipc.RemoteToolsV1 == 0 {
 		return nil, i18n.NewError("backend.remoteToolsNeedNewSSHTab")
 	}
-	endpoint := term.host.endpoint
-	var credential hostCredential
-	if err := readHostJSON(hostCredentialPath(endpoint), &credential); err != nil {
+	credential, err := remoteToolCredential(term)
+	if err != nil {
 		return nil, err
 	}
-	if credential.Pane != term.paneID || credential.Session != term.sessionID || credential.Instance != term.instance || credential.Token == "" {
-		return nil, ipc.ErrProtocol
-	}
-	peer, err := client.Dial(ctx, endpoint)
+	peer, err := client.Dial(ctx, term.host.endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -427,4 +459,15 @@ func dialRemoteTool(ctx context.Context, term *terminal) (*client.Client, error)
 		return nil, err
 	}
 	return peer, nil
+}
+
+func remoteToolCredential(term *terminal) (hostCredential, error) {
+	var credential hostCredential
+	if err := readHostJSON(hostCredentialPath(term.host.endpoint), &credential); err != nil {
+		return credential, err
+	}
+	if credential.Pane != term.paneID || credential.Session != term.sessionID || credential.Instance != term.instance || credential.Token == "" {
+		return credential, ipc.ErrProtocol
+	}
+	return credential, nil
 }

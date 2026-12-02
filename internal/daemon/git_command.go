@@ -21,11 +21,14 @@ const gitOutputMax = 3 << 20
 var errGitOutputLimit = errors.New("Git output limit exceeded")
 
 type gitRepository struct {
+	outputOffset            int64
+	remoteRange             func(context.Context, int64, int, []string) ([]byte, error)
 	remoteRun               func(context.Context, []byte, int, []string) ([]byte, error)
 	remotePreview           func(string) (gitDiffSide, error)
 	executable, dir, prefix string
 	exists                  bool
 	legacyRemote            bool
+	canonicalRemotePatch    bool
 	config                  []string
 }
 
@@ -64,6 +67,9 @@ func (repo gitRepository) run(ctx context.Context, stdin []byte, limit int, args
 				argv[i] = "core.hooksPath=/dev/null"
 			}
 		}
+		if repo.outputOffset > 0 && repo.remoteRange != nil {
+			return repo.remoteRange(commandCtx, repo.outputOffset, limit, append(argv, args...))
+		}
 		return repo.remoteRun(commandCtx, stdin, limit, append(argv, args...))
 	}
 	cmd := childproc.Background(exec.CommandContext(commandCtx, repo.executable, append(argv, args...)...))
@@ -73,7 +79,7 @@ func (repo gitRepository) run(ctx context.Context, stdin []byte, limit int, args
 	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.WaitDelay = 200 * time.Millisecond
-	out := gitOutput{remaining: limit, stop: stop}
+	out := gitOutput{remaining: limit, skip: repo.outputOffset, stop: stop}
 	stderr := gitOutput{remaining: 4096, stop: stop}
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	err := cmd.Run()
@@ -132,6 +138,7 @@ func inspectionGitEnv() []string {
 }
 
 type gitOutput struct {
+	skip      int64
 	buffer    bytes.Buffer
 	remaining int
 	exceeded  bool
@@ -139,15 +146,18 @@ type gitOutput struct {
 }
 
 func (out *gitOutput) Write(data []byte) (int, error) {
+	skipped := int(min(int64(len(data)), out.skip))
+	out.skip -= int64(skipped)
+	data = data[skipped:]
 	n := min(len(data), out.remaining)
 	out.buffer.Write(data[:n])
 	out.remaining -= n
 	if n != len(data) {
 		out.exceeded = true
 		out.stop()
-		return n, io.ErrShortWrite
+		return n + skipped, io.ErrShortWrite
 	}
-	return n, nil
+	return n + skipped, nil
 }
 
 func gitExitCode(err error) int {

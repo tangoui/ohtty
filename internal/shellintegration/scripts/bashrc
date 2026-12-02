@@ -27,7 +27,14 @@ _ohtty_debug() {
   case "$1" in _ohtty_*) return 0 ;; esac
   _ohtty_ready=0
   _ohtty_running=1
-  local line=$1
+  local line=$1 history_line
+  if [[ -o history ]]; then
+    history_line=$(HISTTIMEFORMAT= builtin history 1)
+    if [[ $history_line =~ ^[[:space:]]*([0-9]+)[[:space:]]+(.*)$ ]] &&
+      [[ ${BASH_REMATCH[1]} == "$HISTCMD" ]]; then
+      line=${BASH_REMATCH[2]}
+    fi
+  fi
   line=${line//\\/\\\\}
   line=${line//;/\\x3b}
   line=${line//$'\e'/\\x1b}

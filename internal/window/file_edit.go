@@ -138,6 +138,17 @@ func (w *Window) writeFile(op, target, name, from string, onError func(string)) 
 		onError(i18n.Text("remote.anotherFileOperation"))
 		return
 	}
+	apply := func() { w.writeFileNow(op, target, name, from, onError) }
+	if !w.confirmWorkspaceLeave(apply) {
+		apply()
+	} else {
+		f.edit.busy = false
+	}
+}
+
+func (w *Window) writeFileNow(op, target, name, from string, onError func(string)) {
+	f := &w.inspection.files
+	f.edit.busy = f.edit.op != ""
 	w.requestInspection("files:write", ipc.Control{Op: op, PaneID: f.source.pane, Inspect: ipc.InspectionRequest{
 		Path: []byte(target), Name: []byte(name), Previous: []byte(from), Root: f.root.Path,
 		UseSessionDir: !f.source.follow, UsePinnedRoot: f.source.pinned,

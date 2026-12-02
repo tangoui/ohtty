@@ -36,7 +36,7 @@ func TestE2ELegacyProfileAndNotify(t *testing.T) {
 		t.Skip("set TANGO_E2E=1")
 	}
 	bin := filepath.Join(t.TempDir(), "ohtty")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, repositoryRoot).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-tags", "tango_dev", "-o", bin, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("build ohtty: %v\n%s", err, out)
 	}
 	t.Run("legacy notify", func(t *testing.T) {

@@ -179,11 +179,17 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	})
 	stopWatching := watchAttentionVisibility(surface, func() { w.attentionWindowChanged(true) })
 	w.attentionWindowChanged(true)
+	surface.OnClose(func() bool {
+		return !w.confirmWorkspaceLeave(surface.Close)
+	})
 	surface.OnClosed(func() {
 		stopWatching()
 		w.cancel()
 		m.flushSidebar()
 		w.inspection.reset()
+		for _, split := range w.aiInspectionViews {
+			split.inspection.reset()
+		}
 		w.dropPanes()
 		for i, existing := range m.windows {
 			if existing == w {
@@ -256,8 +262,15 @@ func workspaceTheme(dark bool, _ *theme.Color) *theme.Theme {
 }
 
 type Window struct {
+	gitCommitAI                        model.GitCommitAISettings
+	gitDrafts                          map[string]*gitCommitDraft
 	updateOpen                         bool
 	permissions                        permissionsView
+	aiSettings                         aiSettingsState
+	aiMCP                              aiMCPPreviewState
+	aiWorkspace                        aiWorkspaceState
+	aiInspectionViews                  map[string]*Window
+	aiInspectionTab                    *model.Tab
 	legacyEntry                        legacyEntrySettings
 	forward                            forwardView
 	sshForm                            sshEditor
@@ -647,6 +660,13 @@ func missingDaemon(err error) bool {
 }
 
 func (w *Window) update(state model.State) {
+	for id, split := range w.aiInspectionViews {
+		session := state.Session(split.view.session)
+		if session == nil || session.Pane(id) == nil {
+			split.inspection.reset()
+			delete(w.aiInspectionViews, id)
+		}
+	}
 	if w.known && state.Revision < w.state.Revision {
 		return
 	}
@@ -714,6 +734,9 @@ func (w *Window) updateAttention(attention model.Attention) {
 }
 
 func (w *Window) showSession(id string) {
+	if id != w.view.session && w.confirmWorkspaceLeave(func() { w.showSession(id) }) {
+		return
+	}
 	if w.state.Session(id) == nil {
 		w.target = id
 		return
@@ -865,6 +888,20 @@ func (w *Window) shortcuts() {
 	}); err != nil {
 		log.Printf("chat send shortcut: %v", err)
 	}
+	if _, err := uihost.ShortcutWithContext(w.surface, "CmdOrCtrl+Enter", uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
+		g := &w.inspection.git
+		if k.Composing || w.settingsOpen || w.paletteOpen || w.inspection.page != gitPage ||
+			g.status == nil || g.workbench.activeView() != gitWorkbenchChanges || !w.gitDraft().focused || g.workbench.pending != nil {
+			return false
+		}
+		if k.Event.Down && !k.Event.Repeat {
+			w.submitGitCommit(false)
+			w.invalidate()
+		}
+		return true
+	}); err != nil {
+		log.Printf("Git commit shortcut: %v", err)
+	}
 	bind("CmdOrCtrl+Shift+J", w.switchAgentSurface)
 	bind("CmdOrCtrl+Shift+E", func() { w.openInspectionTab(model.FilesTab, nil) })
 	bind("CmdOrCtrl+Shift+G", func() { w.openInspectionTab(model.GitTab, nil) })
@@ -884,7 +921,11 @@ func (w *Window) shortcuts() {
 	}
 	bind("Ctrl+Tab", w.previousTab)
 	if runtime.GOOS == "darwin" {
-		bind("Cmd+Q", w.manager.app.Quit)
+		bind("Cmd+Q", func() {
+			if !w.confirmWorkspaceLeave(w.manager.app.Quit) {
+				w.manager.app.Quit()
+			}
+		})
 	}
 	bind("CmdOrCtrl+Shift+N", func() { w.manager.Open(w.view.session, true, "") })
 	bind("CmdOrCtrl+B", w.toggleSidebar)
@@ -899,17 +940,61 @@ func (w *Window) shortcuts() {
 	bind("CmdOrCtrl+F", func() {
 		if w.settingsOpen {
 			w.settingsSearchFocus = true
+		} else if !w.paletteOpen && w.inspection.page == gitPage && w.inspection.git.workbench.edit.state == nil {
+			w.inspection.git.workbench.findOpen = true
+		} else if w.inspection.page == filesPage && !w.paletteOpen && !w.agentPicker.open {
+			w.showWorkspaceFind(false)
 		} else if pane := w.terms[w.view.pane]; !w.paletteOpen && w.inspection.page == terminalPage && pane != nil {
 			pane.find, pane.findFocus = true, true
 		}
 	})
+	for key, action := range map[string]func(){
+		"CmdOrCtrl+P": w.showWorkspaceQuickOpen,
+		"CmdOrCtrl+Shift+F": func() {
+			if w.canSearchFiles() {
+				w.beginFileSearch(".")
+			}
+		},
+		"CmdOrCtrl+Alt+F": func() { w.showWorkspaceFind(true) },
+		"CmdOrCtrl+S":     w.saveWorkspaceEdit,
+	} {
+		if _, err := uihost.ShortcutWithContext(w.surface, key, uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
+			if w.inspection.page != filesPage || w.settingsOpen || w.paletteOpen || w.agentPicker.open || k.Composing {
+				return false
+			}
+			if k.Event.Down && !k.Event.Repeat {
+				action()
+				w.invalidate()
+			}
+			return true
+		}); err != nil {
+			log.Printf("file workspace shortcut %s: %v", key, err)
+		}
+	}
 	bind("CmdOrCtrl+D", func() { w.split(model.Across) })
 	bind("CmdOrCtrl+Shift+D", func() { w.split(model.Down) })
 	bind("CmdOrCtrl+Alt+Left", func() { w.view.move(w.state.Session(w.view.session), -1); w.setPane(w.view.pane) })
 	bind("CmdOrCtrl+Alt+Right", func() { w.view.move(w.state.Session(w.view.session), 1); w.setPane(w.view.pane) })
 	bind("CmdOrCtrl+Shift+Enter", w.view.toggleMax)
 	for i := range 9 {
-		bind("CmdOrCtrl+"+strconv.Itoa(i+1), func() { w.tabNumber(i) })
+		key := "CmdOrCtrl+" + strconv.Itoa(i+1)
+		if _, err := uihost.ShortcutWithContext(w.surface, key, uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
+			if k.Composing || k.TextInput {
+				return false
+			}
+			if k.Event.Down && !k.Event.Repeat {
+				g := &w.inspection.git
+				if i < 4 && !w.settingsOpen && !w.paletteOpen && w.inspection.page == gitPage && g.status != nil && g.status.Repository {
+					w.changeGitWorkbenchView(gitWorkbenchView(gitWorkbenchOptions()[i].Value))
+				} else {
+					w.tabNumber(i)
+				}
+				w.invalidate()
+			}
+			return true
+		}); err != nil {
+			log.Printf("shortcut %s: %v", key, err)
+		}
 		bind("CmdOrCtrl+Alt+"+strconv.Itoa(i+1), func() { w.number(i) })
 	}
 	bind("CmdOrCtrl+Shift+[", func() { w.cycleTab(-1) })

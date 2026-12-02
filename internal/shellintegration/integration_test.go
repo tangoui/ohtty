@@ -24,7 +24,13 @@ func TestInteractiveShellReportsCommandAndStatus(t *testing.T) {
 				t.Skip(err)
 			}
 			root := t.TempDir()
-			opts := pty.Options{Path: command, Args: []string{command}, Dir: root, Env: append(os.Environ(), "HOME="+root, "ZDOTDIR="+root, "XDG_CONFIG_HOME="+root)}
+			env := append(os.Environ(), "HOME="+root, "ZDOTDIR="+root, "XDG_CONFIG_HOME="+root)
+			if name == "bash" {
+				// Bash reports the whole compound command through its history
+				// entry. Give this fixture its own history policy.
+				env = append(env, "HISTFILE="+filepath.Join(root, "history"), "HISTSIZE=100", "HISTCONTROL=", "HISTIGNORE=")
+			}
+			opts := pty.Options{Path: command, Args: []string{command}, Dir: root, Env: env}
 			if err := Prepare(root, &opts); err != nil {
 				t.Fatal(err)
 			}
@@ -35,7 +41,7 @@ func TestInteractiveShellReportsCommandAndStatus(t *testing.T) {
 			defer process.Close()
 			output := make(chan []byte, 1)
 			go func() { b, _ := io.ReadAll(process); output <- b }()
-			if _, err := io.WriteString(process, "echo 'a;b'\nfalse\nexit\n"); err != nil {
+			if _, err := io.WriteString(process, "echo 'a;b'; false\nexit\n"); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -47,7 +53,7 @@ func TestInteractiveShellReportsCommandAndStatus(t *testing.T) {
 				for _, event := range events {
 					start = start || event.Kind == vt.EventCommandStart
 					end = end || (event.Kind == vt.EventCommandEnd && event.HasExitCode && event.ExitCode == 1)
-					commandLine = commandLine || (event.Kind == vt.EventCommandLine && strings.Contains(event.CommandLine, "a;b"))
+					commandLine = commandLine || (event.Kind == vt.EventCommandLine && strings.Contains(event.CommandLine, "a;b'; false"))
 					dir = dir || event.Kind == vt.EventDirectory
 				}
 				if !(start && end && commandLine && dir) {

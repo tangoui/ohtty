@@ -27,11 +27,15 @@ func (w *Window) page(c *ui.Context) {
 	defer contextMenuBackdrop(c)
 	defer w.updateDialog(c)
 	defer w.renderAttentionToast(c)
+	defer w.aiApprovalCard(c)
+	w.pollAIWorkspace()
+	defer w.workspaceLeaveDialog(c)
 	w.syncTerminalPalettes(c.Theme.Dark)
 	if w.settingsOpen {
 		w.setMinimumWindowSize(minWindowWidth, minWindowHeight)
 		w.settingsWorkspace(c)
 		w.hookPreviewDialog(c)
+		w.aiMCPPreviewDialog(c)
 		w.codexHookTrustDialog(c)
 		w.renderAgentToolDialogs(c)
 		return
@@ -224,6 +228,10 @@ func (w *Window) layout(c *ui.Context, s *model.Session, n *model.Node, titles m
 
 func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 	ui.Key(c, pane.ID, func() {
+		if pane.ViewKind != "" {
+			w.aiInspectionPane(c, pane)
+			return
+		}
 		session := w.state.Session(w.view.session)
 		tab := w.currentTab(session)
 		multiple := tab != nil && len(tab.Panes) > 1
@@ -232,10 +240,14 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 		host := w.state.SSHHost(w.paneSSHHost(pane.ID))
 		production := host != nil && host.Production
 		box := ui.Div(c, layout.Fill(), layout.MinW(0), layout.MinH(0))
-		if multi || production {
+		activity, aiActive := w.aiActivity(pane.ID, "")
+		if multi || production || aiActive {
 			border := terminalPaneBorder(c.Theme, focused)
 			if production {
 				border = theme.Hex("#dc2626")
+			}
+			if aiActive {
+				border = aiActivityColor(c.Theme.Dark)
 			}
 			box.Bg(workspaceCard(c.Theme)).Radius(7).Clip().PaintOver(func(list *paint.List, bounds geom.Rect) {
 				list.Stroke(bounds.Inset(geom.All(.5)), geom.Rad(6.5), 1, border)
@@ -324,6 +336,11 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			}
 			if cornerHovered && !multi && w.renamePaneID != pane.ID {
 				w.terminalPaneTools(c, pane.ID, multiple, layout.Abs(layout.Unset, 4, 6, layout.Unset), layout.Gap(1), layout.Middle())
+			}
+			if aiActive {
+				ui.Text(c, i18n.Text("aiControl.inUse", "source", aiClientName(activity.Source))).
+					Color(aiActivityColor(c.Theme.Dark)).Size(11).
+					Layout(layout.Abs(layout.Unset, 6, 8, layout.Unset), layout.PadVH(2, 6))
 			}
 		})
 	})

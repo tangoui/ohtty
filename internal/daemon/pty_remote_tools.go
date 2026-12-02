@@ -17,6 +17,15 @@ func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {
 	}
 	switch request.Op {
 	case "sshTool":
+		if request.Name == "gitWriteProbe" {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			caps, err := h.ssh.GitWriteCapabilities(ctx)
+			if err != nil {
+				return fail(err)
+			}
+			return ipc.Result{GitWriteCapabilities: caps}
+		}
 		if request.Name == "agentInventory" {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()

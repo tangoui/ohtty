@@ -77,8 +77,10 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 			continue
 		}
 		event.Attempted = true
-		next.Attention.Latest[event.PaneID] = event
-		allowed := next.Settings.Notifications.Allows(event.Reason, event.SessionID, event.At) && !d.isFocused(event.PaneID)
+		key := event.AttentionKey()
+		next.Attention.Latest[key] = event
+		allowed := next.Settings.Notifications.Allows(event.Reason, event.SessionID, event.At) &&
+			(event.Key != "" || !d.isFocused(event.PaneID))
 		session := next.Session(event.SessionID)
 		silent := !next.Settings.Notifications.PlaySound()
 		if err := d.saveAttention(next, false); err != nil {
@@ -99,7 +101,7 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 		}
 		d.mu.Lock()
 		now := d.state.Clone()
-		latest, found := now.Attention.Latest[event.PaneID]
+		latest, found := now.Attention.Latest[key]
 		if !found || !latest.Unread || latest.Sequence != event.Sequence {
 			if fallback {
 				d.mu.Unlock()
@@ -108,7 +110,7 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 			now.Attention.QueueWithdrawal(id)
 		} else {
 			latest.DeliveredID, latest.NotificationFallback = id, fallback
-			now.Attention.Latest[event.PaneID] = latest
+			now.Attention.Latest[key] = latest
 		}
 		err = d.saveAttention(now, fallback)
 		d.mu.Unlock()
@@ -160,6 +162,13 @@ func (d *Daemon) OpenAttention(session, tab, pane string, sequence uint64) (stri
 		}
 	} else {
 		tab = ""
+	}
+	for candidate, event := range d.state.Attention.Latest {
+		if event.Key != "" && event.Sequence == sequence && event.SessionID == session &&
+			event.PaneID == pane && event.TabID == tab {
+			key = candidate
+			break
+		}
 	}
 	if current := d.state.Attention.Latest[key]; sequence != 0 && current.Unread &&
 		current.Sequence == sequence && current.SessionID == session {

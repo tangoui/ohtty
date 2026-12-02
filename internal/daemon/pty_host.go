@@ -207,7 +207,8 @@ type ptyHost struct {
 func (h *ptyHost) serve(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-	if _, err := ipc.ServerHandshake(conn, h.config.Instance); err != nil {
+	welcome, err := ipc.ServerHandshake(conn, h.config.Instance)
+	if err != nil {
 		return
 	}
 	peer := ipc.NewPeer(conn)
@@ -246,6 +247,28 @@ func (h *ptyHost) serve(conn net.Conn) {
 		}
 		var request ipc.Control
 		if frame.Kind != ipc.Request || frame.ID == 0 || ipc.Decode(frame.Payload, &request) != nil {
+			return
+		}
+		if request.Op == "sshTool" && request.Name == "gitWrite" {
+			if stream != 0 || h.ssh == nil || welcome.Capabilities&ipc.SSHGitWriteV1 == 0 {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), gitWriteTimeout)
+			defer cancel()
+			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+			defer stop()
+			_ = ipc.ServeRemoteGitWrite(ctx, frame, peer.Read, func(frame ipc.Frame) error {
+				return peer.SendWait(ctx, frame)
+			}, func(ctx context.Context, request ipc.RemoteTool, content io.Reader, prepare ipc.GitWritePrepare) ipc.GitWriteResult {
+				reply, err := h.ssh.GitWrite(ctx, request.Directory, *request.GitWrite, content, prepare)
+				if err != nil {
+					return gitWriteError(ctx, "remote-write", err)
+				}
+				return reply
+			})
+			return
+		}
+		if request.Op == "sshTool" && request.Name == "gitWriteProbe" && welcome.Capabilities&ipc.SSHGitWriteV1 == 0 {
 			return
 		}
 		var operationErr error

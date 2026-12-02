@@ -40,7 +40,7 @@ func TestE2ERealChatHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(root, "ohtty")
-	if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, repositoryRoot).CombinedOutput(); err != nil {
+	if output, err := exec.CommandContext(t.Context(), "go", "build", "-tags", "tango_dev", "-o", bin, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("build ohtty: %v\n%s", err, output)
 	}
 	service := exec.Command(bin, "daemon", "--data-dir", root)

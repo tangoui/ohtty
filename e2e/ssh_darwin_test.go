@@ -85,7 +85,7 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(root, "ohtty")
-	if output, err := exec.Command("go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
+	if output, err := exec.Command("go", "build", "-tags", "tango_dev", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("fixture build: %v %s", err, output)
 	}
 	profile, _ := ipc.NewProfile(root)

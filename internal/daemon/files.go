@@ -219,6 +219,10 @@ func ignoredFilePaths(ctx context.Context, dir string, stdin []byte) (map[string
 		// File inspection remains usable on machines without Git.
 		return nil, nil
 	}
+	return gitIgnoredFilePaths(ctx, repo, stdin)
+}
+
+func gitIgnoredFilePaths(ctx context.Context, repo gitRepository, stdin []byte) (map[string]bool, error) {
 	out, err := repo.run(ctx, stdin, gitOutputMax, "check-ignore", "-z", "--stdin")
 	if gitExitCode(err) == 1 {
 		return nil, nil

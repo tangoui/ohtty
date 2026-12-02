@@ -32,6 +32,7 @@ type Process interface {
 }
 
 type Daemon struct {
+	gitUndo           *gitUndoStore
 	permissions       PermissionHandlers
 	inventory         *inventoryCache
 	inventoryHost     func(context.Context, bool, loginPathRecord) (agent.Host, loginPathRecord, error)
@@ -62,10 +63,15 @@ type Daemon struct {
 	externalNotices   []model.AttentionEvent
 	externalHooks     hookDedup
 	inspectSlots      chan struct{}
+	fileSaveMu        sync.Mutex
 	gitWatchers       map[*ipc.Peer]struct{}
 	gitVersions       map[string]uint64
 	hosted            bool
 	profile           ipc.Profile
+	aiPeers           map[*ipc.Peer]aiPrincipal
+	aiDisabled        chan struct{}
+	aiWrite           aiWriteState
+	fixtureRunner     ipc.ProcessIdentity
 }
 
 func Open(db *store.Store, start func(pty.Options) (Process, error)) (*Daemon, error) {
@@ -111,10 +117,23 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 	if err != nil {
 		return nil, err
 	}
+	changed := false
+	for key, event := range state.Attention.Latest {
+		if event.Key != "" && event.Reason == model.Approval {
+			changed = state.Attention.Forget(key) || changed
+		}
+	}
+	if changed {
+		state.Attention.Revision++
+		if err := db.Save(state); err != nil {
+			return nil, err
+		}
+	}
 	if start == nil {
 		start = func(o pty.Options) (Process, error) { return pty.Start(o) }
 	}
-	return &Daemon{
+	d := &Daemon{
+		gitUndo:   newGitUndoStore(db.Directory(), time.Now),
 		inventory: newInventoryCache(db.Directory()), inventoryHost: localInventoryHost, inventoryProbe: agent.Probe, inventoryVersion: agent.ReadVersion,
 		planLocalTool: buildToolPlan,
 		state:         state, store: db, start: start, instance: rand.Text(),
@@ -125,7 +144,10 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 		inspectSlots: make(chan struct{}, 4),
 		gitWatchers:  make(map[*ipc.Peer]struct{}), gitVersions: make(map[string]uint64),
 		hosted: profile.Root != "", profile: profile,
-	}, nil
+		aiPeers: make(map[*ipc.Peer]aiPrincipal), aiDisabled: make(chan struct{}),
+	}
+	d.aiWrite.audit.clean(db.Directory(), time.Now())
+	return d, nil
 }
 
 func (d *Daemon) Done() <-chan struct{}    { return d.done }
@@ -176,11 +198,12 @@ func (d *Daemon) Serve(listener net.Listener) error {
 		}
 		d.conns[conn] = struct{}{}
 		d.mu.Unlock()
-		go d.handle(conn)
+		peer := ipc.CapturePeerProcess(conn)
+		go d.handle(conn, peer)
 	}
 }
 
-func (d *Daemon) handle(conn net.Conn) {
+func (d *Daemon) handle(conn net.Conn, identity ipc.PeerProcess) {
 	defer func() {
 		conn.Close()
 		d.mu.Lock()
@@ -191,11 +214,23 @@ func (d *Daemon) handle(conn net.Conn) {
 	if err != nil {
 		return
 	}
+	if welcome.AI != nil {
+		if welcome.Capabilities&ipc.AIControlV1 != 0 {
+			d.serveAI(conn, *welcome.AI)
+		}
+		return
+	}
 	p := ipc.NewPeer(conn)
+	writes := gitWritePeer{daemon: d, peer: p, active: make(map[uint64]*gitWriteOperation)}
+	defer writes.close()
+	role := d.peerDesktopRole(identity)
+	desktopAI := welcome.Capabilities&ipc.AIControlV1 != 0 && role == desktopWindow
 	streams := make(map[uint64]*terminal)
-	d.mu.Lock()
-	d.peers[p] = welcome.Capabilities
-	d.mu.Unlock()
+	if role == desktopWindow || role == desktopDaemon {
+		d.mu.Lock()
+		d.peers[p] = welcome.Capabilities
+		d.mu.Unlock()
+	}
 	defer func() {
 		p.Close()
 		d.mu.Lock()
@@ -207,19 +242,57 @@ func (d *Daemon) handle(conn net.Conn) {
 			t.detach(p, id)
 		}
 	}()
+	read := p.Read
+	if welcome.Capabilities&ipc.FileDocumentV1 != 0 && (role == desktopWindow || role == desktopDaemon) {
+		read = p.ReadFileRequest
+	}
 	for {
-		f, err := p.Read()
+		f, err := read()
 		if err != nil {
 			return
 		}
+		if role != desktopUnknown {
+			if _, ok := identity.Current(); !ok {
+				return
+			}
+		}
 		switch f.Kind {
-		case ipc.Request:
+		case ipc.Request, ipc.FileSaveRequest:
 			if f.ID == 0 {
 				return
 			}
 			var request ipc.Control
 			if ipc.Decode(f.Payload, &request) != nil {
 				return
+			}
+			if (f.Kind == ipc.FileSaveRequest) != (request.Op == "saveDocument") {
+				return
+			}
+			if !role.allows(request.Op) {
+				if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, fail(ipc.ErrProtocol))) {
+					return
+				}
+				continue
+			}
+			if role == desktopMigration && request.Op == "list" {
+				if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, ipc.Result{})) {
+					return
+				}
+				continue
+			}
+			if role == desktopHostNotify && !d.authenticatedHostNotify(ipc.ConnectionPID(conn), request) {
+				if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, fail(ipc.ErrProtocol))) {
+					return
+				}
+				continue
+			}
+			if (request.Op == "aiSetEnabled" || request.Op == "aiConnections" || request.Op == "aiWorkspace" ||
+				request.Op == "aiAdmin" || request.Op == "aiPolicy" || request.Op == "aiInspectionTab") &&
+				(!desktopAI || request.Op == "aiPolicy" || request.Op == "aiInspectionTab") {
+				if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, fail(ipc.ErrProtocol))) {
+					return
+				}
+				continue
 			}
 			if request.Op == "shutdown" || request.Op == "shutdownAll" {
 				if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, ipc.Result{})) {
@@ -236,18 +309,51 @@ func (d *Daemon) handle(conn net.Conn) {
 				}()
 				continue
 			}
+			if request.Op == "gitMessageStatus" || request.Op == "gitMessageStart" || request.Op == "gitMessageCancel" {
+				if welcome.Capabilities&ipc.GitWriteV1 == 0 || len(streams) != 0 || f.Sequence != 0 {
+					writes.reply(f.ID, fail(ipc.ErrProtocol))
+				} else if request.Op == "gitMessageCancel" && f.Stream != 0 {
+					writes.cancel(f.Stream)
+					writes.reply(f.ID, ipc.Result{})
+				} else if request.Op != "gitMessageCancel" && f.Stream == 0 {
+					writes.beginGitMessage(f.ID, request)
+				} else {
+					writes.reply(f.ID, fail(ipc.ErrProtocol))
+				}
+				continue
+			}
+			if request.Op == "gitWrite" || request.Op == "gitWriteCancel" {
+				if welcome.Capabilities&ipc.GitWriteV1 == 0 || len(streams) != 0 || f.Sequence != 0 {
+					writes.reply(f.ID, fail(ipc.ErrProtocol))
+				} else if request.Op == "gitWrite" && f.Stream == 0 {
+					writes.begin(f.ID, request)
+				} else if request.Op == "gitWriteCancel" && f.Stream != 0 {
+					writes.cancel(f.Stream)
+					writes.reply(f.ID, ipc.Result{})
+				} else {
+					writes.reply(f.ID, fail(ipc.ErrProtocol))
+				}
+				continue
+			}
 			if capability := ipc.InspectionCapability(request.Op); capability != 0 {
+				if capability == ipc.WorkspaceSearchV1 && welcome.Capabilities&capability != 0 && len(streams) == 0 {
+					d.serveWorkspaceSearch(p, f.ID, request, welcome.Capabilities)
+					return
+				}
 				res := fail(ipc.ErrProtocol)
 				if welcome.Capabilities&capability != 0 && len(streams) == 0 {
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					if request.Op == "discoverGit" {
-						res = d.inspectWithGitProgress(ctx, request, func(entry ipc.GitRepositoryEntry) {
+						res = d.inspectWithProgress(ctx, request, func(entry ipc.GitRepositoryEntry) {
 							p.Send(ipc.Marshal(ipc.GitDiscoveryProgress, f.ID, 0, 0, entry))
-						})
+						}, nil)
 					} else {
 						res = d.inspect(ctx, request)
 					}
 					cancel()
+				}
+				if res.Inspect != nil && welcome.Capabilities&ipc.GitWriteV1 == 0 {
+					res.Inspect.GitWriteMode = ""
 				}
 				frames, err := ipc.InspectionFrames(f.ID, chatProjection(res, welcome.Capabilities))
 				if err != nil {
@@ -262,7 +368,15 @@ func (d *Daemon) handle(conn net.Conn) {
 			if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, result)) {
 				return
 			}
+		case ipc.GitWriteData:
+			if (role != desktopWindow && role != desktopDaemon) || welcome.Capabilities&ipc.GitWriteV1 == 0 || len(streams) != 0 {
+				return
+			}
+			writes.data(f)
 		case ipc.Input:
+			if role != desktopWindow && role != desktopDaemon {
+				return
+			}
 			t := streams[f.Stream]
 			if t == nil || len(f.Payload) > 64<<10 {
 				return
@@ -292,6 +406,21 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		return ipc.Result{UpdateProcess: &ipc.UpdateProcess{PID: os.Getpid(), Version: d.version}}
 	case "macOSPermissions", "requestMacOSNotifications":
 		return d.permissionControl(r.Op)
+	case "aiConnections":
+		if caps&ipc.AIControlV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return ipc.Result{AIConnections: d.aiConnections()}
+	case "aiSetEnabled":
+		if caps&ipc.AIControlV1 == 0 || r.AIControl == nil {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.mutate(r)
+	case "aiWorkspace", "aiAdmin":
+		if caps&ipc.AIControlV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.aiDesktopControl(r)
 	case "remoteAgentInventory", "remoteToolPreview", "remoteAgentTerminal":
 		if caps&ipc.AgentToolsV1 == 0 || caps&ipc.RemoteToolsV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -498,6 +627,10 @@ func (d *Daemon) mutateInDirectory(r ipc.Control, directory string) ipc.Result {
 func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc.Result {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.mutateLocked(r, directory, legacy)
+}
+
+func (d *Daemon) mutateLocked(r ipc.Control, directory string, legacy bool) ipc.Result {
 	select {
 	case <-d.stopping:
 		return fail(net.ErrClosed)
@@ -780,7 +913,9 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			return fail(errors.New("session no longer exists"))
 		}
 		var pane model.Pane
-		if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
+		if r.TabKind == model.FilesTab || r.TabKind == model.GitTab {
+			pane, err = aiInspectionPane(r.TabKind, r.GroupID, directory)
+		} else if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
 			if directory == "" {
 				directory = session.Pane(r.PaneID).CurrentDir
 			}
@@ -792,12 +927,35 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			if directory == "" {
 				directory = session.Dir
 			}
-			pane, added, err = d.newPane(session.ID, directory, model.Command{Kind: model.Shell}, rand.Text(), "", r.TerminalPalette)
+			command := r.Command
+			if command.Kind == "" {
+				command.Kind = model.Shell
+			}
+			pane, added, err = d.newPane(session.ID, directory, command, rand.Text(), "", r.TerminalPalette)
 		}
 		if err == nil {
-			err = session.Split(r.PaneID, rand.Text(), r.Direction, pane)
+			err = session.SplitAt(r.PaneID, rand.Text(), r.Direction, pane, r.Active)
 			result.PaneID = pane.ID
+			if tab := session.TabForPane(pane.ID); tab != nil {
+				result.TabID = tab.ID
+			}
 		}
+	case "aiInspectionTab":
+		if session == nil {
+			return fail(errors.New("session no longer exists"))
+		}
+		pane, err := aiInspectionPane(r.TabKind, r.GroupID, directory)
+		if err != nil {
+			return fail(err)
+		}
+		kind := r.TabKind
+		if kind == model.FilesTab && r.GroupID != "" {
+			kind = model.SFTPTab
+		}
+		tab := model.Tab{ID: rand.Text(), Kind: kind, Directory: pane.CurrentDir, HostID: r.GroupID}
+		session.Tabs = append(session.Tabs, tab)
+		session.SelectTab(tab.ID)
+		result.TabID = tab.ID
 	case "closePane":
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
@@ -906,7 +1064,10 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 		next.Settings.Language = i18n.Preference(r.Settings.Language)
 	case "settings":
 		next.Settings = r.Settings
+		next.Settings.AIConfirmSame = d.state.Settings.AIConfirmSame
+		next.Settings.AIDenyCross = d.state.Settings.AIDenyCross
 		next.Settings.Language = d.state.Settings.Language
+		next.Settings.AIControl = d.state.Settings.AIControl
 		if next.Settings.NewTabAction == "" {
 			next.Settings.NewTabAction = d.state.Settings.NewTabAction
 		}
@@ -932,6 +1093,18 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 				return fail(err)
 			}
 		}
+	case "aiSetEnabled":
+		next.Settings.AIControl = *r.AIControl
+	case "aiPolicy":
+		if r.AIAdmin == nil {
+			return fail(ipc.ErrProtocol)
+		}
+		if r.AIAdmin.ConfirmSame != nil {
+			next.Settings.AIConfirmSame = *r.AIAdmin.ConfirmSame
+		}
+		if r.AIAdmin.DenyCross != nil {
+			next.Settings.AIDenyCross = *r.AIAdmin.DenyCross
+		}
 	default:
 		return fail(fmt.Errorf("unknown operation %q", r.Op))
 	}
@@ -949,6 +1122,14 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			}
 		}
 		err = d.save(next)
+	}
+	if err == nil && r.Op == "aiSetEnabled" && !next.Settings.AIControl {
+		d.aiWrite.policyRevision++
+		d.cancelAIApprovalsLocked("")
+		clear(d.aiWrite.activity)
+		clear(d.aiWrite.grants)
+		clear(d.aiWrite.external)
+		d.aiWrite.focus = ipc.AIFocus{Sequence: d.aiWrite.focus.Sequence}
 	}
 	if err != nil {
 		if added != nil {
@@ -1006,6 +1187,10 @@ func (d *Daemon) saveState(next model.State) error {
 	}
 	if err := d.store.Save(next); err != nil {
 		return err
+	}
+	if d.state.Settings.AIControl && !next.Settings.AIControl {
+		close(d.aiDisabled)
+		d.aiDisabled = make(chan struct{})
 	}
 	d.state = next
 	for id := range d.gitVersions {

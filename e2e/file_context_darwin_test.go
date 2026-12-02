@@ -55,7 +55,7 @@ func TestE2EFileContextWrites(t *testing.T) {
 			win.Type("draft.md")
 			win.Press("Enter")
 			row("draft.md").WaitState(a11y.Selected)
-			win.Find(a11y.RoleText, "空文件").Wait()
+			win.Find(a11y.RoleTextbox, "文件预览").Wait()
 			right("draft.md")
 			menu("创建副本").Wait()
 			snap("file-menu-write")
@@ -83,7 +83,7 @@ func TestE2EFileContextWrites(t *testing.T) {
 			}
 			right("notes")
 			menu("在文件夹中查找").Click()
-			win.Find(a11y.RoleTextbox, "查找文件内容").WaitState(a11y.Focused)
+			win.Find(a11y.RoleTextbox, "全文搜索").WaitState(a11y.Focused)
 			win.Type("needle")
 			win.Press("Enter")
 			win.FindContains(a11y.RoleButton, "notes/report.md:3").Click()

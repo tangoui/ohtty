@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -157,7 +158,7 @@ func (p *FileService) RemoteFileContext(ctx context.Context, op string, request 
 		p.tools.uploadMu.Lock()
 		defer p.tools.uploadMu.Unlock()
 		return result, changeRemoteFile(client, op, target, request)
-	case "read":
+	case "read", "readGitPage":
 		info, err := client.Stat(target)
 		if err != nil {
 			return nil, err
@@ -170,6 +171,28 @@ func (p *FileService) RemoteFileContext(ctx context.Context, op string, request 
 			return nil, err
 		}
 		defer file.Close()
+		if op == "readGitPage" {
+			if request.Offset < 0 || request.Offset > info.Size() {
+				return nil, ipc.ErrProtocol
+			}
+			token := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+			if request.Offset > 0 && token != request.Conflict {
+				return nil, errors.New("Git preview changed")
+			}
+			seeker, ok := file.(io.Seeker)
+			if !ok {
+				return nil, ipc.ErrProtocol
+			}
+			if _, err := seeker.Seek(request.Offset, io.SeekStart); err != nil {
+				return nil, err
+			}
+			data, err := io.ReadAll(io.LimitReader(file, ipc.InspectionChunk))
+			if err != nil {
+				return nil, err
+			}
+			result.Diff = &ipc.GitDiff{Preview: &ipc.GitDiffPreview{Data: data, Size: info.Size(), MIME: http.DetectContentType(data), Token: token}}
+			return result, nil
+		}
 		data, err := io.ReadAll(io.LimitReader(file, ipc.FilePreviewMax+1))
 		if err != nil {
 			return nil, err
@@ -352,23 +375,30 @@ func (p *FileService) copyTransfer(ctx context.Context, dst io.Writer, src io.Re
 }
 
 type boundedOutput struct {
-	bytes.Buffer
+	skip     int64
+	buffer   bytes.Buffer
 	limit    int
 	exceeded bool
 }
 
+func (b *boundedOutput) Bytes() []byte { return b.buffer.Bytes() }
+
 func (b *boundedOutput) Write(data []byte) (int, error) {
-	if len(data) > b.limit-b.Len() {
+	skipped := int(min(int64(len(data)), b.skip))
+	b.skip -= int64(skipped)
+	data = data[skipped:]
+	if len(data) > b.limit-b.buffer.Len() {
 		b.exceeded = true
-		_, _ = b.Buffer.Write(data[:max(0, b.limit-b.Len())])
-		return len(data), nil
+		_, _ = b.buffer.Write(data[:max(0, b.limit-b.buffer.Len())])
+		return len(data) + skipped, nil
 	}
-	return b.Buffer.Write(data)
+	wrote, err := b.buffer.Write(data)
+	return wrote + skipped, err
 }
 
 func (p *Process) GitCommand(ctx context.Context, request ipc.RemoteTool) (ipc.RemoteOutput, error) {
 	args := request.Command
-	if !readOnlyGitArgs(args) {
+	if !readOnlyGitArgs(args) || request.Offset < 0 {
 		return ipc.RemoteOutput{}, errors.New("remote Git requires read-only arguments")
 	}
 	client, err := p.currentClient()
@@ -386,7 +416,7 @@ func (p *Process) GitCommand(ctx context.Context, request ipc.RemoteTool) (ipc.R
 	for _, arg := range args {
 		quoted = append(quoted, quote(arg))
 	}
-	out := &boundedOutput{limit: min(max(request.Limit, 1), 3<<20)}
+	out := &boundedOutput{limit: min(max(request.Limit, 1), 3<<20), skip: request.Offset}
 	session.Stdout = out
 	session.Stderr = io.Discard
 	session.Stdin = bytes.NewReader(request.Input)
@@ -425,7 +455,7 @@ func readOnlyGitArgs(args []string) bool {
 	case "config":
 		return slices.Equal(args[1:], []string{"--null", "--name-only", "--get-regexp", `^filter\..*\.(clean|smudge|process|required)$`})
 	case "cat-file":
-		return len(args) == 3 && args[1] == "blob" && !strings.HasPrefix(args[2], "-")
+		return len(args) == 3 && (args[1] == "blob" || args[1] == "-s") && !strings.HasPrefix(args[2], "-")
 	case "rev-parse", "status", "log", "rev-list", "diff", "diff-tree", "ls-tree", "ls-files":
 	default:
 		return false
@@ -440,9 +470,10 @@ func readOnlyGitArgs(args []string) bool {
 		switch arg {
 		case "--show-toplevel", "--verify", "--quiet", "--porcelain=v2", "-z", "--branch", "--ahead-behind", "--untracked-files=all", "--renames",
 			"--ignore-submodules=dirty", "--no-show-signature", "--no-notes", "--format=%H%x00%ct%x00%an%x00%s", "--parents", "-n",
-			"--root", "--no-commit-id", "--name-status", "-r", "-M", "--no-relative", "--ours", "--cached", "--no-index", "--no-ext-diff",
+			"--root", "--no-commit-id", "--name-status", "--name-only", "-r", "-M", "--no-relative", "--ours", "--cached", "--no-index", "--no-ext-diff",
 			"--no-textconv", "--no-color", "--no-renames", "--submodule=short", "--no-indent-heuristic", "--diff-algorithm=myers", "-U3", "-p",
-			"--full-tree", "--stage", "--full-name":
+			"--full-tree", "--stage", "--full-name", "--src-prefix=a/", "--dst-prefix=b/",
+			"--output-indicator-old=-", "--output-indicator-new=+", "--output-indicator-context= ":
 		case "--numstat", "--ignore-all-space", "--format=%H%x00%ct%x00%an%x00%s%x00%B":
 		default:
 			return false

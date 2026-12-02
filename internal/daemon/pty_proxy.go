@@ -25,6 +25,7 @@ type remoteHost struct {
 	done     chan struct{}
 	finish   sync.Once
 	code     int
+	identity ipc.ProcessIdentity
 }
 
 func launchPTYHost(profile ipc.Profile, pane, name string, config hostConfig) (*terminal, ipc.HostState, error) {
@@ -50,7 +51,7 @@ func launchPTYHost(profile ipc.Profile, pane, name string, config hostConfig) (*
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		term, state, err := attachPTYHost(ctx, profile, config.Session, pane)
+		term, state, err := attachPTYHostMode(ctx, profile, config.Session, pane, true)
 		if err == nil && state.Instance == config.Instance {
 			return term, state, nil
 		}
@@ -69,6 +70,10 @@ func launchPTYHost(profile ipc.Profile, pane, name string, config hostConfig) (*
 }
 
 func attachPTYHost(ctx context.Context, profile ipc.Profile, session, pane string) (*terminal, ipc.HostState, error) {
+	return attachPTYHostMode(ctx, profile, session, pane, false)
+}
+
+func attachPTYHostMode(ctx context.Context, profile ipc.Profile, session, pane string, fresh bool) (*terminal, ipc.HostState, error) {
 	endpoint := ipc.HostProfile(profile, pane)
 	var credential hostCredential
 	if err := readHostJSON(hostCredentialPath(endpoint), &credential); err != nil {
@@ -120,7 +125,8 @@ func attachPTYHost(ctx context.Context, profile ipc.Profile, session, pane strin
 			replay = append(replay, frame.Payload...)
 		}
 	}
-	host := &remoteHost{client: remote, stream: stream, endpoint: endpoint, done: make(chan struct{})}
+	identity, _ := ipc.LookupProcess(result.Host.HostPID)
+	host := &remoteHost{client: remote, stream: stream, endpoint: endpoint, done: make(chan struct{}), identity: identity}
 	term := newTerminal(host, nil)
 	term.host, term.grid, term.sequence = host, start.Grid, first.Sequence
 	term.ssh = result.Host.Remote && result.Host.PID == 0
@@ -132,9 +138,13 @@ func attachPTYHost(ctx context.Context, profile ipc.Profile, session, pane strin
 			return nil, ipc.HostState{}, ipc.ErrProtocol
 		}
 		term.emulator = emulator
+		term.aiTerminal = aiTerminalState{}
 	} else {
 		term.emulator.Resize(start.Grid.Cols, start.Grid.Rows)
 	}
+	// Only a host just started for this pane can seed a prompt from its
+	// live attach state. A recovered pane waits for a new prompt event.
+	term.aiTerminal.idle = fresh && start.CleanPrompt
 	owned = true
 	return term, *result.Host, nil
 }

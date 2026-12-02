@@ -195,6 +195,7 @@ func (w *Window) gitAllChanges(c *ui.Context) {
 func (w *Window) startFileGitHistory(relative []byte, git bool) {
 	show := func(path []byte) {
 		g := &w.inspection.git
+		w.changeGitWorkbenchView(gitWorkbenchHistory)
 		g.historyPath, g.commits, g.historyMore = bytes.Clone(path), nil, false
 		w.selectGit(gitSelection{})
 		w.loadGitHistory(false)

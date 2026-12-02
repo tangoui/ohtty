@@ -66,7 +66,7 @@ func (w *Window) renderAttentionToast(c *ui.Context) {
 		return
 	}
 	w.attentionToast = model.AttentionEvent{}
-	latest := w.attention.Latest[event.PaneID]
+	latest := w.attention.Latest[event.AttentionKey()]
 	session := w.state.Session(event.SessionID)
 	if !w.inputFocused || !latest.Unread || latest.Sequence != event.Sequence || session == nil ||
 		(w.view.session == event.SessionID && w.view.tab == event.TabID) {

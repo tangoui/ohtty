@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/i18n"
@@ -19,6 +24,8 @@ const (
 )
 
 type gitDiffSide struct {
+	size      int64
+	page      func(int64, string) (*ipc.GitDiffPreview, error)
 	data      []byte
 	truncated bool
 	binary    bool
@@ -28,13 +35,13 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 	if !repo.exists {
 		return ipc.GitDiff{}, errors.New("not a Git repository")
 	}
-	path, err := inspectionPath(req.Path, false)
+	path, err := gitWorktreePath(req.Path)
 	if err != nil {
 		return ipc.GitDiff{}, err
 	}
 	previous := path
 	if len(req.Previous) > 0 {
-		previous, err = inspectionPath(req.Previous, false)
+		previous, err = gitWorktreePath(req.Previous)
 		if err != nil {
 			return ipc.GitDiff{}, err
 		}
@@ -60,6 +67,13 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 	var patch []byte
 	opts := []string{"--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative",
 		"--submodule=short", "--no-indent-heuristic", "--diff-algorithm=myers", "-U3"}
+	if repo.remoteRun == nil || repo.canonicalRemotePatch {
+		opts = append(opts, "--src-prefix=a/", "--dst-prefix=b/", "--output-indicator-old=-", "--output-indicator-new=+", "--output-indicator-context= ")
+	}
+	if req.GitPreviewSide != "" && req.GitPreviewSide != "before" && req.GitPreviewSide != "after" {
+		return ipc.GitDiff{}, ipc.ErrProtocol
+	}
+	preview := req.GitPreviewSide != ""
 	if req.IgnoreWhitespace {
 		if repo.legacyRemote {
 			return ipc.GitDiff{}, i18n.NewError("git.remoteIgnoreWhitespace")
@@ -82,7 +96,7 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 		if err == nil {
 			after, err = readWorktree(path)
 		}
-		if err == nil {
+		if err == nil && !preview {
 			patch, err = repo.run(ctx, nil, gitPatchMax, append(append([]string{"diff", "--ours", "--ignore-submodules=dirty"}, opts...), pathArgs...)...)
 		}
 	case ipc.StagedDiff:
@@ -90,14 +104,18 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 		if err == nil {
 			after, err = repo.indexSide(ctx, path, false)
 		}
-		if err == nil {
+		if err == nil && !preview {
 			patch, err = repo.run(ctx, nil, gitPatchMax, append(append([]string{"diff", "--cached", "--ignore-submodules=dirty"}, opts...), pathArgs...)...)
 		}
 	case ipc.UntrackedDiff:
 		after, err = readWorktree(path)
-		if err == nil {
+		if err == nil && !preview {
 			args := append([]string{"diff", "--no-index"}, opts...)
-			patch, err = repo.run(ctx, nil, gitPatchMax, append(args, "--", os.DevNull, filepath.ToSlash(path))...)
+			nullDevice := os.DevNull
+			if repo.remoteRun != nil {
+				nullDevice = "/dev/null"
+			}
+			patch, err = repo.run(ctx, nil, gitPatchMax, append(args, "--", nullDevice, filepath.ToSlash(path))...)
 			if gitExitCode(err) == 1 {
 				err = nil
 			}
@@ -111,7 +129,7 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 		if err == nil {
 			after, err = repo.treeSide(ctx, req.Commit, path)
 		}
-		if err == nil {
+		if err == nil && !preview {
 			args := append([]string{"diff-tree", "--root", "-r", "--no-commit-id", "-p"}, opts...)
 			if parent != "" {
 				args = append(args, parent)
@@ -128,7 +146,20 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 		return ipc.GitDiff{}, err
 	}
 	binary := before.binary || after.binary || bytes.Contains(patch, []byte("\nBinary files "))
-	result := ipc.GitDiff{Patch: patch, Binary: binary, Truncated: patchTruncated || before.truncated || after.truncated}
+	result := ipc.GitDiff{Patch: patch, Binary: binary, Truncated: patchTruncated || before.truncated || after.truncated,
+		BeforeSize: before.size, AfterSize: after.size}
+	if preview {
+		side := before
+		if req.GitPreviewSide == "after" {
+			side = after
+		}
+		if side.page != nil {
+			result.Preview, err = side.page(req.GitPreviewOffset, req.GitPreviewToken)
+		} else {
+			result.Preview, err = gitPreviewData(side.data, side.size, "application/octet-stream", gitPatchToken(req.Diff, req.Path, req.Previous, side.data), req.GitPreviewOffset, req.GitPreviewToken)
+		}
+		return result, err
+	}
 	inHunk := false
 	for line := range bytes.SplitSeq(patch, []byte{'\n'}) {
 		if bytes.HasPrefix(line, []byte("@@ ")) {
@@ -150,6 +181,9 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 	}
 	if !binary && !result.Truncated {
 		result.Before, result.After = before.data, after.data
+		if !req.IgnoreWhitespace && req.Diff != ipc.CommitDiff && len(patch) > 0 {
+			result.PatchToken = gitPatchToken(req.Diff, req.Path, req.Previous, patch)
+		}
 	}
 	return result, nil
 }
@@ -205,11 +239,40 @@ func (repo gitRepository) blobSide(ctx context.Context, mode, id string) (gitDif
 	if mode == "040000" || !validGitID(id) {
 		return gitDiffSide{}, nil
 	}
-	data, err := repo.run(ctx, nil, gitDiffTextMax, "cat-file", "blob", id)
-	if errors.Is(err, errGitOutputLimit) {
-		return gitDiffSide{truncated: true}, nil
+	if repo.remoteRun != nil && !repo.canonicalRemotePatch {
+		data, err := repo.run(ctx, nil, gitDiffTextMax, "cat-file", "blob", id)
+		if errors.Is(err, errGitOutputLimit) {
+			return gitDiffSide{size: int64(len(data)), truncated: true}, nil
+		}
+		return gitDiffSide{data: data, size: int64(len(data)), binary: isBinary(data)}, err
 	}
-	return gitDiffSide{data: data, binary: isBinary(data)}, err
+	out, err := repo.run(ctx, nil, 128, "cat-file", "-s", id)
+	if err != nil {
+		return gitDiffSide{}, err
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		return gitDiffSide{}, err
+	}
+	side := gitDiffSide{size: size, truncated: size > gitDiffTextMax}
+	side.page = func(offset int64, token string) (*ipc.GitDiffPreview, error) {
+		if offset < 0 || offset > size || (offset > 0 && token != id) {
+			return nil, errors.New("Git preview changed")
+		}
+		reader := repo
+		reader.outputOffset = offset
+		data, err := reader.run(ctx, nil, ipc.InspectionChunk, "cat-file", "blob", id)
+		if err != nil && !errors.Is(err, errGitOutputLimit) {
+			return nil, err
+		}
+		return &ipc.GitDiffPreview{Data: data, Size: size, MIME: http.DetectContentType(data), Token: id}, nil
+	}
+	if side.truncated {
+		return side, nil
+	}
+	side.data, err = repo.run(ctx, nil, gitDiffTextMax, "cat-file", "blob", id)
+	side.binary = isBinary(side.data)
+	return side, err
 }
 
 func worktreeSide(root *os.Root, path string) (gitDiffSide, error) {
@@ -227,9 +290,45 @@ func worktreeSide(root *os.Root, path string) (gitDiffSide, error) {
 	if !info.Mode().IsRegular() {
 		return gitDiffSide{}, errors.New("not a regular Git worktree file")
 	}
+	result := gitDiffSide{size: info.Size(), truncated: info.Size() > gitDiffTextMax}
+	result.page = func(offset int64, token string) (*ipc.GitDiffPreview, error) {
+		return gitWorktreePreview(root, path, offset, token)
+	}
+	if result.truncated || strings.HasPrefix(mime.TypeByExtension(filepath.Ext(path)), "image/") {
+		result.binary = strings.HasPrefix(mime.TypeByExtension(filepath.Ext(path)), "image/")
+		return result, nil
+	}
 	preview, err := readFilePreview(root, path)
 	if err != nil {
 		return gitDiffSide{}, err
 	}
-	return gitDiffSide{data: preview.Data, binary: preview.Binary, truncated: preview.Truncated || len(preview.Data) > gitDiffTextMax}, nil
+	result.data, result.binary, result.truncated = preview.Data, preview.Binary, preview.Truncated
+	return result, nil
+}
+
+func gitPreviewData(data []byte, size int64, mime, token string, offset int64, expected string) (*ipc.GitDiffPreview, error) {
+	if offset < 0 || offset > int64(len(data)) || (offset > 0 && token != expected) {
+		return nil, errors.New("Git preview changed")
+	}
+	return &ipc.GitDiffPreview{Data: data[offset:min(int64(len(data)), offset+ipc.InspectionChunk)], Size: size, MIME: mime, Token: token}, nil
+}
+
+func gitWorktreePreview(root *os.Root, path string, offset int64, expected string) (*ipc.GitDiffPreview, error) {
+	file, info, err := openPreviewFile(root, path)
+	if err != nil {
+		return nil, err
+	}
+	if file == nil {
+		return nil, errors.New("Git preview requires a regular file")
+	}
+	defer file.Close()
+	token := gitPatchToken("preview", []byte(path), []byte(gitFileIdentity(info, file)), []byte(fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())))
+	if offset < 0 || offset > info.Size() || (offset > 0 && token != expected) {
+		return nil, errors.New("Git preview changed")
+	}
+	data, err := io.ReadAll(io.NewSectionReader(file, offset, ipc.InspectionChunk))
+	if err != nil {
+		return nil, err
+	}
+	return &ipc.GitDiffPreview{Data: data, Size: info.Size(), MIME: http.DetectContentType(data), Token: token}, nil
 }

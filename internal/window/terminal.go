@@ -43,7 +43,7 @@ func (w *Window) syncPanes() {
 		panes = tab.Panes
 	}
 	for _, pane := range panes {
-		if pane.Status == model.Interrupted || w.terms[pane.ID] != nil {
+		if pane.Status == model.Interrupted || pane.ViewKind != "" || w.terms[pane.ID] != nil {
 			continue
 		}
 		source := newPaneSource(w.ctx, pane.ID)

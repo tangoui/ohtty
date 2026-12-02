@@ -61,3 +61,46 @@ func TestSlowStreamAndCancellation(t *testing.T) {
 		t.Fatal("closed peer kept reading")
 	}
 }
+
+func TestLargeFileSaveFrameRequiresNegotiatedReader(t *testing.T) {
+	request := Frame{Kind: FileSaveRequest, ID: 1, Payload: bytes.Repeat([]byte{'x'}, MaxFrame+1)}
+	var wire bytes.Buffer
+	if err := WriteFrame(&wire, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFrame(bytes.NewReader(wire.Bytes()), MaxFrame); !errors.Is(err, ErrFrameSize) {
+		t.Fatalf("ordinary reader accepted large save: %v", err)
+	}
+	result, err := readFileSaveFrame(bytes.NewReader(wire.Bytes()))
+	if err != nil || result.Kind != request.Kind || !bytes.Equal(result.Payload, request.Payload) {
+		t.Fatalf("document reader could not round trip save: %v", err)
+	}
+	wire.Bytes()[4] = byte(Request)
+	if _, err := readFileSaveFrame(bytes.NewReader(wire.Bytes())); !errors.Is(err, ErrFrameSize) {
+		t.Fatalf("document reader accepted ordinary oversized frame: %v", err)
+	}
+}
+
+func TestFileWorkspaceProtocolAlongsideAIAndGit(t *testing.T) {
+	capabilities := []uint64{GitWriteV1, SSHGitWriteV1, AIControlV1, WorkspaceSearchV1, FileDocumentV1}
+	var expected uint64
+	for _, capability := range capabilities {
+		if capability == 0 || capability&(capability-1) != 0 || expected&capability != 0 {
+			t.Fatalf("invalid or duplicate capability bit %#x", capability)
+		}
+		expected |= capability
+	}
+	hello := LocalHello()
+	welcome, err := Negotiate(hello, hello)
+	if err != nil || welcome.Capabilities&expected != expected {
+		t.Fatalf("mixed capability negotiation = %#x: %v", welcome.Capabilities, err)
+	}
+	for offset, frame := range []Kind{
+		GitWriteData, GitWriteAccepted, GitWritePrepareData, GitWriteAck, GitMessageData,
+		AIRequest, AIResponse, AIResourceUpdate, FileSearchProgress, FileSaveRequest,
+	} {
+		if want := Kind(18 + offset); frame != want {
+			t.Errorf("frame at offset %d = %d, want %d", offset, frame, want)
+		}
+	}
+}

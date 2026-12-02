@@ -35,8 +35,8 @@ func (w *Window) toolOperationFooter(c *ui.Context, session *model.Session, tab 
 	}
 	paintStatus := func() {
 		ui.Row(c, func() {
-			ui.Icon(c, glyph).Size(14).Color(color)
-			ui.Text(c, status).Size(12.5).Weight(text.Medium).Color(color).NoWrap().Ellipsis().Layout(layout.MinW(0))
+			ui.Icon(c, glyph).Size(13).Color(color)
+			ui.Text(c, status).Size(12).Weight(text.Medium).Color(color).NoWrap().Ellipsis().Layout(layout.MinW(0))
 		}, layout.Grow(1), layout.MinW(0), layout.Gap(6), layout.Middle())
 	}
 	paintActions := func() {
@@ -73,7 +73,7 @@ func (w *Window) toolOperationFooter(c *ui.Context, session *model.Session, tab 
 			}, layout.Middle(), layout.Gap(8))
 		}
 	}
-	ui.Column(c, bar, layout.Shrink(0), layout.PadVH(8, 12)).Bg(c.Theme.ItemHoverBg).
+	ui.Column(c, func() { compactControls(c, bar) }, layout.Shrink(0), layout.PadVH(5, 10)).Bg(c.Theme.ItemHoverBg).
 		Border(1, c.Theme.BorderSecondary).Radius(8).Semantics(a11y.RoleGroup, i18n.Text("agentTools.operationResult"))
 }
 
