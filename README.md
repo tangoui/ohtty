@@ -93,12 +93,12 @@ Open **设置 → 权限** (Settings → Permissions) to check notification, Ful
 
 ## Install
 
-Check [GitHub Releases](https://github.com/tangoui/ohtty/releases) for builds. If no downloads are listed, build from source with Go 1.27 and the Tango CLI version pinned in `go.mod`. The older Tango v0.4.0 release lacks support for the embedded macOS helper app.
+Check [GitHub Releases](https://github.com/tangoui/ohtty/releases) for builds. If no downloads are listed, build from source with Go 1.27 and the Tango CLI version below. Older `tan` releases cannot read the `macos.sharedExecutablePackage` setting in `tan.json`, which lets the app and its background helper share one Go library.
 
 ~~~sh
 git clone https://github.com/tangoui/ohtty.git
 cd ohtty
-go install github.com/tangoui/tango/cmd/tan@v0.4.1-0.20261201004012-570bf98593db
+go install github.com/tangoui/tango/cmd/tan@v0.5.1-0.20261202080753-fd0ea257be94
 tan build
 ~~~
 

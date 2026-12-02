@@ -93,12 +93,12 @@ Claude Code 可以报告等待审批、等待回答和回合完成。Codex 可�
 
 ## 安装
 
-在发布页查看可下载的构建。如果暂无下载，用 Go 1.27 和与 `go.mod` 一致的 Tango CLI 从源码构建。Tango v0.4.0 尚不支持项目使用的 macOS 内嵌助手应用。[GitHub Releases](https://github.com/tangoui/ohtty/releases)
+在发布页查看可下载的构建。如果暂无下载，用 Go 1.27 和下方指定版本的 Tango CLI 从源码构建。更早的 `tan` 读不懂 `tan.json` 里的 `macos.sharedExecutablePackage`（让主程序和后台助手共用一份 Go 程序库）。[GitHub Releases](https://github.com/tangoui/ohtty/releases)
 
 ~~~sh
 git clone https://github.com/tangoui/ohtty.git
 cd ohtty
-go install github.com/tangoui/tango/cmd/tan@v0.4.1-0.20261201004012-570bf98593db
+go install github.com/tangoui/tango/cmd/tan@v0.5.1-0.20261202080753-fd0ea257be94
 tan build
 ~~~
 
