@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
 func remoteAgentInventory(ctx context.Context, term *terminal, id agent.ID, versions bool) ([]agent.Inventory, map[string]agent.Instance, error) {
 	if term == nil {
-		return nil, nil, errors.New("请先连接此主机的 SSH 终端")
+		return nil, nil, i18n.NewError("backend.sshTerminalRequired")
 	}
 	peer, err := dialRemoteTool(ctx, term)
 	if err != nil {
@@ -27,7 +28,7 @@ func remoteAgentInventory(ctx context.Context, term *terminal, id agent.ID, vers
 	}
 	defer peer.Close()
 	if peer.Welcome.Capabilities&ipc.AgentToolsV1 == 0 {
-		return nil, nil, errors.New("此 SSH 宿主版本较旧，请打开新的 SSH 标签页")
+		return nil, nil, i18n.NewError("backend.sshHostProcessOutdated")
 	}
 	var result ipc.Result
 	if err = peer.Call(ctx, ipc.Control{Op: "sshTool", Name: "agentInventory", AgentName: id, AgentProbe: versions}, &result); err != nil {
@@ -51,7 +52,7 @@ func remoteAgentInventory(ctx context.Context, term *terminal, id agent.ID, vers
 func (d *Daemon) remoteAgents(request ipc.Control) ipc.Result {
 	term, host, _ := d.findRemoteHost(request)
 	if host == "" {
-		return fail(errors.New("请选择 SSH 主机的标签页"))
+		return fail(i18n.NewError("backend.sshTabRequired"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 13*time.Second)
 	defer cancel()
@@ -70,7 +71,7 @@ func (d *Daemon) remoteAgents(request ipc.Control) ipc.Result {
 
 func scanRemoteInventory(ctx context.Context, term *terminal, force bool, prior inventoryData) (inventoryData, error) {
 	if term == nil {
-		return inventoryData{}, errors.New("请先连接此主机的 SSH 终端")
+		return inventoryData{}, i18n.NewError("backend.sshTerminalRequired")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 13*time.Second)
 	defer cancel()
@@ -80,7 +81,7 @@ func scanRemoteInventory(ctx context.Context, term *terminal, force bool, prior 
 	}
 	defer peer.Close()
 	if peer.Welcome.Capabilities&ipc.AgentToolsV1 == 0 {
-		return inventoryData{}, errors.New("此 SSH 宿主版本较旧，请打开新的 SSH 标签页")
+		return inventoryData{}, i18n.NewError("backend.sshHostProcessOutdated")
 	}
 	request := ipc.Control{Op: "sshTool", Name: "agentInventory", AgentProbe: true}
 	if peer.Welcome.Capabilities&ipc.AgentInventoryV1 != 0 {
@@ -116,7 +117,7 @@ func (d *Daemon) remoteAgentTerminal(request ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	if len(items) != 1 || items[0].Selected().Path == "" {
-		return fail(errors.New("SSH 主机未检测到该 Agent"))
+		return fail(i18n.NewError("backend.sshAgentNotDetected"))
 	}
 	workdir := directory
 	if !path.IsAbs(workdir) {
@@ -131,7 +132,7 @@ func (d *Daemon) remoteAgentTerminal(request ipc.Control) ipc.Result {
 	next := d.state.Clone()
 	session := next.Session(request.SessionID)
 	if session == nil || d.terminals[term.paneID] != term {
-		return fail(errors.New("SSH 连接已变化"))
+		return fail(i18n.NewError("backend.sshConnectionChanged"))
 	}
 	pane, process, err := d.launchSSH(next, session.ID, host, directory, "", false, request.TerminalPalette, spec.Args...)
 	if err != nil {
@@ -159,7 +160,7 @@ func planRemoteTool(request agent.ToolRequest, inventory []agent.Inventory, inst
 	}
 	selected := inventory[0].Selected()
 	if request.Path != "" && request.Path != selected.Path {
-		return agent.ToolPlan{}, errors.New("远端 CLI 路径已变化")
+		return agent.ToolPlan{}, i18n.NewError("backend.remoteCLIPathChanged")
 	}
 	plan, err := agent.PlanToolOperation(request, selected, func(name string) string { return instances["manager:"+name].Path })
 	if err != nil {
@@ -168,7 +169,7 @@ func planRemoteTool(request agent.ToolRequest, inventory []agent.Inventory, inst
 	if plan.Source == "npm" && request.Action != "install" {
 		root := instances["manager:npmroot"].Path
 		if root == "" || !strings.HasPrefix(selected.RealPath, strings.TrimSuffix(root, "/")+"/") {
-			return agent.ToolPlan{}, errors.New("远端 npm 目录与当前 CLI 的来源不一致")
+			return agent.ToolPlan{}, i18n.NewError("backend.remoteNpmSourceMismatch")
 		}
 	}
 	var manager agent.Instance
@@ -186,7 +187,7 @@ func planRemoteTool(request agent.ToolRequest, inventory []agent.Inventory, inst
 func (d *Daemon) previewRemoteTool(request ipc.Control, retryPane string) ipc.Result {
 	term, host, directory := d.findRemoteHost(request)
 	if host == "" {
-		return fail(errors.New("请选择 SSH 主机的标签页"))
+		return fail(i18n.NewError("backend.sshTabRequired"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 13*time.Second)
 	defer cancel()
@@ -213,7 +214,7 @@ func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.R
 	scope := ipc.Control{SessionID: preview.session, TabID: preview.tab}
 	term, host, _ := d.findRemoteHost(scope)
 	if host != preview.plan.HostID {
-		return fail(errors.New("目标 SSH 主机已变化"))
+		return fail(i18n.NewError("backend.sshTargetChanged"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 13*time.Second)
 	defer cancel()
@@ -226,7 +227,7 @@ func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.R
 		return fail(err)
 	}
 	if plan.Fingerprint != preview.plan.Fingerprint || !slices.Equal(plan.Args, preview.plan.Args) {
-		return fail(errors.New("远端工具或包管理器已更改，请重新确认"))
+		return fail(i18n.NewError("backend.remoteToolOrInstallerChanged"))
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -234,15 +235,15 @@ func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.R
 		return existing
 	}
 	if _, ok := d.toolPreviews[preview.plan.ID]; !ok {
-		return fail(errors.New("操作已处理"))
+		return fail(i18n.NewError("backend.toolOperationProcessed"))
 	}
 	if d.terminals[term.paneID] != term {
-		return fail(errors.New("SSH 连接已变化，请重新确认"))
+		return fail(i18n.NewError("backend.sshConnectionChangedConfirm"))
 	}
 	next := d.state.Clone()
 	session := next.Session(preview.session)
 	if session == nil {
-		return fail(errors.New("会话已关闭"))
+		return fail(i18n.NewError("backend.sessionClosed"))
 	}
 	if result, busy := d.toolInstallerBusyLocked(plan, preview.retryPane != ""); busy {
 		return result

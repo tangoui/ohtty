@@ -1,0 +1,13 @@
+{
+  "tray.cancel": "取消",
+  "tray.confirmQuit": "结束所有会话？",
+  "tray.confirmQuitMessage": "所有终端进程都将结束。会话和布局会保留。",
+  "tray.launchAtLogin": "登录时启动",
+  "tray.localSessions": "本机会话",
+  "tray.muteHour": "全部静音 1 小时",
+  "tray.openWindow": "打开窗口",
+  "tray.quit": "彻底退出",
+  "tray.quitAll": "彻底退出（结束所有会话）",
+  "tray.requiresAttention": "需要处理 · {count}",
+  "tray.settings": "设置…"
+}

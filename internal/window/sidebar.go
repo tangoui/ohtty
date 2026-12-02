@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
@@ -65,14 +65,15 @@ func (w *Window) sidebar(c *ui.Context) {
 					unread = len(attention)
 				}
 				sidebarSection(c, prefs.cardsFor("attention"), prefs, true, func() {
-					heading, action := captionRow(c, fmt.Sprintf("需要处理  %d", unread), fmt.Sprintf("需要处理 · %d", unread), lucide.Bell, text.Semibold, c.Theme.Error.Base)
+					heading, action := captionRow(c, i18n.Text("sidebar.attentionCount", "count", unread),
+						i18n.Text("sidebar.attentionDescription", "count", unread), lucide.Bell, text.Semibold, c.Theme.Error.Base)
 					if action.Clicked {
 						w.toggleGroup("attention")
 					}
 					w.sidebarContextFor(c, heading.ID(), func() ([]ui.MenuItem, func(string)) {
-						label := "折叠待处理"
+						label := i18n.Text("sidebar.collapseAttention")
 						if w.collapsedGroups["attention"] {
-							label = "展开待处理"
+							label = i18n.Text("sidebar.expandAttention")
 						}
 						return []ui.MenuItem{{Key: "fold", Label: label}}, func(string) { w.toggleGroup("attention") }
 					})
@@ -85,7 +86,7 @@ func (w *Window) sidebar(c *ui.Context) {
 			}
 			ordered := slices.Clone(w.state.Groups)
 			if totals[model.Ungrouped] != 0 {
-				ordered = append(ordered, model.Group{ID: model.Ungrouped, Name: "未分组"})
+				ordered = append(ordered, model.Group{ID: model.Ungrouped, Name: i18n.Text("sidebar.ungrouped")})
 			}
 			for i, group := range ordered {
 				if i != 0 || len(attention) != 0 {
@@ -108,7 +109,7 @@ func (w *Window) sidebar(c *ui.Context) {
 				if w.sidebarContext != nil {
 					w.sidebarContext()
 				} else {
-					contextMenuAt(c, scroll.ID(), point, []ui.MenuItem{{Key: "create", Label: "新建分组", Icon: lucide.FolderPlus}},
+					contextMenuAt(c, scroll.ID(), point, []ui.MenuItem{{Key: "create", Label: i18n.Text("sidebar.newGroup"), Icon: lucide.FolderPlus}},
 						func(string) { w.groupCreateOpen, w.groupCreateFor = true, "" })
 				}
 			}
@@ -125,6 +126,7 @@ func (w *Window) sidebar(c *ui.Context) {
 			w.locateSession = ""
 		}
 		w.permissionHint(c)
+		w.updateHint(c, false)
 		ui.Row(c, func() {
 			w.settingsMenu(c)
 			ui.Row(c, func() {}, layout.Grow(1))
@@ -157,8 +159,8 @@ func sidebarSection(c *ui.Context, cards bool, prefs sidebarPreferences, attenti
 func (w *Window) sidebarEmpty(c *ui.Context) {
 	ui.Column(c, func() {
 		ui.Icon(c, lucide.Terminal).Size(20).Color(c.Theme.TextSecondary)
-		ui.Text(c, "还没有会话").Size(13).Secondary()
-		if ui.Button(c, "新建会话").Size(ui.Small).Disabled(w.client == nil || w.busy).Clicked() {
+		ui.Text(c, i18n.Text("sidebar.noSessions")).Size(13).Secondary()
+		if ui.Button(c, i18n.Text("sidebar.newSession")).Size(ui.Small).Disabled(w.client == nil || w.busy).Clicked() {
 			w.openCreate()
 		}
 	}, layout.H(116), layout.Center(), layout.Gap(8))
@@ -175,10 +177,13 @@ func (w *Window) sidebarHeader(c *ui.Context) {
 			size = 18
 		}
 		w.sidebarSearchButton(c, size)
-		sidebarTitleButton(c, size, lucide.Plus, "＋ 新建会话", "＋ 新建会话", w.client == nil || w.busy, w.openCreate)
+		newSession := i18n.Text("sidebar.newSessionWithPlus")
+		sidebarTitleButton(c, size, lucide.Plus, newSession, newSession, w.client == nil || w.busy, w.openCreate)
 		w.sidebarCreateMenu(c, size)
-		sidebarTitleButton(c, size, lucide.Bell, "提醒中心", "提醒中心", false, func() { w.paletteAttention, w.paletteOpen = true, true })
-		sidebarTitleButton(c, size, lucide.PanelLeftClose, "折叠侧栏", "折叠侧栏", false, w.toggleSidebar)
+		notifications := i18n.Text("sidebar.notificationCenter")
+		sidebarTitleButton(c, size, lucide.Bell, notifications, notifications, false, func() { w.paletteAttention, w.paletteOpen = true, true })
+		collapse := i18n.Text("sidebar.collapseSidebar")
+		sidebarTitleButton(c, size, lucide.PanelLeftClose, collapse, collapse, false, w.toggleSidebar)
 	}, layout.H(workspaceTitleHeight), layout.Middle(), layout.Gap(2),
 		layout.Padding(geom.Insets{Bottom: titleControlBottomInset()}),
 		// Cancel the sidebar column gap so the first sidebar card starts at the
@@ -204,7 +209,8 @@ func (w *Window) sidebarSearchButton(c *ui.Context, size float32) {
 	if runtime.GOOS != "darwin" {
 		shortcut = "Ctrl+K"
 	}
-	sidebarTitleButton(c, size, lucide.Search, "命令面板", "搜索 / 命令面板 "+shortcut, false, w.openSidebarSearch)
+	sidebarTitleButton(c, size, lucide.Search, i18n.Text("sidebar.commandPalette"),
+		i18n.Text("sidebar.searchShortcut", "shortcut", shortcut), false, w.openSidebarSearch)
 }
 
 func (w *Window) openSidebarSearch() {
@@ -213,7 +219,7 @@ func (w *Window) openSidebarSearch() {
 
 func hostLabel(host string) string {
 	if host == "" || host == "local" {
-		return "本机"
+		return i18n.Text("sidebar.local")
 	}
 	return host
 }
@@ -247,6 +253,7 @@ func (w *Window) compactSidebar(c *ui.Context) {
 				w.compactSession(c, session)
 			}
 		}, layout.Fill(), layout.MinH(0), layout.Gap(5))
+		w.updateHint(c, true)
 		ui.Row(c, func() {
 			ui.ConfigProvider(c).Defaults("Tooltip", ui.Props{"placement": "right"}).Body(func() { w.serviceIndicator(c) })
 		}, layout.H(24), layout.Center())
@@ -472,9 +479,9 @@ func sidebarHasChildren(s model.Session) bool {
 }
 
 func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string, count int) {
-	label, glyph := "展开 "+title, lucide.ChevronRight
+	label, glyph := i18n.Text("sidebar.expandNamed", "name", title), lucide.ChevronRight
 	if w.sessionExpanded(s.ID) {
-		label, glyph = "折叠 "+title, lucide.ChevronDown
+		label, glyph = i18n.Text("sidebar.collapseNamed", "name", title), lucide.ChevronDown
 	}
 	button := ui.Row(c, func() {
 		ui.Text(c, fmt.Sprint(count)).Size(10).Secondary().NoWrap()
@@ -532,7 +539,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 		}
 		menuAction := false
 		brand := w.tabVisualAgent(session, entry)
-		row, action := sidebarChildRow(c, title, "标签页 "+title, prefs, selected, func() {
+		row, action := sidebarChildRow(c, title, i18n.Text("sidebar.namedTab", "name", title), prefs, selected, func() {
 			w.workspaceTabIcon(c, entry, brand, state)
 		}, func() {
 			if !entry.agentSplit {
@@ -571,7 +578,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 						} else {
 							label := titles[child.pane.ID]
 							if child.hiddenForm {
-								label = "分屏 " + strconv.Itoa(i+1)
+								label = i18n.Text("sidebar.namedPane", "name", i+1)
 							}
 							w.sidebarPane(c, session, *child.pane, label, prefs)
 						}
@@ -627,7 +634,7 @@ func paneCaption(s model.Session, pane model.Pane) string {
 		}
 	}
 	if title == "" {
-		title = "终端"
+		title = i18n.Text("sidebar.terminal")
 	}
 	dir := pane.CurrentDir
 	if !filepath.IsAbs(dir) || pane.CurrentDirRemote {
@@ -644,7 +651,7 @@ func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, ti
 		state := w.appearance(pane)
 		selected := w.view.session == s.ID && w.view.pane == pane.ID
 		brand := pane.BrandAgent()
-		row, action := sidebarChildRow(c, title, "分屏 "+title, prefs, selected, func() {
+		row, action := sidebarChildRow(c, title, i18n.Text("sidebar.namedPane", "name", title), prefs, selected, func() {
 			if brand != "" {
 				agentBadge(c, brand, workspaceAgentIconSize)
 			} else {
@@ -695,7 +702,7 @@ func captionRow(c *ui.Context, title, name string, glyph *icon.Icon, weight text
 }
 
 func sublabel(path, command string) string {
-	label := "本机 · " + path
+	label := i18n.Text("sidebar.localPath", "path", path)
 	if command != "" {
 		label += " · " + command
 	}

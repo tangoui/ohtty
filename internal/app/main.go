@@ -18,6 +18,7 @@ import (
 	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/migrate"
+	"github.com/tangoui/ohtty/internal/update"
 	"github.com/tangoui/ohtty/internal/window"
 	"github.com/tangoui/tango"
 	"github.com/tangoui/tango/sys/appctl"
@@ -43,6 +44,7 @@ type launch struct {
 	permission        bool
 	appearance        string
 	startupStatus     string
+	updateReady       string
 }
 
 func parseLaunch(args []string, executable string) (launch, error) {
@@ -63,6 +65,7 @@ func parseLaunch(args []string, executable string) (launch, error) {
 	flags.BoolVar(&l.newWindow, "new-window", false, "")
 	flags.StringVar(&l.appearance, "appearance", "", "")
 	flags.StringVar(&l.startupStatus, "startup-status", "", "")
+	flags.StringVar(&l.updateReady, "update-ready", "", "")
 	flags.Bool("tango-login", false, "")
 	if err := flags.Parse(args); err != nil {
 		return launch{}, err
@@ -121,6 +124,10 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
+	bundle, version := update.Installation(exe)
+	if tangoDevBuild || os.Getenv("TANGO_DEV_ROLE") != "" {
+		bundle, version = "", "dev"
+	}
 	cfg, err := parseLaunch(os.Args[1:], exe)
 	if err != nil {
 		return err
@@ -139,6 +146,17 @@ func run() (runErr error) {
 	log.SetPrefix(appName + " " + role + ": ")
 	quit := !cfg.daemon
 	app := tango.New(tango.Options{Name: appName, ID: appID, QuitOnLastClose: &quit, StartAccessory: cfg.daemon})
+	var permission *notificationAuthorization
+	if cfg.daemon {
+		permission = newNotificationAuthorization(app, cfg.profile.Root)
+	}
+	requestNotifications := func() {
+		if permission != nil {
+			_ = permission.requestUndetermined(true)
+		} else {
+			_, _ = notify.RequestPermission(app)
+		}
+	}
 	key := appID + "." + role
 	if cfg.profile.Scope != "" {
 		key += "." + cfg.profile.Scope
@@ -150,7 +168,7 @@ func run() (runErr error) {
 			OnSecondInstance: func(args []string, _ string) {
 				incoming, err := parseLaunch(args, exe)
 				if err == nil && cfg.daemon && incoming.permission && incoming.profile == cfg.profile {
-					go func() { _, _ = notify.RequestPermission(app) }()
+					go requestNotifications()
 				}
 				if err == nil && openWindow != nil && incoming.profile == cfg.profile {
 					openWindow(incoming)
@@ -163,20 +181,28 @@ func run() (runErr error) {
 	}
 	if cfg.daemon {
 		app.OnReady(func() {
-			if err := runDaemon(app, cfg.profile); err != nil {
+			if err := runDaemon(app, cfg.profile, version, permission); err != nil {
 				log.Printf("%v", err)
 				reportDaemonStartupError(cfg.startupStatus, err)
 				app.Quit()
 				return
 			}
 			if cfg.permission {
-				go func() { _, _ = notify.RequestPermission(app) }()
+				go requestNotifications()
 			}
 		})
 	} else {
 		manager := window.NewManager(app, cfg.profile, func(ctx context.Context) error {
 			return startDaemon(ctx, exe, cfg.profile)
 		})
+		manager.SetVersion(version)
+		if cfg.updateReady != "" {
+			manager.OnConnected(func() {
+				if err := update.MarkWindowReady(cfg.updateReady, version); err != nil {
+					log.Printf("update readiness: %v", err)
+				}
+			})
+		}
 		manager.OnLaunchForRestart(func() error {
 			return appctl.LaunchHelper(helperApp, roleArgs(helper, cfg.profile)...)
 		})
@@ -187,11 +213,21 @@ func run() (runErr error) {
 			manager.OpenTarget(l.session, l.tab, l.pane, l.newWindow, l.appearance, l.settings, l.notification)
 		}
 		app.OnReady(func() {
+			controller := update.NewController(bundle, version, cfg.profile, manager.UpdateChanged, manager.QuitForUpdate)
+			if controller != nil {
+				manager.SetUpdater(controller)
+				stopWake := update.OnWake(controller.Wake)
+				app.OnLifecycle(func(state tango.Lifecycle) {
+					if state == tango.Terminating {
+						stopWake()
+						controller.Close()
+					}
+				})
+			}
 			if usesAppMenu(runtime.GOOS) {
 				m := menu.New()
 				section := m.Submenu(appName)
-				item := section.Add("退出 "+appName, app.Quit)
-				item.Accelerator = "CmdOrCtrl+Q"
+				section.Role(menu.Quit)
 				if err := menu.SetAppMenu(app, m); err != nil {
 					log.Printf("window menu: %v", err)
 				}
@@ -210,6 +246,12 @@ func Main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "apply-update":
+			if err := update.RunInstaller(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
 		case "exec-clean":
 			if len(os.Args) < 3 {
 				os.Exit(2)

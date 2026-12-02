@@ -3,6 +3,7 @@ package window
 import (
 	"strconv"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -59,8 +60,8 @@ func (w *Window) forwardPanel(c *ui.Context) {
 	}
 	ui.Column(c, func() {
 		ui.Row(c, func() {
-			ui.Text(c, "SSH 端口转发")
-			if ui.Button(c, "关闭").Small().Text().Clicked() {
+			ui.Text(c, i18n.Text("sidebar.sshPortForwarding"))
+			if ui.Button(c, i18n.Text("sidebar.close")).Small().Text().Clicked() {
 				f.open = false
 			}
 		}, layout.Gap(8), layout.Middle())
@@ -72,40 +73,40 @@ func (w *Window) forwardPanel(c *ui.Context) {
 				}
 				ui.Text(c, description)
 				if rule.Saved {
-					ui.Tag(c, "已保存").Color("outline")
+					ui.Tag(c, i18n.Text("remote.saved")).Color("outline")
 				} else {
-					ui.Text(c, "本次连接").Secondary()
+					ui.Text(c, i18n.Text("remote.thisConnection")).Secondary()
 				}
 				if rule.Error != "" {
 					ui.Text(c, rule.Error).Secondary()
 				}
 				if rule.Paused || rule.Error != "" {
-					if ui.Button(c, "启用").Small().Clicked() {
+					if ui.Button(c, i18n.Text("remote.enable")).Small().Clicked() {
 						w.runForward("sshForwardStart", rule)
 					}
-				} else if ui.Button(c, "暂停").Small().Clicked() {
+				} else if ui.Button(c, i18n.Text("remote.pause")).Small().Clicked() {
 					w.runForward("sshForwardPause", rule)
 				}
-				if ui.Button(c, "移除").Small().Text().Clicked() {
+				if ui.Button(c, i18n.Text("remote.remove")).Small().Text().Clicked() {
 					w.runForward("sshForwardStop", rule)
 				}
 			}, layout.Gap(8))
 		}
-		if pick := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{{Key: "L", Label: "本地"}, {Key: "R", Label: "远程"}, {Key: "D", Label: "动态 SOCKS5"}}).Trigger(ui.TriggerClick), func() { ui.Button(c, f.rule.Kind).Small() }).Clicked(); pick != "" {
+		if pick := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{{Key: "L", Label: i18n.Text("remote.localForward")}, {Key: "R", Label: i18n.Text("remote.remoteForward")}, {Key: "D", Label: i18n.Text("remote.dynamicForward")}}).Trigger(ui.TriggerClick), func() { ui.Button(c, f.rule.Kind).Small() }).Clicked(); pick != "" {
 			f.rule.Kind = pick
 		}
 		ui.Row(c, func() {
-			ui.Input(c, &f.rule.BindHost).Placeholder("127.0.0.1").A11yLabel("监听地址").Changed()
-			ui.Input(c, &f.bindPort).Placeholder("监听端口").Changed()
+			ui.Input(c, &f.rule.BindHost).Placeholder("127.0.0.1").A11yLabel(i18n.Text("remote.listenAddress")).Changed()
+			ui.Input(c, &f.bindPort).Placeholder(i18n.Text("remote.listenPort")).Changed()
 			if f.rule.Kind != "D" {
-				ui.Input(c, &f.rule.TargetHost).Placeholder("目标主机").Changed()
-				ui.Input(c, &f.targetPort).Placeholder("目标端口").Changed()
+				ui.Input(c, &f.rule.TargetHost).Placeholder(i18n.Text("remote.targetHost")).Changed()
+				ui.Input(c, &f.targetPort).Placeholder(i18n.Text("remote.targetPort")).Changed()
 			}
 		}, layout.Gap(6))
 		ui.Row(c, func() {
-			ui.Switch(c, &f.rule.Saved).A11yLabel("保存到主机").Changed()
-			ui.Text(c, "保存到主机")
-			if ui.Button(c, "启动转发").Small().Clicked() {
+			ui.Switch(c, &f.rule.Saved).A11yLabel(i18n.Text("remote.saveToHost")).Changed()
+			ui.Text(c, i18n.Text("remote.saveToHost"))
+			if ui.Button(c, i18n.Text("remote.startForwarding")).Small().Clicked() {
 				f.rule.BindPort, _ = strconv.Atoi(f.bindPort)
 				f.rule.TargetPort, _ = strconv.Atoi(f.targetPort)
 				f.rule.ID = ""

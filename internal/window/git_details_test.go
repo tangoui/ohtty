@@ -2,15 +2,43 @@ package window
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/editor/diffview"
+	"github.com/tangoui/tango/ui/geom"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/theme"
 )
+
+func TestGitHunkTitleFitsBetweenControls(t *testing.T) {
+	title := "@@ -90,7 +90,7 @@ func " + strings.Repeat("longFunctionName", 10)
+	g := gitInspection{hunks: []gitHunk{{title: title}}}
+	d := ui.NewDriver(g.hunkBar, ui.DriverOptions{Width: 320, Height: 36, Accessibility: true})
+	d.Settle()
+
+	bounds := func(label string) geom.Rect {
+		t.Helper()
+		node, ok := d.A11yFind(a11y.RoleButton, label)
+		if !ok {
+			t.Fatalf("missing button %q", label)
+		}
+		return geom.Rect(node.Bounds)
+	}
+	button := bounds(title)
+	caption, ok := d.FindText(title)
+	if !ok || caption.X < button.X+4 || caption.Right() > button.Right()-4 ||
+		caption.Y < button.Y || caption.Bottom() > button.Bottom() {
+		t.Fatalf("hunk title %+v exceeds its padded button %+v", caption, button)
+	}
+	if left, right := bounds("上一处差异"), bounds("下一处差异"); caption.X <= left.Right() || caption.Right() >= right.X {
+		t.Fatalf("hunk title %+v overlaps navigation controls %+v and %+v", caption, left, right)
+	}
+}
 
 func TestGitDetailViews(t *testing.T) {
 	for _, skin := range []string{"light", "dark"} {

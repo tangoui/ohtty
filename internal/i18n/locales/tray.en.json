@@ -1,0 +1,13 @@
+{
+  "tray.cancel": "Cancel",
+  "tray.confirmQuit": "End all sessions?",
+  "tray.confirmQuitMessage": "All terminal processes will end. Your sessions and layouts will be saved.",
+  "tray.launchAtLogin": "Launch at Login",
+  "tray.localSessions": "Local Sessions",
+  "tray.muteHour": "Mute All for 1 Hour",
+  "tray.openWindow": "Open Window",
+  "tray.quit": "Quit and End Sessions",
+  "tray.quitAll": "Quit and End All Sessions",
+  "tray.requiresAttention": "Needs Attention · {count}",
+  "tray.settings": "Settings…"
+}

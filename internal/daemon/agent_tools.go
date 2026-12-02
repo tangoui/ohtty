@@ -17,6 +17,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
@@ -39,11 +40,11 @@ func (d *Daemon) setAgentDefault(request ipc.Control) ipc.Result {
 	if request.TabID != "" {
 		session := d.state.Session(request.SessionID)
 		if session == nil {
-			return fail(errors.New("会话已关闭"))
+			return fail(i18n.NewError("backend.sessionClosed"))
 		}
 		tab := session.Tab(request.TabID)
 		if tab == nil || tab.Kind != model.SSHTab || tab.HostID == "" {
-			return fail(errors.New("请选择 SSH 主机的终端标签页"))
+			return fail(i18n.NewError("backend.sshTerminalTabRequired"))
 		}
 		host = tab.HostID
 	}
@@ -70,7 +71,7 @@ func (d *Daemon) previewToolRetry(request ipc.Control, remoteAllowed bool) ipc.R
 	pane, tab := retryToolTarget(session, request.TabID, request.PaneID)
 	if pane == nil {
 		d.mu.Unlock()
-		return fail(errors.New("原工具操作已变化，请重新选择"))
+		return fail(i18n.NewError("backend.toolPreviousOperationChanged"))
 	}
 	request.ToolRequest = pane.Command.ToolOperationRequest()
 	request.Dir = pane.CurrentDir
@@ -107,13 +108,13 @@ func (d *Daemon) previewLocalTool(request ipc.Control, retryPane string) ipc.Res
 	directory := request.Dir
 	if session := d.state.Session(request.SessionID); session != nil {
 		if session.HostID != "local" {
-			return fail(errors.New("此版本仅支持本机工具管理"))
+			return fail(i18n.NewError("backend.toolManagementLocalOnly"))
 		}
 		if retryPane == "" || directory == "" {
 			directory = session.Dir
 		}
 	} else if request.SessionID != "" {
-		return fail(errors.New("会话已关闭"))
+		return fail(i18n.NewError("backend.sessionClosed"))
 	}
 	if directory == "" {
 		directory, _ = os.UserHomeDir()
@@ -128,7 +129,7 @@ func (d *Daemon) previewLocalTool(request ipc.Control, retryPane string) ipc.Res
 func (d *Daemon) rememberToolPreview(preview toolPreview) ipc.Result {
 	if preview.retryPane != "" {
 		if pane, _ := retryToolTarget(d.state.Session(preview.session), preview.tab, preview.retryPane); pane == nil {
-			return fail(errors.New("原工具操作已变化，请重新选择"))
+			return fail(i18n.NewError("backend.toolPreviousOperationChanged"))
 		}
 	}
 	now := time.Now()
@@ -141,7 +142,7 @@ func (d *Daemon) rememberToolPreview(preview toolPreview) ipc.Result {
 		}
 	}
 	if len(d.toolPreviews) >= 128 {
-		return fail(errors.New("确认请求过多，请稍后再试"))
+		return fail(i18n.NewError("backend.toolTooManyConfirmations"))
 	}
 	preview.plan.ID = rand.Text()
 	preview.expires = now.Add(5 * time.Minute)
@@ -171,7 +172,7 @@ func buildToolPlan(request agent.ToolRequest) (agent.ToolPlan, error) {
 		case inventory.Login.Path:
 			instance = inventory.Login
 		default:
-			return agent.ToolPlan{}, errors.New("CLI 路径已变化，请重新检测")
+			return agent.ToolPlan{}, i18n.NewError("backend.toolCLIPathChanged")
 		}
 	}
 	path := instance.SearchPath
@@ -206,7 +207,7 @@ func buildToolPlan(request agent.ToolRequest) (agent.ToolPlan, error) {
 		root, resolveErr := filepath.EvalSymlinks(strings.TrimSpace(string(output)))
 		relative, relativeErr := filepath.Rel(root, instance.RealPath)
 		if err != nil || resolveErr != nil || relativeErr != nil || !filepath.IsLocal(relative) || relative == "." {
-			return agent.ToolPlan{}, errors.New("当前 npm 实例不拥有检测到的 CLI")
+			return agent.ToolPlan{}, i18n.NewError("backend.toolWrongNpmInstance")
 		}
 	}
 	plan.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%v\x00%d\x00%d", plan.Fingerprint, plan.Preview(), info.Mode(), info.Size(), info.ModTime().UnixNano())))
@@ -247,7 +248,7 @@ func (d *Daemon) toolInstallerBusyLocked(plan agent.ToolPlan, retry bool) (ipc.R
 				}
 				if pane.Command.AgentName == plan.Request.AgentID {
 					if retry {
-						return fail(errors.New("此工具已有操作正在运行，请稍后重试")), true
+						return fail(i18n.NewError("backend.toolOperationRunning")), true
 					}
 					return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}, true
 				}
@@ -256,7 +257,7 @@ func (d *Daemon) toolInstallerBusyLocked(plan agent.ToolPlan, retry bool) (ipc.R
 		}
 	}
 	if busy && retry {
-		return fail(errors.New("包管理器忙，请稍后重试")), true
+		return fail(i18n.NewError("backend.toolInstallerBusy")), true
 	}
 	return ipc.Result{ToolQueued: busy, State: new(d.state.Clone())}, busy
 }
@@ -274,7 +275,7 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 	preview, ok := d.toolPreviews[id]
 	d.mu.Unlock()
 	if !ok || time.Now().After(preview.expires) || request.ToolFingerprint == "" || request.ToolFingerprint != preview.plan.Fingerprint {
-		return fail(errors.New("操作预览已失效，请重新确认"))
+		return fail(i18n.NewError("backend.toolPreviewExpired"))
 	}
 	if preview.plan.HostID != "" {
 		return d.startRemoteTool(request, preview)
@@ -284,12 +285,12 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	if plan.Fingerprint != preview.plan.Fingerprint || !slices.Equal(plan.Args, preview.plan.Args) {
-		return fail(errors.New("CLI 或包管理器已更改，请重新确认"))
+		return fail(i18n.NewError("backend.toolCLIOrInstallerChanged"))
 	}
 	for _, key := range request.ToolCleanup {
 		match := func(data agent.ToolDataPath) bool { return data.Key == key && slices.Contains(preview.plan.Data, data) }
 		if !slices.ContainsFunc(plan.Data, match) {
-			return fail(errors.New("所选用户数据已变化，请重新确认"))
+			return fail(i18n.NewError("backend.toolSelectedDataChanged"))
 		}
 	}
 	if len(request.ToolCleanup) > len(plan.Data) {
@@ -301,11 +302,11 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 		return existing
 	}
 	if _, ok := d.toolPreviews[id]; !ok {
-		return fail(errors.New("操作已处理"))
+		return fail(i18n.NewError("backend.toolOperationProcessed"))
 	}
 	select {
 	case <-d.stopping:
-		return fail(errors.New("后台服务正在退出"))
+		return fail(i18n.NewError("backend.daemonExiting"))
 	default:
 	}
 	if result, busy := d.toolInstallerBusyLocked(plan, preview.retryPane != ""); busy {
@@ -315,9 +316,9 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 	session := next.Session(preview.session)
 	if session == nil {
 		if preview.session != "" {
-			return fail(errors.New("会话已关闭"))
+			return fail(i18n.NewError("backend.sessionClosed"))
 		}
-		next.Sessions = append(next.Sessions, model.Session{ID: rand.Text(), Name: "AI 工具", NameMode: "manual", HostID: "local", Dir: preview.directory})
+		next.Sessions = append(next.Sessions, model.Session{ID: rand.Text(), Name: i18n.T(next.Settings.Language, "backend.aiToolsSessionName"), NameMode: "manual", HostID: "local", Dir: preview.directory})
 		session = &next.Sessions[len(next.Sessions)-1]
 		next.AssignProjectGroup(session)
 	}
@@ -363,7 +364,7 @@ func (d *Daemon) saveToolStart(next model.State, session *model.Session, preview
 	} else {
 		previous, tab := retryToolTarget(session, preview.tab, preview.retryPane)
 		if previous == nil || tab.Kind != kind || tab.HostID != preview.plan.HostID {
-			return "", errors.New("原工具操作已变化，请重新预览")
+			return "", i18n.NewError("backend.toolPreviousOperationPreviewChanged")
 		}
 		tabID = tab.ID
 		pane.Name = previous.Name
@@ -403,7 +404,7 @@ func (d *Daemon) selectToolPath(request agent.ToolRequest) ipc.Result {
 		return fail(err)
 	}
 	if request.Path != "" && request.Path != inventory.GUI.Path && request.Path != inventory.Login.Path {
-		return fail(errors.New("请选择检测到的 CLI 路径"))
+		return fail(i18n.NewError("backend.toolCLIPathRequired"))
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

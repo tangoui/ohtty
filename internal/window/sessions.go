@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -22,61 +23,61 @@ func (w *Window) sessionActions(s model.Session) []ui.MenuItem {
 		}
 	}
 	if s.GroupID != "" && s.GroupID != model.Ungrouped {
-		groups = append(groups, ui.MenuItem{Key: "group:" + model.Ungrouped, Label: "未分组"})
+		groups = append(groups, ui.MenuItem{Key: "group:" + model.Ungrouped, Label: i18n.Text("sidebar.ungrouped")})
 	}
 	if len(groups) > 0 {
 		groups = append(groups, ui.MenuItem{Divider: true})
 	}
-	groups = append(groups, ui.MenuItem{Key: "newGroup", Label: "新建分组…", Icon: lucide.FolderPlus})
+	groups = append(groups, ui.MenuItem{Key: "newGroup", Label: i18n.Text("remote.newGroupMenu"), Icon: lucide.FolderPlus})
 	newTab := []ui.MenuItem{{Key: "newShell", Label: "Shell", Icon: lucide.Terminal}}
 	host := w.sessionSSHHost(s)
 	if w.agentToolsSupported() && (host == "" || w.remoteToolsAvailable()) {
-		newTab = append(newTab, ui.MenuItem{Key: "newPicker", Label: "选择 Shell 或 Agent…", Icon: lucide.List})
+		newTab = append(newTab, ui.MenuItem{Key: "newPicker", Label: i18n.Text("sidebar.chooseShellOrAgent"), Icon: lucide.List})
 	}
 	items := []ui.MenuItem{
-		{Key: "newTab", Label: "新建标签", Icon: lucide.Plus, Children: newTab},
-		{Key: "rename", Label: "重命名", Icon: lucide.Pencil},
-		{Key: "group", Label: "移到分组", Icon: lucide.FolderInput, Children: groups},
+		{Key: "newTab", Label: i18n.Text("remote.newTabMenu"), Icon: lucide.Plus, Children: newTab},
+		{Key: "rename", Label: i18n.Text("sidebar.rename"), Icon: lucide.Pencil},
+		{Key: "group", Label: i18n.Text("remote.moveToGroup"), Icon: lucide.FolderInput, Children: groups},
 	}
 	if !automaticSessionName(s) {
-		items = append(items, ui.MenuItem{Key: "resetName", Label: "恢复自动名称", Icon: lucide.RotateCcw})
+		items = append(items, ui.MenuItem{Key: "resetName", Label: i18n.Text("remote.restoreAutomaticName"), Icon: lucide.RotateCcw})
 	}
 	if w.sessionAppearance(s).attention {
-		items = append(items, ui.MenuItem{Key: "read", Label: "标记为已读", Icon: lucide.Check})
+		items = append(items, ui.MenuItem{Key: "read", Label: i18n.Text("remote.markAsRead"), Icon: lucide.Check})
 	}
 	items = append(items, ui.MenuItem{Divider: true})
 	if host == "" {
 		if filepath.IsAbs(s.Dir) && w.manager != nil {
 			items = append(items,
 				ui.MenuItem{Key: "reveal", Label: sidebarRevealLabel(), Icon: lucide.FolderOpen},
-				ui.MenuItem{Key: "copy", Label: "复制路径", Icon: lucide.Copy})
+				ui.MenuItem{Key: "copy", Label: i18n.Text("remote.copyPath"), Icon: lucide.Copy})
 		}
 		if w.client != nil && w.client.Welcome.Capabilities&ipc.TypedTabsV1 != 0 {
 			items = append(items,
-				ui.MenuItem{Key: "files", Label: "打开文件标签", Icon: lucide.Folder, Shortcut: "⌘⇧E"},
-				ui.MenuItem{Key: "git", Label: "打开 Git 标签", Icon: lucide.GitBranch, Shortcut: "⌘⇧G"})
+				ui.MenuItem{Key: "files", Label: i18n.Text("sidebar.openFilesTab"), Icon: lucide.Folder, Shortcut: "⌘⇧E"},
+				ui.MenuItem{Key: "git", Label: i18n.Text("sidebar.openGitTab"), Icon: lucide.GitBranch, Shortcut: "⌘⇧G"})
 		}
 	} else if profile := w.state.SSHHost(host); profile != nil {
 		if w.remoteToolsAvailable() && profile.TransferConfig().Enabled {
-			items = append(items, remoteFilesEntry)
+			items = append(items, localizedRemoteFilesEntry())
 		}
-		items = append(items, ui.MenuItem{Key: "hostAppearance", Label: "主机外观…", Icon: lucide.Palette})
+		items = append(items, ui.MenuItem{Key: "hostAppearance", Label: i18n.Text("sidebar.hostAppearance"), Icon: lucide.Palette})
 	}
 	items = append(items,
-		ui.MenuItem{Key: "directory", Label: "更改会话目录", Icon: lucide.FolderCog},
-		ui.MenuItem{Key: "new", Label: "在此目录新建会话", Icon: lucide.Plus})
+		ui.MenuItem{Key: "directory", Label: i18n.Text("remote.changeSessionDirectory"), Icon: lucide.FolderCog},
+		ui.MenuItem{Key: "new", Label: i18n.Text("remote.newSessionHere"), Icon: lucide.Plus})
 	if tab := s.Tab(s.ActiveTab); tab != nil && tab.IsTerminal() && len(tab.Panes) != 0 &&
 		!slices.ContainsFunc(tab.Panes, func(p model.Pane) bool { return p.Command.Kind == model.ToolOperation }) {
-		items = append(items, ui.MenuItem{Key: "split", Label: "在此目录新建分屏", Icon: lucide.Columns2})
+		items = append(items, ui.MenuItem{Key: "split", Label: i18n.Text("remote.newPaneHere"), Icon: lucide.Columns2})
 	}
 	if sidebarHasChildren(s) {
-		fold := ui.MenuItem{Key: "fold", Label: "展开", Icon: lucide.ChevronsDown}
+		fold := ui.MenuItem{Key: "fold", Label: i18n.Text("remote.expand"), Icon: lucide.ChevronsDown}
 		if w.sessionExpanded(s.ID) {
-			fold.Label, fold.Icon = "折叠", lucide.ChevronsUp
+			fold.Label, fold.Icon = i18n.Text("remote.collapse"), lucide.ChevronsUp
 		}
 		items = append(items, fold)
 	}
-	items = append(items, ui.MenuItem{Divider: true}, ui.MenuItem{Key: "close", Label: "关闭会话", Icon: lucide.X, Danger: true})
+	items = append(items, ui.MenuItem{Divider: true}, ui.MenuItem{Key: "close", Label: i18n.Text("remote.closeSession"), Icon: lucide.X, Danger: true})
 	return items
 }
 
@@ -164,7 +165,7 @@ func (w *Window) readSidebarAttention(panes []model.Pane) {
 }
 
 func (w *Window) sessionDirectoryInput(c *ui.Context, session model.Session) {
-	field := ui.Input(c, &w.dirEditValue).A11yLabel("会话目录").Layout(layout.Fill(), layout.MinW(0))
+	field := ui.Input(c, &w.dirEditValue).A11yLabel(i18n.Text("remote.sessionDirectory")).Layout(layout.Fill(), layout.MinW(0))
 	if w.dirEditFocus {
 		field.Focus()
 		w.dirEditFocus = false
@@ -186,7 +187,7 @@ func (w *Window) sessionDirectoryInput(c *ui.Context, session model.Session) {
 }
 
 func (w *Window) renameInput(c *ui.Context, session model.Session) {
-	field := ui.Input(c, &w.renameName).A11yLabel("会话名称").Layout(layout.Fill(), layout.MinW(0))
+	field := ui.Input(c, &w.renameName).A11yLabel(i18n.Text("remote.sessionName")).Layout(layout.Fill(), layout.MinW(0))
 	if w.renameFocus {
 		field.Focus()
 		w.renameFocus = false
@@ -206,7 +207,7 @@ func (w *Window) renameInput(c *ui.Context, session model.Session) {
 
 func (w *Window) sessionMenuButton(c *ui.Context, s model.Session) {
 	choice := dismissibleDropdown(c, ui.Dropdown(c, w.sessionActions(s)).Trigger(ui.TriggerClick), func() {
-		ui.IconButton(c, icon.More, "会话操作").Size(20, 14)
+		ui.IconButton(c, icon.More, i18n.Text("remote.sessionActions")).Size(20, 14)
 	}).Clicked()
 	if choice != "" {
 		w.sessionAction(s, choice)
@@ -214,11 +215,11 @@ func (w *Window) sessionMenuButton(c *ui.Context, s model.Session) {
 }
 
 func (w *Window) closeSessionModal(c *ui.Context) {
-	m := adaptiveModal(c, &w.closeSession, "关闭会话？", confirmWidth).OkText("关闭").CancelText("取消").Danger()
+	m := adaptiveModal(c, &w.closeSession, i18n.Text("remote.confirmCloseSession"), confirmWidth).OkText(i18n.Text("sidebar.close")).CancelText(i18n.Text("sidebar.cancel")).Danger()
 	scrollModalBody(c, m, true, func() {
-		message := "关闭会话将关闭其中的所有标签。"
+		message := i18n.Text("remote.closeSessionTabs")
 		if session := w.state.Session(w.closeID); session != nil && slices.ContainsFunc(session.AllPanes(), func(p model.Pane) bool { return p.Status == model.Running }) {
-			message = "关闭会话将关闭所有标签，并结束其中正在运行的进程。"
+			message = i18n.Text("remote.closeSessionProcesses")
 		}
 		ui.Text(c, message)
 	})

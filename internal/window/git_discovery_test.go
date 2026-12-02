@@ -69,3 +69,27 @@ func TestGitDiscoveryView(t *testing.T) {
 		})
 	}
 }
+
+func TestGitDiscoveryLimitNoticeDoesNotOverlapRows(t *testing.T) {
+	w := Window{home: "/home/demo", client: &client.Client{}}
+	w.client.Welcome.Capabilities = ipc.GitDiscoveryV1
+	w.inspection.git = gitInspection{directory: "/home/demo", status: &ipc.GitStatus{}, discovery: &ipc.GitDiscovery{
+		Limited: true,
+		Entries: []ipc.GitRepositoryEntry{{Path: []byte("projects/alpha"), Kind: "repository", Branch: "main"}},
+	}}
+	d := ui.NewDriver(func(c *ui.Context) {
+		ui.Column(c, func() { w.gitPage(c) }, layout.Fill())
+	}, ui.DriverOptions{Width: 960, Height: 400, Accessibility: true})
+	d.Settle()
+	notice, ok := d.FindText("目录较多，只扫描了一部分，可能还有仓库没有列出")
+	if !ok {
+		t.Fatal("missing scan limit notice")
+	}
+	row, ok := d.FindText("alpha")
+	if !ok {
+		t.Fatal("missing repository row")
+	}
+	if notice.Bottom() > row.Y {
+		t.Fatalf("notice %+v overlaps repository row %+v", notice, row)
+	}
+}

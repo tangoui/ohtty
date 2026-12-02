@@ -5,13 +5,16 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
-const codexIdentityProblem = "无法确定 Codex 对话。没有找到唯一匹配的已保存记录。"
+const codexIdentityProblemKey = "backend.codexIdentityProblem"
 
-var errCodexRolloutMissing = errors.New("找不到这段 Codex 对话的已保存记录，请重新识别或从最近对话中选择")
+var codexIdentityProblem = i18n.T(i18n.Chinese, codexIdentityProblemKey)
+
+var errCodexRolloutMissing = i18n.NewError("backend.codexRolloutMissing")
 
 func requireCodexRollout(key model.ConversationKey) error {
 	if key.AgentID != "codex" {
@@ -35,6 +38,10 @@ func codexOperationError(err error) error {
 }
 
 func (d *Daemon) resolveCodexTerminal(pane model.Pane, key model.ConversationKey, cwd, selected string) (string, []ipc.ChatCandidate, error) {
+	return d.resolveCodexTerminalFor(pane, key, cwd, selected, i18n.Chinese)
+}
+
+func (d *Daemon) resolveCodexTerminalFor(pane model.Pane, key model.ConversationKey, cwd, selected string, language i18n.Language) (string, []ipc.ChatCandidate, error) {
 	if selected == "" {
 		err := requireCodexRollout(key)
 		if err == nil {
@@ -55,7 +62,7 @@ func (d *Daemon) resolveCodexTerminal(pane model.Pane, key model.ConversationKey
 				return selected, nil, nil
 			}
 		}
-		return "", nil, errors.New("选中的 Codex 对话已找不到，请重新识别")
+		return "", nil, i18n.NewError("backend.codexSelectedMissing")
 	} else {
 		if pane.Status == model.Running && !terminalWriterReleased(pane) {
 			var status ipc.HostState
@@ -71,7 +78,7 @@ func (d *Daemon) resolveCodexTerminal(pane model.Pane, key model.ConversationKey
 	}
 	var recent []ipc.ChatCandidate
 	for _, item := range available[:min(len(available), 6)] {
-		recent = append(recent, item.ChatCandidate)
+		recent = append(recent, item.forLanguage(language))
 	}
 	return "", recent, nil
 }
@@ -83,10 +90,10 @@ func updateCodexTerminalIdentity(state *model.State, pane *model.Pane, key model
 	rekey := owned && conversation.Key != key
 	if rekey {
 		if conversation.Key.AgentID != key.AgentID || conversation.Key.ProfileID != key.ProfileID || conversation.PendingHandoff.ID != "" {
-			return false, errors.New("源 Codex 对话状态已变化，请重试")
+			return false, i18n.NewError("backend.codexSourceChanged")
 		}
 		if other, _ := findChatTarget(*state, key); other.ID != "" && other.ID != conversation.ID {
-			return false, errors.New("选中的 Codex 对话已经在另一处打开")
+			return false, i18n.NewError("backend.codexSelectedInUse")
 		}
 		conversation.Key = key
 		conversation.PendingHandoff = model.Handoff{}

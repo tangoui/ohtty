@@ -148,7 +148,7 @@ func TestE2EAttentionHooksAndCommands(t *testing.T) {
 		}
 		win.Press("Escape")
 		win.Find(a11y.RoleDialog, "命令面板").WaitGone()
-		win.Find(a11y.RoleButton, "新建会话选项").Click()
+		win.Find(a11y.RoleButton, "侧栏更多操作").Click()
 		win.Find(a11y.RoleMenuItem, "自定义命令…").Click()
 		win.Find(a11y.RoleTextbox, "自定义命令").WaitState(a11y.Focused)
 		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {

@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/store"
 )
 
@@ -81,5 +83,35 @@ func TestChatHostRecordsQuotedOutputAsContext(t *testing.T) {
 	event := page.Events[1]
 	if event.Kind != "user" || event.Text != "解释输出" || event.Context != quoted {
 		t.Fatalf("quoted output was recorded in the message body: %+v", event)
+	}
+}
+
+func TestChatHistoryLocalizesConversationLockError(t *testing.T) {
+	const conversation, legacy = "conversation", "对话已被另一进程持有"
+	journal := store.NewChatJournal(t.TempDir())
+	events := []agent.ChatEvent{
+		{ID: "conversation-lock:fixture", Kind: "error", Text: legacy},
+		{ID: "provider-error", Kind: "error", Text: legacy},
+	}
+	if _, err := journal.Append(conversation, events); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{chatJournal: journal, state: model.State{
+		Conversations: map[string]model.Conversation{conversation: {ID: conversation}},
+	}}
+	request := ipc.ChatRequest{ConversationID: conversation}
+	for language, want := range map[i18n.Language]string{
+		i18n.Chinese: legacy,
+		i18n.English: "Another process owns this conversation.",
+	} {
+		d.state.Settings.Language = language
+		result := d.chatHistory(request)
+		if result.Error != "" || result.Chat == nil || len(result.Chat.Events) != 2 {
+			t.Fatalf("read chat history: %+v", result)
+		}
+		got := result.Chat.Events
+		if got[0].Text != want || got[1].Text != legacy {
+			t.Fatalf("%s: got %q and %q", language, got[0].Text, got[1].Text)
+		}
 	}
 }

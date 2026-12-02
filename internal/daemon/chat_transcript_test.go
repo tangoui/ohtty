@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
@@ -30,11 +31,11 @@ func TestReadOnlyChatReadsProviderHistoryBeforeAnyChatTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	conversation := model.Conversation{Key: model.ConversationKey{AgentID: "codex", NativeID: id, ProfileID: profile}}
-	first, err := readTerminalTranscript(conversation, 0, 1)
+	first, err := readTerminalTranscript(conversation, 0, 1, i18n.Chinese)
 	if err != nil || !first.More || len(first.Events) != 1 || first.Events[0].Text != "你好" {
 		t.Fatalf("first page = %+v, error = %v", first, err)
 	}
-	second, err := readTerminalTranscript(conversation, first.Cursor, 1)
+	second, err := readTerminalTranscript(conversation, first.Cursor, 1, i18n.Chinese)
 	if err != nil || second.More || len(second.Events) != 1 || second.Events[0].Text != "你好！" {
 		t.Fatalf("second page = %+v, error = %v", second, err)
 	}

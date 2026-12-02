@@ -1,14 +1,17 @@
 package daemon
 
 import (
+	"log"
 	"slices"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
 type Notifier interface {
-	Send(title string, event model.AttentionEvent, silent bool) (string, error)
+	Send(title, subtitle string, event model.AttentionEvent, silent bool) (string, error)
 	Remove(id string) error
 }
 
@@ -39,10 +42,13 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 		event := d.externalNotices[0]
 		d.externalNotices = d.externalNotices[1:]
 		settings := d.state.Settings.Notifications
+		language := d.state.Settings.Language
 		d.mu.Unlock()
 		if !settings.ExternalDisabled && (settings.RepeatHostAlerts || !event.TerminalHost.Orca()) &&
 			settings.Allows(event.Reason, "", time.Now()) {
-			_, _ = n.Send("外部终端 · "+event.Source, event, !settings.PlaySound())
+			language = i18n.Resolve(language)
+			title := i18n.T(language, "attention.externalTitle", "source", event.Source)
+			_, _ = sendNotification(n, language, title, event, !settings.PlaySound())
 		}
 		return true
 	}
@@ -83,28 +89,49 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 		if !allowed || session == nil {
 			return true
 		}
-		id, err := n.Send(session.Name, event, silent)
-		if err != nil || id == "" {
+		id, err := sendNotification(n, i18n.Resolve(next.Settings.Language), session.Name, event, silent)
+		if err != nil {
+			log.Printf("send system notification: %v", err)
+		}
+		fallback := err != nil || id == ""
+		if fallback && !agentNotificationFallback(event) {
 			return true
 		}
 		d.mu.Lock()
 		now := d.state.Clone()
 		latest, found := now.Attention.Latest[event.PaneID]
 		if !found || !latest.Unread || latest.Sequence != event.Sequence {
+			if fallback {
+				d.mu.Unlock()
+				return true
+			}
 			now.Attention.QueueWithdrawal(id)
 		} else {
-			latest.DeliveredID = id
+			latest.DeliveredID, latest.NotificationFallback = id, fallback
 			now.Attention.Latest[event.PaneID] = latest
 		}
-		err = d.saveAttention(now, false)
+		err = d.saveAttention(now, fallback)
 		d.mu.Unlock()
-		if err != nil {
+		if err != nil && id != "" {
 			_ = n.Remove(id)
 		}
 		return true
 	}
 	d.mu.Unlock()
 	return false
+}
+
+func sendNotification(n Notifier, language i18n.Language, title string, event model.AttentionEvent, silent bool) (string, error) {
+	event.Summary = event.SummaryFor(language)
+	return n.Send(title, event.Reason.LabelFor(language), event, silent)
+}
+
+func agentNotificationFallback(event model.AttentionEvent) bool {
+	if event.Reason != model.Done && event.Reason != model.Approval && event.Reason != model.Answer {
+		return false
+	}
+	_, known := agent.Lookup(agent.ID(event.Source))
+	return known
 }
 
 // OpenAttention resolves a notification target using the live layout. Only

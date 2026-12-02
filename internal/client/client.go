@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -29,9 +30,19 @@ type Client struct {
 	inventoryWake chan struct{}
 	inventory     map[string]ipc.AgentInventoryUpdate
 	next          atomic.Uint64
+	localized     bool
 }
 
 func Dial(ctx context.Context, profile ipc.Profile) (*Client, error) {
+	return dial(ctx, profile, false)
+}
+
+// DialWindow enables messages localized for the desktop UI.
+func DialWindow(ctx context.Context, profile ipc.Profile) (*Client, error) {
+	return dial(ctx, profile, true)
+}
+
+func dial(ctx context.Context, profile ipc.Profile, localized bool) (*Client, error) {
 	conn, err := ipc.Dial(ctx, profile)
 	if err != nil {
 		return nil, err
@@ -47,7 +58,7 @@ func Dial(ctx context.Context, profile ipc.Profile) (*Client, error) {
 		peer: ipc.NewPeer(conn), Welcome: welcome, pending: make(map[uint64]*pendingResult),
 		streams: make(map[uint64]*Stream), state: make(chan model.State, 1),
 		attention: make(chan model.Attention, 1), git: make(chan map[string]uint64, 1),
-		inventoryWake: make(chan struct{}, 1),
+		inventoryWake: make(chan struct{}, 1), localized: localized,
 	}
 	go c.read()
 	return c, nil
@@ -103,6 +114,9 @@ func (c *Client) call(ctx context.Context, id uint64, request ipc.Control, resul
 	case <-c.Done():
 		return io.ErrClosedPipe
 	case frame := <-ready.response:
+		if c.localized && frame.ErrorEnglish != "" && i18n.Current() == i18n.English {
+			frame.Error = frame.ErrorEnglish
+		}
 		if frame.Code == "stale" {
 			return fmt.Errorf("%w: %s", ErrStale, frame.Error)
 		}

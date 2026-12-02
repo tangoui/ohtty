@@ -1,6 +1,7 @@
 package window
 
 import (
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -14,14 +15,18 @@ import (
 )
 
 func (w *Window) page(c *ui.Context) {
+	w.renderedAttentionPane = ""
+	defer w.reportRenderedAttentionPane()
 	defer func() {
 		if w.pendingProblem != "" {
-			ui.Notification(c, "error", "操作错误").Description(w.pendingProblem).
+			ui.Notification(c, "error", i18n.Text("sidebar.operationError")).Description(w.pendingProblem).
 				NoPause().Key("operation-error")
 			w.pendingProblem = ""
 		}
 	}()
 	defer contextMenuBackdrop(c)
+	defer w.updateDialog(c)
+	defer w.renderAttentionToast(c)
 	w.syncTerminalPalettes(c.Theme.Dark)
 	if w.settingsOpen {
 		w.setMinimumWindowSize(minWindowWidth, minWindowHeight)
@@ -33,7 +38,7 @@ func (w *Window) page(c *ui.Context) {
 	}
 	w.prepareSessionTitles()
 	minimumContent, minimumHeight := w.workspaceMinimum()
-	sidebar := paneSplit{name: "侧栏宽度", windowSized: true, firstMin: minSidebarWidth, secondMin: minimumContent,
+	sidebar := paneSplit{name: i18n.Text("sidebar.sidebarWidth"), windowSized: true, firstMin: minSidebarWidth, secondMin: minimumContent,
 		preferred: w.sidebarPixels(), initial: initialSidebarWidth, commit: w.setSidebarWidth}
 	sidebarContent := func() { w.sidebar(c) }
 	if w.sidebarCollapsed {
@@ -44,6 +49,7 @@ func (w *Window) page(c *ui.Context) {
 	sidebar.body(c, sidebarContent, func() {
 		ui.Column(c, func() {
 			session := w.tabbar(c)
+			w.notificationPermissionHint(c)
 			title := "ohtty"
 			if session != nil {
 				name, path := w.sessionTitle(*session), homePath(w.home, w.sessionDirectory(*session))
@@ -102,8 +108,8 @@ func (w *Window) workspaceMinimum() (width, height float32) {
 }
 
 func (w *Window) closeTabsDialog(c *ui.Context) {
-	dialog := adaptiveModal(c, &w.closeTabsPrompt, "关闭标签页？", confirmWidth).OkText("关闭").CancelText("取消")
-	scrollModalBody(c, dialog, true, func() { ui.Text(c, "关闭标签页会结束其中的终端进程。") })
+	dialog := adaptiveModal(c, &w.closeTabsPrompt, i18n.Text("sidebar.confirmCloseTabs"), confirmWidth).OkText(i18n.Text("sidebar.close")).CancelText(i18n.Text("sidebar.cancel"))
+	scrollModalBody(c, dialog, true, func() { ui.Text(c, i18n.Text("sidebar.closeTabsDescription")) })
 	if dialog.Ok() {
 		w.submitCloseTabs(w.closeTabSession, w.closeTabIDs, w.closeTabFallback)
 		w.closeTabsPrompt = false
@@ -165,20 +171,20 @@ func (w *Window) workspaceEmpty(c *ui.Context) {
 	}
 	ui.Column(c, func() {
 		if w.client != nil {
-			label := "还没有会话"
+			label := i18n.Text("sidebar.noSessions")
 			if len(w.state.Sessions) > 0 {
-				label = "从侧栏打开会话"
+				label = i18n.Text("sidebar.openSessionFromSidebar")
 			}
 			ui.Text(c, label).Secondary()
-			if ui.Button(c, "新建本机会话").Primary().Clicked() {
+			if ui.Button(c, i18n.Text("sidebar.newLocalSession")).Primary().Clicked() {
 				w.openCreate()
 			}
 		} else {
-			ui.Text(c, "后台服务 "+w.connection).Secondary()
+			ui.Text(c, backgroundServiceLabel(backgroundServiceAppearance(w.connection))).Secondary()
 			if w.connectionProblem != "" {
 				ui.Text(c, w.connectionProblem).Secondary().Layout(layout.MaxW(500), layout.MinW(0))
 			}
-			if ui.Button(c, "重试连接").Small().Clicked() {
+			if ui.Button(c, i18n.Text("sidebar.retryConnection")).Small().Clicked() {
 				select {
 				case w.reconnect <- struct{}{}:
 				default:
@@ -197,9 +203,9 @@ func (w *Window) layout(c *ui.Context, s *model.Session, n *model.Node, titles m
 	}
 	ui.Key(c, n.ID, func() {
 		vertical := n.Direction == model.Down
-		name := "左右分屏"
+		name := i18n.Text("sidebar.horizontalSplit")
 		if vertical {
-			name = "上下分屏"
+			name = i18n.Text("sidebar.verticalSplit")
 		}
 		ratio := n.Ratio
 		if pending, ok := w.splitResizes[n.ID]; ok {
@@ -248,7 +254,7 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			}
 			if production && !multi && w.renamePaneID != pane.ID {
 				ui.Row(c, func() {
-					ui.Text(c, "生产").Size(11).Weight(text.Semibold).Color(c.Theme.Error.Text).
+					ui.Text(c, i18n.Text("sidebar.production")).Size(11).Weight(text.Semibold).Color(c.Theme.Error.Text).
 						Layout(layout.PadVH(2, 7))
 				}, layout.H(24), layout.PadVH(0, 10), layout.Middle(), layout.End()).Bg(header)
 			}
@@ -261,7 +267,7 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 					}
 					if w.renamePaneID == pane.ID {
 						w.paneTitleField(c, pane.ID)
-					} else if captionButton(c, title, "聚焦分屏 "+title, nil, text.Regular, titleColor) {
+					} else if captionButton(c, title, i18n.Text("sidebar.focusNamedPane", "name", title), nil, text.Regular, titleColor) {
 						w.setPane(pane.ID)
 					}
 					if appearance.visiblePaneBadge() {
@@ -269,7 +275,7 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 					}
 					ui.Row(c, func() {}, layout.Grow(1))
 					if production {
-						ui.Text(c, "生产").Size(11).Weight(text.Semibold).Color(c.Theme.Error.Text)
+						ui.Text(c, i18n.Text("sidebar.production")).Size(11).Weight(text.Semibold).Color(c.Theme.Error.Text)
 					}
 					if pane.ChatOpen || multi && terminalChatEligible(tab, &pane) && w.canHandoffChat() {
 						surface, blocked, hint, toggle := w.paneSurfaceSwitch(session, tab, &pane)
@@ -289,9 +295,9 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			}
 			if w.showLegacyPaletteNotice(pane) {
 				ui.Row(c, func() {
-					ui.Text(c, "本标签仍使用升级前的终端宿主。新开标签即可应用当前配色。").
-						Size(12).Color(c.Theme.Warning.Text)
-				}, layout.PadVH(4, 10)).Bg(c.Theme.Warning.Bg)
+					ui.Text(c, i18n.Text("sidebar.legacyTerminalPalette")).
+						Size(12).Color(c.Theme.Warning.Text).Layout(layout.Grow(1), layout.MinW(0))
+				}, layout.PadVH(4, 10), layout.MinW(0)).Bg(c.Theme.Warning.Bg)
 			}
 			destination, moved := w.paneChatDestination(pane)
 			if moved {
@@ -299,7 +305,7 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 			}
 			if moved && pane.Status != model.Running {
 				ui.Column(c, func() {
-					ui.Text(c, "可以在聊天中继续这段对话").Secondary()
+					ui.Text(c, i18n.Text("sidebar.conversationAvailableInChat")).Secondary()
 				}, layout.Fill(), layout.Center(), layout.Middle(), layout.Pad(15))
 			} else if term := w.terms[pane.ID]; term != nil && pane.Status != model.Interrupted {
 				ui.Column(c, func() {
@@ -324,8 +330,8 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 }
 
 func (w *Window) closePaneDialog(c *ui.Context) {
-	action := adaptiveModal(c, &w.closePaneOpen, "关闭分屏？", confirmWidth).OkText("关闭分屏").CancelText("取消").Danger()
-	scrollModalBody(c, action, true, func() { ui.Text(c, "关闭后，分屏中的进程会退出。") })
+	action := adaptiveModal(c, &w.closePaneOpen, i18n.Text("sidebar.confirmClosePane"), confirmWidth).OkText(i18n.Text("sidebar.closePane")).CancelText(i18n.Text("sidebar.cancel")).Danger()
+	scrollModalBody(c, action, true, func() { ui.Text(c, i18n.Text("sidebar.closePaneDescription")) })
 	if action.Ok() {
 		w.closePaneOpen = false
 		c.Invalidate()
@@ -334,7 +340,7 @@ func (w *Window) closePaneDialog(c *ui.Context) {
 }
 
 func (w *Window) paneTitleField(c *ui.Context, paneID string) {
-	field := ui.Input(c, &w.renamePaneName).A11yLabel("分屏标题").Size(ui.Small).Layout(layout.Fill(), layout.MinW(40))
+	field := ui.Input(c, &w.renamePaneName).A11yLabel(i18n.Text("sidebar.paneTitle")).Size(ui.Small).Layout(layout.Fill(), layout.MinW(40))
 	if w.renamePaneFocus {
 		field.Focus().SelectAll()
 		w.renamePaneFocus = false
@@ -389,7 +395,7 @@ func (w *Window) terminalRestartBar(c *ui.Context, pane model.Pane) {
 			label += " · " + pane.InterruptedAt.Local().Format("01/02 15:04")
 		}
 		ui.Text(c, label).Size(12.5).Secondary().Layout(layout.Grow(1), layout.MinW(0))
-		if ui.Button(c, "在原目录重新启动").Small().Disabled(w.client == nil || w.busy).Clicked() {
+		if ui.Button(c, i18n.Text("sidebar.restartInSameDirectory")).Small().Disabled(w.client == nil || w.busy).Clicked() {
 			w.restart(pane.ID)
 		}
 	}, layout.Middle(), layout.Gap(8), layout.PadVH(8, 12)).
@@ -406,20 +412,36 @@ func toolButton(c *ui.Context, glyph *icon.Icon, label string, disabled bool, ac
 	})
 }
 
-func (w *Window) serviceIndicator(c *ui.Context) {
-	status := statusAppearance{}
-	switch w.connection {
-	case "运行中":
-		status.tag = "success"
-	case "连接中", "重连中":
-		status.tag = "processing"
-	case "连接失败", "启动失败", "版本不兼容":
-		status.tag = "error"
+func backgroundServiceAppearance(connection string) statusAppearance {
+	switch connection {
+	case connectionRunning:
+		return statusAppearance{label: i18n.Text("sidebar.running"), tag: "success"}
+	case connectionConnecting:
+		return statusAppearance{label: i18n.Text("sidebar.connecting"), tag: "processing"}
+	case connectionReconnecting:
+		return statusAppearance{label: i18n.Text("sidebar.reconnecting"), tag: "processing"}
+	case connectionFailed:
+		return statusAppearance{label: i18n.Text("sidebar.connectionFailed"), tag: "error"}
+	case connectionStartupFailed:
+		return statusAppearance{label: i18n.Text("sidebar.startupFailed"), tag: "error"}
+	case connectionIncompatible:
+		return statusAppearance{label: i18n.Text("sidebar.incompatibleVersion"), tag: "error"}
+	default:
+		return statusAppearance{label: connection}
 	}
-	ui.Tooltip(c, "后台服务 "+w.connection, func() {
+}
+
+func backgroundServiceLabel(status statusAppearance) string {
+	return i18n.Text("sidebar.backgroundService", "status", status.label)
+}
+
+func (w *Window) serviceIndicator(c *ui.Context) {
+	status := backgroundServiceAppearance(w.connection)
+	label := backgroundServiceLabel(status)
+	ui.Tooltip(c, label, func() {
 		ui.Row(c, func() {
 			ui.Row(c, func() {}, layout.Size(8, 8)).A11yHidden().Radius(4).Bg(status.color(c.Theme))
 		}, layout.Size(22, 22), layout.Center()).
-			Semantics(a11y.RoleText, "后台服务 "+w.connection)
+			Semantics(a11y.RoleText, label)
 	})
 }

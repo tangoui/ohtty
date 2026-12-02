@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -18,7 +18,7 @@ func (p *FileService) downloadFiles(ctx context.Context, client fileClient, targ
 		return err
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
-		return errors.New("仅支持下载常规文件和文件夹")
+		return i18n.NewError("backend.downloadRegularOnly")
 	}
 	stat := func(name string) (os.FileInfo, error) { return os.Lstat(filepath.FromSlash(name)) }
 	localPath := filepath.ToSlash(request.LocalPath)
@@ -79,7 +79,7 @@ func (p *FileService) stageDownload(ctx context.Context, client fileClient, remo
 		for _, entry := range entries {
 			name := entry.Name()
 			if !validRemoteName(name) || !filepath.IsLocal(name) || filepath.Base(name) != name {
-				return errors.New("服务器返回了无效的目录项")
+				return i18n.NewError("backend.remoteDirectoryEntryInvalid")
 			}
 			if err := p.stageDownload(ctx, client, path.Join(remote, name), filepath.Join(local, name), entry, job); err != nil {
 				return err
@@ -112,7 +112,7 @@ func replaceLocalDirectory(staged, target string) error {
 	}
 	if err := os.Rename(staged, target); err != nil {
 		if restoreErr := os.Rename(backup, target); restoreErr != nil {
-			return fmt.Errorf("%w，原目录保留在 %s：%v", err, backup, restoreErr)
+			return i18n.WrapError(err, "backend.restoreDirectoryFailed", "error", err, "path", backup, "restore", restoreErr)
 		}
 		return err
 	}

@@ -1,8 +1,8 @@
 package agent
 
 import (
-	"errors"
 	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"path"
 	"path/filepath"
 	"slices"
@@ -18,10 +18,10 @@ type LaunchSpec struct {
 func TerminalLaunch(instance Instance, options LaunchOptions) (LaunchSpec, error) {
 	descriptor, ok := Lookup(instance.AgentID)
 	if !ok || !(filepath.IsAbs(instance.Path) || path.IsAbs(instance.Path)) || !(filepath.IsAbs(options.Directory) || path.IsAbs(options.Directory)) {
-		return LaunchSpec{}, errors.New("AI CLI 或工作目录不可用")
+		return LaunchSpec{}, i18n.NewError("backend.agentCLIOrDirUnavailable")
 	}
 	if len(options.Model) > 128 || len(options.Effort) > 32 || strings.ContainsAny(options.Model+options.Effort, "\x00\r\n") {
-		return LaunchSpec{}, errors.New("模型或推理强度无效")
+		return LaunchSpec{}, i18n.NewError("backend.agentModelEffortInvalid")
 	}
 	spec := LaunchSpec{Path: instance.Path, Directory: options.Directory, Args: []string{instance.Path}, Env: envscrub.Environ()}
 	if instance.SearchPath != "" {
@@ -51,19 +51,19 @@ func TerminalLaunch(instance Instance, options LaunchOptions) (LaunchSpec, error
 		if options.Effort != "" {
 			if descriptor.ID == "codex" {
 				if !slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh"}, options.Effort) {
-					return LaunchSpec{}, errors.New("Codex 推理强度无效")
+					return LaunchSpec{}, i18n.NewError("backend.codexEffortInvalid")
 				}
 				spec.Args = append(spec.Args, "-c", `model_reasoning_effort="`+options.Effort+`"`)
 			} else {
 				if !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, options.Effort) {
-					return LaunchSpec{}, errors.New("Claude 推理强度无效")
+					return LaunchSpec{}, i18n.NewError("backend.claudeEffortInvalid")
 				}
 				spec.Args = append(spec.Args, "--effort", options.Effort)
 			}
 		}
 	default:
 		if options.Model != "" || options.Effort != "" {
-			return LaunchSpec{}, errors.New("此终端工具使用 CLI 默认模型")
+			return LaunchSpec{}, i18n.NewError("backend.agentUsesDefaultModel")
 		}
 	}
 	return spec, nil

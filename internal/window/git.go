@@ -3,6 +3,7 @@ package window
 import (
 	"bytes"
 	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"path"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/tangoui/tango/ui/editor"
 	"github.com/tangoui/tango/ui/editor/diffview"
 	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/icon"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
@@ -58,6 +60,14 @@ type gitInspection struct {
 type gitTabSummary struct {
 	directory, branch string
 	count             int
+	detached          bool
+}
+
+func (s gitTabSummary) branchLabel() string {
+	if s.detached {
+		return i18n.Text("git.detached")
+	}
+	return s.branch
 }
 
 func (w *Window) refreshGitTabs(session *model.Session, refresh bool) {
@@ -89,9 +99,7 @@ func (w *Window) rememberGitSummary(tabID, directory string, status *ipc.GitStat
 	summary := gitTabSummary{directory: directory}
 	if status != nil {
 		summary.branch, summary.count = status.Branch, gitChangeCount(status)
-		if status.Detached {
-			summary.branch = "分离 HEAD"
-		}
+		summary.detached = status.Detached
 	}
 	w.gitSummaries[tabID] = summary
 }
@@ -312,28 +320,29 @@ func (w *Window) gitPage(c *ui.Context) {
 		label := inspectLabel(homePath(w.home, g.directory))
 		ui.Tooltip(c, label, func() {
 			ui.Text(c, label).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Ellipsis().Layout(layout.Fill(), layout.MinW(0))
-		})
+		}).Style(layout.MinW(0), layout.MaxW(300))
 		if s := g.status; s != nil && s.Repository {
 			ui.Icon(c, lucide.GitBranch).Size(16)
 			label := s.Branch
 			if s.Detached {
-				label = "分离 HEAD"
+				label = i18n.Text("git.detached")
 				if len(s.Head) >= 8 {
 					label += " · " + s.Head[:8]
 				}
 			}
-			ui.Text(c, label).Size(c.Theme.FontSizeSM).Weight(text.Medium).Ellipsis().Layout(layout.MinW(0))
+			ui.Text(c, label).Size(c.Theme.FontSizeSM).Weight(text.Medium).Ellipsis().Layout(layout.MinW(0), layout.MaxW(180))
 			if s.Upstream != "" {
-				ui.Text(c, fmt.Sprintf("%s  ↑%d ↓%d", s.Upstream, s.Ahead, s.Behind)).Size(c.Theme.FontSizeSM).Secondary().Ellipsis()
+				ui.Text(c, fmt.Sprintf("%s  ↑%d ↓%d", s.Upstream, s.Ahead, s.Behind)).Size(c.Theme.FontSizeSM).Secondary().
+					Ellipsis().Layout(layout.MinW(0), layout.MaxW(160))
 			}
-			layoutLabel := "统一"
+			layoutLabel := "unified"
 			if g.parallel {
-				layoutLabel = "并排"
+				layoutLabel = "side-by-side"
 			}
-			if ui.Segmented(c, &layoutLabel, []ui.Option{{Value: "统一", Label: "统一"}, {Value: "并排", Label: "并排"}}).Size(ui.Small).A11yLabel("差异布局").Changed() {
-				g.parallel = layoutLabel == "并排"
+			if ui.Segmented(c, &layoutLabel, []ui.Option{{Value: "unified", Label: i18n.Text("git.unified")}, {Value: "side-by-side", Label: i18n.Text("git.sideBySide")}}).Size(ui.Small).A11yLabel(i18n.Text("git.diffLayout")).Changed() {
+				g.parallel = layoutLabel == "side-by-side"
 			}
-			if ui.Checkbox(c, "忽略空白", &g.ignoreWhitespace).Changed() {
+			if ui.Checkbox(c, i18n.Text("git.ignoreWhitespace"), &g.ignoreWhitespace).Changed() {
 				g.closeDiff()
 				w.inspection.cancelCalls("git:all:")
 				g.closeAllDiffs()
@@ -343,18 +352,18 @@ func (w *Window) gitPage(c *ui.Context) {
 			}
 		}
 		w.worktreeMenu(c)
-		toolButton(c, lucide.RefreshCw, "刷新 Git", false, func() { w.refreshGit(true) })
-	}, layout.PadVH(4, 10), layout.Gap(8), layout.Middle()).Bg(c.Theme.BgContainer)
+		toolButton(c, lucide.RefreshCw, i18n.Text("git.refresh"), false, func() { w.refreshGit(true) })
+	}, layout.PadVH(4, 10), layout.Gap(8), layout.Middle(), layout.Shrink(0)).Bg(c.Theme.BgContainer)
 	switch {
 	case g.statusError != "":
 		gitEmpty(c, g.statusError)
 	case g.status == nil:
-		gitEmpty(c, "正在读取 Git 状态…")
+		gitEmpty(c, i18n.Text("git.loadingStatus"))
 	case !g.status.Repository:
 		if w.client != nil && w.client.Welcome.Capabilities&ipc.GitDiscoveryV1 != 0 {
 			w.gitDiscoveryPanel(c)
 		} else {
-			gitEmpty(c, "该目录不在 Git 工作树内")
+			gitEmpty(c, i18n.Text("git.outsideRepo"))
 		}
 	default:
 		if g.allChanges {
@@ -383,10 +392,10 @@ func (g *gitInspection) changeRows() []gitListRow {
 		return nil
 	}
 	type changeGroup struct {
-		title string
-		rows  []gitListRow
+		key  string
+		rows []gitListRow
 	}
-	groups := []changeGroup{{title: "工作区改动"}, {title: "已暂存"}, {title: "未跟踪"}, {title: "冲突"}}
+	groups := []changeGroup{{key: "git.workingTreeChanges"}, {key: "git.staged"}, {key: "git.untracked"}, {key: "git.conflicts"}}
 	for _, change := range g.status.Changes {
 		if change.Index == "U" || change.Worktree == "U" {
 			groups[3].rows = append(groups[3].rows, makeGitFileRow(change, "U", ipc.WorktreeDiff, ""))
@@ -408,8 +417,8 @@ func (g *gitInspection) changeRows() []gitListRow {
 		if len(group.rows) == 0 {
 			continue
 		}
-		rows = append(rows, gitListRow{title: fmt.Sprintf("%s · %d", group.title, len(group.rows)), group: group.title})
-		if !g.groups[group.title] {
+		rows = append(rows, gitListRow{title: fmt.Sprintf("%s · %d", i18n.Text(group.key), len(group.rows)), group: group.key})
+		if !g.groups[group.key] {
 			rows = append(rows, group.rows...)
 		}
 	}
@@ -421,23 +430,23 @@ func (g *gitInspection) rows(selected gitSelection) []gitListRow {
 	if len(g.historyPath) == 0 {
 		rows = g.changeRows()
 	}
-	title := "提交历史"
+	group := "git.commitHistory"
 	if len(g.historyPath) != 0 {
-		title = "文件历史"
+		group = "git.fileHistory"
 	}
-	rows = append(rows, gitListRow{title: title, group: title})
-	if g.groups[title] {
+	rows = append(rows, gitListRow{title: i18n.Text(group), group: group})
+	if g.groups[group] {
 		return rows
 	}
 	if g.logError != "" {
 		rows = append(rows, gitListRow{detail: g.logError})
 	} else if len(g.commits) == 0 {
-		rows = append(rows, gitListRow{detail: "无提交"})
+		rows = append(rows, gitListRow{detail: i18n.Text("git.noCommits")})
 	}
 	for _, commit := range g.commits {
 		label := commit.Subject
 		if label == "" {
-			label = "无提交说明"
+			label = i18n.Text("git.noCommitMessage")
 		}
 		rows = append(rows, gitListRow{title: label, detail: commit.ID[:min(8, len(commit.ID))], author: commit.Author, at: commit.UnixTime, commit: true,
 			selection: gitSelection{Kind: ipc.CommitDiff, Commit: commit.ID}})
@@ -470,21 +479,6 @@ func makeGitFileRow(change ipc.GitChange, code string, kind ipc.DiffKind, commit
 		selection: gitSelection{Kind: kind, Path: change.Path, Previous: previous, Commit: commit}}
 }
 
-func relativeGitTime(now time.Time, unix int64) string {
-	at := time.Unix(unix, 0)
-	age := now.Sub(at)
-	switch {
-	case age < time.Minute:
-		return "刚刚"
-	case age < time.Hour:
-		return fmt.Sprintf("%d 分钟前", int(age.Minutes()))
-	case age < 24*time.Hour:
-		return fmt.Sprintf("%d 小时前", int(age.Hours()))
-	default:
-		return fmt.Sprintf("%d 天前", int(age.Hours()/24))
-	}
-}
-
 func gitStatusColor(th *theme.Theme, code string) theme.Color {
 	switch code {
 	case "A", "?":
@@ -504,13 +498,13 @@ func (w *Window) gitList(c *ui.Context) {
 	rows := g.rows(pref.Git)
 	ui.Column(c, func() {
 		if len(g.historyPath) != 0 {
-			ui.Text(c, inspectLabel(string(g.historyPath))).Secondary().Ellipsis()
-			if ui.Button(c, "返回仓库改动").Small().Text().Clicked() {
+			ui.Text(c, inspectLabel(string(g.historyPath))).Secondary().Ellipsis().Layout(layout.Shrink(0))
+			if ui.Button(c, i18n.Text("git.returnChanges")).Small().Text().Layout(layout.Shrink(0)).Clicked() {
 				g.historyPath, g.commits, g.historyMore = nil, nil, false
 				w.selectGit(gitSelection{})
 				w.loadGitHistory(false)
 			}
-		} else if ui.Button(c, "全部改动").Icon(lucide.Files).Small().Text().Disabled(g.count == 0).Clicked() {
+		} else if ui.Button(c, i18n.Text("git.allChanges")).Icon(lucide.Files).Small().Text().Layout(layout.Shrink(0)).Disabled(g.count == 0).Clicked() {
 			g.allChanges = true
 		}
 		var scrollTo = -1
@@ -545,19 +539,18 @@ func (w *Window) gitList(c *ui.Context) {
 				}
 				b.Semantics(a11y.RoleButton, label)
 				b.Body(func() {
-					caption := func() { ui.Text(c, row.title).NoWrap().Ellipsis().Layout(layout.MinW(0), layout.Grow(1)) }
 					if row.commit {
 						tip := row.title + " · " + row.author + " · " + time.Unix(row.at, 0).Local().Format("2006-01-02 15:04") + " · " + row.selection.Commit
-						ui.Tooltip(c, tip, caption)
+						ui.Tooltip(c, tip, func() {
+							ui.Text(c, row.title).NoWrap().Ellipsis().Layout(layout.MinW(0))
+						}).Style(layout.Grow(1), layout.MinW(0))
 					} else {
-						caption()
+						ui.Text(c, row.title).NoWrap().Ellipsis().Layout(layout.MinW(0), layout.Grow(1))
 					}
-					detail := row.detail
 					if row.commit {
-						detail = row.author + " · " + relativeGitTime(c.Now(), row.at) + " · " + row.detail
-					}
-					if detail != "" {
-						ui.Text(c, detail).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0), layout.MaxW(165))
+						ui.Text(c, row.detail).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Layout(layout.Shrink(0))
+					} else if row.detail != "" {
+						ui.Text(c, row.detail).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0), layout.MaxW(88))
 					}
 					if row.selection.Commit != "" && !row.commit {
 						gitLineCounts(c, row.added, row.removed)
@@ -606,15 +599,23 @@ func (w *Window) gitList(c *ui.Context) {
 						w.selectGit(row.selection)
 					}
 				}
-			}, layout.Fill(), layout.MinW(0), layout.Middle())
-		}, layout.Fill(), layout.MinH(0)).A11yLabel("Git 文件和提交")
+			}, layout.Fill(), layout.H(32), layout.MinW(0), layout.Middle(),
+				layout.PadSE(0, gitCommitFileInset(row), 8)).Clip()
+		}, layout.Fill(), layout.MinH(0)).A11yLabel(i18n.Text("git.filesAndCommits"))
 		if scrollTo >= 0 {
 			vlist.ScrollToIndex(scrollTo)
 		}
-		if g.historyMore && ui.Button(c, "加载更多提交").Small().Text().Disabled(w.inspection.requests["git:log"] != nil).Clicked() {
+		if g.historyMore && ui.Button(c, i18n.Text("git.moreCommits")).Small().Text().Layout(layout.Shrink(0)).Disabled(w.inspection.requests["git:log"] != nil).Clicked() {
 			w.loadGitHistory(true)
 		}
 	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(8)).Bg(c.Theme.BgContainer)
+}
+
+func gitCommitFileInset(row gitListRow) float32 {
+	if row.selection.Commit != "" && !row.commit {
+		return 10
+	}
+	return 0
 }
 
 func gitRowKey(sel gitSelection) string {
@@ -622,8 +623,14 @@ func gitRowKey(sel gitSelection) string {
 }
 
 func gitLineCounts(c *ui.Context, added, removed int) {
-	ui.Text(c, fmt.Sprintf("+%d", added)).Color(c.Theme.Success.Text).Size(c.Theme.FontSizeSM).NoWrap()
-	ui.Text(c, fmt.Sprintf("−%d", removed)).Color(c.Theme.Error.Text).Size(c.Theme.FontSizeSM).NoWrap()
+	gitLineCountColumns(c, added, removed, 0)
+}
+
+func gitLineCountColumns(c *ui.Context, added, removed int, width float32) {
+	ui.Text(c, fmt.Sprintf("+%d", added)).Color(c.Theme.Success.Text).Size(c.Theme.FontSizeSM).NoWrap().
+		Align(ui.AlignEnd).Layout(layout.MinW(width), layout.Shrink(0))
+	ui.Text(c, fmt.Sprintf("−%d", removed)).Color(c.Theme.Error.Text).Size(c.Theme.FontSizeSM).NoWrap().
+		Align(ui.AlignEnd).Layout(layout.MinW(width), layout.Shrink(0))
 }
 
 func (w *Window) gitDiff(c *ui.Context) {
@@ -634,11 +641,11 @@ func (w *Window) gitDiff(c *ui.Context) {
 		case g.diffError != "":
 			inspectionEmpty(c, g.diffError)
 		case g.diff == nil && w.inspection.requests["git:diff"] != nil:
-			inspectionEmpty(c, "正在读取差异…")
+			inspectionEmpty(c, i18n.Text("git.loadingDiff"))
 		case g.diff == nil && sel.Commit != "":
 			w.gitCommitDetail(c)
 		case g.diff == nil:
-			inspectionEmpty(c, "选择文件查看差异")
+			inspectionEmpty(c, i18n.Text("git.selectFile"))
 		default:
 			w.showGitDiff(c, sel, g)
 		}
@@ -653,13 +660,13 @@ func (w *Window) showGitDiff(c *ui.Context, sel gitSelection, g *gitInspection) 
 		gitLineCounts(c, data.Added, data.Removed)
 	}, layout.H(24), layout.Shrink(0), layout.Middle(), layout.Gap(8))
 	if data.Truncated {
-		ui.Text(c, "差异超出预览上限，已截断").Size(c.Theme.FontSizeSM).Secondary()
+		ui.Text(c, i18n.Text("git.diffTruncated")).Size(c.Theme.FontSizeSM).Secondary()
 	}
 	if data.Binary {
-		ui.Text(c, "二进制差异").Size(c.Theme.FontSizeSM).Secondary()
+		ui.Text(c, i18n.Text("git.binaryDiff")).Size(c.Theme.FontSizeSM).Secondary()
 	}
 	if len(data.Patch) == 0 && (bytes.Equal(data.Before, data.After) || w.inspection.git.ignoreWhitespace) {
-		inspectionEmpty(c, "无文本差异")
+		inspectionEmpty(c, i18n.Text("git.noTextDiff"))
 		return
 	}
 	th := inspectionEditorTheme(c)
@@ -691,6 +698,8 @@ func (w *Window) showGitDiff(c *ui.Context, sel gitSelection, g *gitInspection) 
 			g.inline.Options.RenderOverviewRuler = false
 			g.inline.Original.Options.OverviewRulerLanes = 0
 			g.inline.Modified.Options.OverviewRulerLanes = 0
+			g.inline.Original.Options.LineNumbersMinChars = 3
+			g.inline.Modified.Options.LineNumbersMinChars = 3
 			g.inline.Options.HideUnchangedRegions.Enabled = true
 			g.inline.Options.RenderMarginRevertIcon = false
 			g.inline.Modified.Options.ReadOnly = true
@@ -712,15 +721,15 @@ func (w *Window) showGitDiff(c *ui.Context, sel gitSelection, g *gitInspection) 
 	}
 	if addition && w.inspection.git.parallel {
 		ui.Row(c, func() {
-			ui.Column(c, func() { ui.Text(c, "原文件为空").Secondary() }, layout.W(0), layout.Grow(1), layout.MinW(0), layout.Pad(8)).Bg(c.Theme.BgLayout)
-			editor.View(c, g.patch).ReadOnly(true).Layout(layout.W(0), layout.Grow(1), layout.MinW(0), layout.MinH(0)).Box().Semantics(a11y.RoleTextbox, "新增内容")
+			ui.Column(c, func() { ui.Text(c, i18n.Text("git.originalEmpty")).Secondary() }, layout.W(0), layout.Grow(1), layout.MinW(0), layout.Pad(8)).Bg(c.Theme.BgLayout)
+			editor.View(c, g.patch).ReadOnly(true).Layout(layout.W(0), layout.Grow(1), layout.MinW(0), layout.MinH(0)).Box().Semantics(a11y.RoleTextbox, i18n.Text("git.addedContent"))
 		}, layout.Fill(), layout.MinH(0), layout.Gap(1))
 	} else if usePatch {
 		editor.View(c, g.patch).ReadOnly(true).Layout(layout.Fill(), layout.MinH(0)).
-			Box().Semantics(a11y.RoleTextbox, "Git 差异").A11yState(a11y.ReadOnly)
+			Box().Semantics(a11y.RoleTextbox, i18n.Text("git.diff")).A11yState(a11y.ReadOnly)
 	} else {
 		ui.Row(c, func() {
-			box := diffview.View(c, g.inline).Labels("原始", "修改后").Layout(layout.Fill(), layout.MinW(0), layout.MinH(0)).Box().Semantics(a11y.RoleGroup, "Git 差异")
+			box := diffview.View(c, g.inline).Labels(i18n.Text("git.original"), i18n.Text("git.modified")).Layout(layout.Fill(), layout.MinW(0), layout.MinH(0)).Box().Semantics(a11y.RoleGroup, i18n.Text("git.diff"))
 			if _, ready := g.inline.Result(); ready {
 				box.A11yState(a11y.ReadOnly)
 			} else {
@@ -756,17 +765,38 @@ func (w *Window) gitDiffOverview(c *ui.Context, g *gitInspection) {
 
 func (g *gitInspection) hunkBar(c *ui.Context) {
 	ui.Row(c, func() {
-		if ui.Button(c, "‹").Small().A11yLabel("上一处差异").Disabled(g.hunkIndex == 0).Clicked() {
+		if ui.Button(c, "").Icon(lucide.ChevronLeft).Small().Text().A11yLabel(i18n.Text("git.previousDiff")).
+			Layout(layout.Size(26, 26), layout.Shrink(0)).Disabled(g.hunkIndex == 0).Clicked() {
 			g.moveHunk(-1)
 		}
 		label := inspectLabel(strings.TrimSpace(g.hunks[g.hunkIndex].title))
-		if ui.Button(c, label).Small().Text().Layout(layout.Grow(1), layout.MinW(0)).Clicked() {
+		if gitTextButton(c, label, nil) {
 			g.moveHunk(0)
 		}
-		if ui.Button(c, "›").Small().A11yLabel("下一处差异").Disabled(g.hunkIndex == len(g.hunks)-1).Clicked() {
+		if ui.Button(c, "").Icon(lucide.ChevronRight).Small().Text().A11yLabel(i18n.Text("git.nextDiff")).
+			Layout(layout.Size(26, 26), layout.Shrink(0)).Disabled(g.hunkIndex == len(g.hunks)-1).Clicked() {
 			g.moveHunk(1)
 		}
-	}, layout.H(30), layout.Shrink(0), layout.Middle(), layout.Gap(4), layout.MinW(0)).Bg(c.Theme.BgLayout)
+	}, layout.H(32), layout.Shrink(0), layout.Middle(), layout.Gap(4), layout.PadVH(0, 3), layout.MinW(0)).
+		Bg(c.Theme.BgLayout).Radius(c.Theme.RadiusSM)
+}
+
+func gitTextButton(c *ui.Context, label string, glyph *icon.Icon) bool {
+	button := ui.Row(c, func() {
+		if glyph != nil {
+			ui.Icon(c, glyph).Size(14)
+		}
+		ui.Text(c, label).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+	}, layout.Grow(1), layout.MinW(0), layout.H(28), layout.Middle(), layout.PadVH(0, 6), layout.Gap(6)).
+		Clip().Radius(c.Theme.RadiusSM).Semantics(a11y.RoleButton, label)
+	action := button.Focusable(input.CursorPointer)
+	if action.Hovered {
+		button.Bg(c.Theme.ItemHoverBg)
+	}
+	if action.FocusVisible {
+		button.Border(1, c.Theme.FocusRing)
+	}
+	return action.Clicked
 }
 
 func (g *gitInspection) moveHunk(delta int) {

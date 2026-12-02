@@ -2,9 +2,9 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -18,7 +18,7 @@ func (d *Daemon) forkChat(request ipc.Control) ipc.Result {
 	valid := target.SessionID == request.SessionID && target.TabID != ""
 	d.mu.Unlock()
 	if !known || !valid || conversation.Owner.Generation != request.Chat.Generation || conversation.PendingHandoff.ID != "" {
-		return fail(errors.New("对话状态已变化"))
+		return fail(i18n.NewError("backend.chatStateChanged"))
 	}
 	key := conversation.Key
 	key.NativeID = ""
@@ -33,7 +33,7 @@ func (d *Daemon) forkChat(request ipc.Control) ipc.Result {
 			return fail(codexOperationError(err))
 		}
 		if result.ChatHost == nil || !validAgentID(result.ChatHost.NativeID) || result.ChatHost.NativeID == conversation.Key.NativeID {
-			return fail(errors.New("厂商没有返回有效的派生会话"))
+			return fail(i18n.NewError("backend.forkResultInvalid"))
 		}
 		key.NativeID = result.ChatHost.NativeID
 	}

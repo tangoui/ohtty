@@ -80,6 +80,10 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
+	home := filepath.Join(root, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
 	binary := filepath.Join(root, "ohtty")
 	if output, err := exec.Command("go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("fixture build: %v %s", err, output)
@@ -88,19 +92,11 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 	launch := func() (*exec.Cmd, *client.Client, <-chan struct{}) {
 		t.Helper()
 		cmd := exec.Command(binary, "daemon", "--data-dir", root)
+		cmd.Env = append(os.Environ(), "HOME="+home, "ZDOTDIR="+home)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		stopped := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(stopped) }()
-		t.Cleanup(func() {
-			select {
-			case <-stopped:
-			default:
-				_ = cmd.Process.Kill()
-				<-stopped
-			}
-		})
+		stopped := reapFixtureDaemon(t, cmd, profile)
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
 		for ctx.Err() == nil {
@@ -149,13 +145,6 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		t.Fatal("connection probe persisted the unknown key")
 	}
 	created := call(ipc.Control{Op: "createSSHTab", Name: name})
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		var fixture ipc.Control
-		fixture.Op = "shutdownAll"
-		_ = remote.Call(ctx, fixture, nil)
-	}()
 	waitStage := func(stage string) model.SSHStatus {
 		t.Helper()
 		for deadline := time.Now().Add(9 * time.Second); time.Now().Before(deadline); {
@@ -335,7 +324,10 @@ func verifySSHPicker(t *testing.T, root string, host model.SSHHost, call func(ip
 	host.Name, host.Production = "Staging fixture", true
 	call(ipc.Control{Op: "saveSSHHost", SSHHost: host})
 	for _, appearance := range []string{"light", "dark"} {
-		app := automation.Launch(t, repositoryRoot, "--data-dir", root, "--session", workspace.SessionID, "--appearance", appearance)
+		app := automation.LaunchOptions(t, repositoryRoot, automation.Options{
+			Args: []string{"--data-dir", root, "--session", workspace.SessionID, "--appearance", appearance},
+			Env:  []string{"HOME=" + filepath.Join(root, "home")},
+		})
 		win := ohttyWindow(app)
 		open := func() {
 			win.Find(a11y.RoleButton, "新建标签页选项").Click()

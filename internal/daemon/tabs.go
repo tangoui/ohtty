@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -25,7 +26,7 @@ func sessionOwningPane(state *model.State, launchSession, pane string) *model.Se
 func transferTabs(state *model.State, req ipc.Control) (ipc.Result, error) {
 	source, target := state.Session(req.SessionID), state.Session(req.NodeID)
 	if source == nil || target == nil || source == target {
-		return ipc.Result{}, errors.New("找不到要移动标签的会话")
+		return ipc.Result{}, i18n.NewError("backend.moveTabSessionMissing")
 	}
 	ids := req.IDs
 	if len(ids) == 0 {
@@ -37,7 +38,7 @@ func transferTabs(state *model.State, req ipc.Control) (ipc.Result, error) {
 	for _, id := range ids {
 		tab := source.Tab(id)
 		if tab == nil {
-			return ipc.Result{}, errors.New("标签页已关闭")
+			return ipc.Result{}, i18n.NewError("backend.tabClosed")
 		}
 		conversations := []string{tab.ConversationID}
 		for _, pane := range tab.Panes {
@@ -45,7 +46,7 @@ func transferTabs(state *model.State, req ipc.Control) (ipc.Result, error) {
 		}
 		for _, id := range conversations {
 			if handoff := state.Conversations[id].PendingHandoff; handoff.ID != "" && handoff.Problem == "" {
-				return ipc.Result{}, errors.New("请等待对话形态切换完成")
+				return ipc.Result{}, i18n.NewError("backend.chatSwitchInProgress")
 			}
 		}
 		// Keep the identity already exported to the process and PTY host.
@@ -84,10 +85,10 @@ func moveTabAttention(state *model.State, id, session string) {
 func (d *Daemon) duplicateTab(session *model.Session, original *model.Tab, palette *ipc.TerminalPalette) (model.Tab, []*terminal, error) {
 	tab := model.Tab{ID: rand.Text(), Name: original.Name, Kind: original.Kind, Directory: original.Directory, HostID: original.HostID}
 	if original.Kind == model.SSHTab {
-		return model.Tab{}, nil, errors.New("通过连接 SSH 主机打开新标签")
+		return model.Tab{}, nil, i18n.NewError("backend.newTabNeedsSSHHost")
 	}
 	if original.Kind == model.ChatTab {
-		return model.Tab{}, nil, errors.New("请从聊天派生新对话")
+		return model.Tab{}, nil, i18n.NewError("backend.newChatNeedsFork")
 	}
 	if !original.IsTerminal() {
 		return tab, nil, nil

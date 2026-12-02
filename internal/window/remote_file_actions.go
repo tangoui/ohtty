@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -14,7 +15,8 @@ import (
 type remoteFileAction struct {
 	open                   bool
 	kind, name, value, job string
-	err, initialValue      string
+	err, messageKey        string
+	initialValue           string
 	dismiss                draftDismiss
 }
 
@@ -45,11 +47,12 @@ func (w *Window) beginRemoteFileAction(kind string, entry ipc.DirectoryEntry) {
 	if kind == "chmod" && w.fileProtocol() != model.SFTP {
 		draft := &w.inspection.remoteFiles.action
 		draft.value, draft.initialValue = "", ""
-		draft.err = "正在读取权限…"
+		draft.messageKey = "remote.readingPermissions"
 		w.requestInspection("sftp:permissions", ipc.Control{Op: "remoteFileChange", Name: "permissions", RemoteTool: ipc.RemoteTool{Path: entry.Name}}, func(reply inspectionReply) {
 			if !draft.open || draft.kind != "chmod" || draft.name != name {
 				return
 			}
+			draft.messageKey = ""
 			if reply.err != nil {
 				draft.err = reply.err.Error()
 				return
@@ -68,22 +71,27 @@ func (w *Window) remoteFileActionModal(c *ui.Context) {
 	if !a.open {
 		return
 	}
-	title := map[string]string{"mkdir": "新建文件夹", "rename": "重命名", "chmod": "文件权限", "delete": "删除远程文件？", "overwrite": "覆盖同名项？"}[a.kind]
-	dialog := adaptiveModal(c, &a.open, title, confirmWidth).OkText("确认").CancelText("取消")
+	titleKey := map[string]string{"mkdir": "remote.newFolder", "rename": "sidebar.rename", "chmod": "remote.filePermissions", "delete": "remote.confirmRemoteDelete", "overwrite": "remote.confirmOverwrite"}[a.kind]
+	title := i18n.Text(titleKey)
+	dialog := adaptiveModal(c, &a.open, title, confirmWidth).OkText(i18n.Text("remote.confirm")).CancelText(i18n.Text("sidebar.cancel"))
 	if a.kind == "delete" || a.kind == "overwrite" {
 		dialog.Danger()
 	}
 	scrollModalBody(c, dialog, true, func() {
 		switch a.kind {
 		case "delete":
-			ui.Text(c, fmt.Sprintf("删除「%s」？文件夹及其内容将一并删除。", inspectLabel(a.name)))
+			ui.Text(c, i18n.Text("remote.remoteDeleteDescription", "name", inspectLabel(a.name)))
 		case "overwrite":
-			ui.Text(c, fmt.Sprintf("覆盖「%s」？已有内容将被替换。", inspectLabel(a.name)))
+			ui.Text(c, i18n.Text("remote.overwriteDescription", "name", inspectLabel(a.name)))
 		default:
 			ui.Input(c, &a.value).A11yLabel(title).Placeholder(title).Layout(layout.Fill()).Changed()
 		}
-		if a.err != "" {
-			ui.Text(c, a.err).Color(c.Theme.Error.Text)
+		message := a.err
+		if a.messageKey != "" {
+			message = i18n.Text(a.messageKey)
+		}
+		if message != "" {
+			ui.Text(c, message).Color(c.Theme.Error.Text)
 		}
 	})
 	a.dismiss.finish(c, &a.open, dialog.Cancelled(), a.value != a.initialValue)
@@ -100,7 +108,7 @@ func (w *Window) remoteFileActionModal(c *ui.Context) {
 	case "mkdir", "rename":
 		name := strings.TrimSpace(a.value)
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00\r\n") {
-			a.open, a.err = true, "请输入有效的名称"
+			a.open, a.messageKey = true, "remote.invalidName"
 			return
 		}
 		if a.kind == "mkdir" {
@@ -111,7 +119,7 @@ func (w *Window) remoteFileActionModal(c *ui.Context) {
 	case "chmod":
 		mode, err := strconv.ParseUint(strings.TrimSpace(a.value), 8, 9)
 		if err != nil {
-			a.open, a.err = true, "请输入八进制权限，例如 0644"
+			a.open, a.messageKey = true, "remote.invalidPermissions"
 			return
 		}
 		req.Permissions = uint32(mode)

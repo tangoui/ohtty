@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
@@ -25,19 +26,22 @@ import (
 )
 
 type remoteFileView struct {
-	directory  *ipc.Directory
-	viewer     fileInspection
-	path       string
-	transfer   []ipc.FileTransfer
-	status     ipc.SFTPStatus
-	nextPoll   time.Time
-	err        string
-	sort       string
-	descending bool
-	selected   map[string]bool
-	anchor     string
-	queueOpen  bool
-	action     remoteFileAction
+	directory *ipc.Directory
+	viewer    fileInspection
+	path      string
+	transfer  []ipc.FileTransfer
+	status    ipc.SFTPStatus
+	nextPoll  time.Time
+	err       string
+	// needsTerminal is set when the daemon reports that the host has no
+	// connected SSH terminal to tunnel SFTP through.
+	needsTerminal bool
+	sort          string
+	descending    bool
+	selected      map[string]bool
+	anchor        string
+	queueOpen     bool
+	action        remoteFileAction
 }
 
 func sortedSFTPEntries(directory *ipc.Directory, showHidden bool, column string, descending bool) []ipc.DirectoryEntry {
@@ -95,10 +99,12 @@ func (w *Window) loadSFTP() {
 		files := &w.inspection.remoteFiles
 		if reply.err != nil {
 			files.err = reply.err.Error()
+			files.needsTerminal = sshTerminalRequired(reply.err)
 			files.status.Ready = false
 			return
 		}
 		files.err = ""
+		files.needsTerminal = false
 		files.directory = reply.data.Directory
 		files.status.Ready = true
 		if reply.data.SFTP != nil {
@@ -197,6 +203,7 @@ func (w *Window) sftpTransfer(op, id string, request ipc.RemoteTool) {
 		if reply.err != nil {
 			files.err = reply.err.Error()
 			if op == "remoteTransferList" {
+				files.needsTerminal = sshTerminalRequired(reply.err)
 				files.status.Ready = false
 			}
 			return
@@ -210,6 +217,12 @@ func (w *Window) sftpTransfer(op, id string, request ipc.RemoteTool) {
 			if w.fileProtocol() == model.SFTP {
 				files.status.Ready = reply.data.SFTP.Ready
 			}
+		}
+		if files.needsTerminal && (files.status.Ready || w.fileProtocol() != model.SFTP) {
+			// The host's SSH terminal came up: leave the connect prompt and load the directory.
+			files.needsTerminal = false
+			files.err = ""
+			w.loadSFTP()
 		}
 		if w.sftpTransfers == nil {
 			w.sftpTransfers = make(map[string]int)
@@ -254,9 +267,9 @@ func (w *Window) selectSFTPUpload(folders bool) {
 	tab := w.view.tab
 	directory := w.inspection.directory
 	w.manager.app.Post(func() {
-		title := "选择上传文件"
+		title := i18n.Text("remote.chooseUploadFiles")
 		if folders {
-			title = "选择上传文件夹"
+			title = i18n.Text("remote.chooseUploadFolders")
 		}
 		local, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: title, Multiple: true, PickFolders: folders})
 		if err == nil && w.view.tab == tab && w.inspection.directory == directory {
@@ -283,7 +296,7 @@ func (w *Window) downloadSFTP(names []string, choose bool) {
 			return len(names) == 1 && entry.Dir && string(entry.Name) == names[0]
 		})
 		if choose && len(names) == 1 && !isFolder {
-			local, err := dialog.Save(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: "保存远程文件", Filename: filepath.Base(names[0])})
+			local, err := dialog.Save(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: i18n.Text("remote.saveRemoteFile"), Filename: filepath.Base(names[0])})
 			if err == nil {
 				start(names[0], local)
 			}
@@ -296,7 +309,7 @@ func (w *Window) downloadSFTP(names []string, choose bool) {
 		}
 		target := filepath.Join(home, "Downloads")
 		if choose {
-			roots, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: "选择下载文件夹", PickFolders: true, CanCreateDirs: true})
+			roots, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: i18n.Text("remote.chooseDownloadFolder"), PickFolders: true, CanCreateDirs: true})
 			if err != nil || len(roots) == 0 {
 				return
 			}
@@ -327,8 +340,13 @@ func (w *Window) remoteFilesPage(c *ui.Context) {
 	if w.fileProtocol() == model.FTP {
 		ftpPlaintextWarning(c)
 	}
+	if files.needsTerminal && !files.status.Ready {
+		w.sftpConnectPrompt(c)
+		w.remoteFileActionModal(c)
+		return
+	}
 	if files.err != "" {
-		ui.Text(c, files.err).Secondary().Layout(layout.PadVH(3, 10))
+		sftpErrorNotice(c, files.err)
 	}
 	browser := func() {
 		w.inspectionSplit(c, func() { w.sftpTable(c, rows) }, func() {
@@ -338,15 +356,15 @@ func (w *Window) remoteFilesPage(c *ui.Context) {
 				} else if files.viewer.preview != nil {
 					filePreviewContent(c, &files.viewer, files.path)
 				} else if w.inspection.requests["sftp:read"] != nil {
-					inspectionEmpty(c, "正在读取文件…")
+					inspectionPlaceholder(c, lucide.LoaderCircle, i18n.Text("remote.readingFile"))
 				} else {
-					inspectionEmpty(c, "选择文件以预览")
+					inspectionPlaceholder(c, lucide.Eye, i18n.Text("remote.selectFileToPreview"))
 				}
 			}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer)
 		})
 	}
 	if files.queueOpen {
-		split := paneSplit{name: "传输队列高度", vertical: true, visible: true, fromEnd: true,
+		split := paneSplit{name: i18n.Text("remote.queueHeight"), vertical: true, visible: true, fromEnd: true,
 			firstMin: 120, secondMin: 80, initial: 212, preferred: w.pageSplit("transferQueue"),
 			commit: func(value float32) { w.setPageSplit("transferQueue", value) }}
 		split.body(c, browser, func() { w.sftpQueue(c) })
@@ -362,7 +380,7 @@ func (w *Window) sftpToolbar(c *ui.Context, selected []string) {
 	directory := w.inspection.directory
 	pref := w.inspectionPreference()
 	ui.Row(c, func() {
-		toolButton(c, lucide.ArrowUp, "上一级", directory == "/" || !files.status.Polished, func() { w.sftpNavigate("remoteFileNavigate", "", 1) })
+		toolButton(c, lucide.ArrowUp, i18n.Text("remote.parentDirectory"), directory == "/" || !files.status.Polished, func() { w.sftpNavigate("remoteFileNavigate", "", 1) })
 		ui.Row(c, func() {
 			parts := strings.FieldsFunc(directory, func(r rune) bool { return r == '/' })
 			if ui.Button(c, "/").Small().Text().Disabled(len(parts) == 0 || !files.status.Polished).Clicked() {
@@ -375,20 +393,20 @@ func (w *Window) sftpToolbar(c *ui.Context, selected []string) {
 				}
 			}
 		}, layout.Grow(1), layout.MinW(0), layout.Middle()).Clip()
-		toolButton(c, lucide.Copy, "复制完整路径", w.manager == nil, func() { w.fileActionError(clipboard.WriteText(w.manager.app, directory)) })
-		toolButton(c, lucide.RefreshCw, "刷新远程目录", false, w.loadSFTP)
-		toolButton(c, lucide.FolderPlus, "新建文件夹", !files.status.Ready, func() { w.beginRemoteFileAction("mkdir", ipc.DirectoryEntry{}) })
-		if fileToolbarSwitch(c, "隐藏文件", &pref.ShowHidden) {
+		toolButton(c, lucide.Copy, i18n.Text("remote.copyFullPath"), w.manager == nil, func() { w.fileActionError(clipboard.WriteText(w.manager.app, directory)) })
+		toolButton(c, lucide.RefreshCw, i18n.Text("remote.refreshRemoteDirectory"), false, w.loadSFTP)
+		toolButton(c, lucide.FolderPlus, i18n.Text("remote.newFolder"), !files.status.Ready, func() { w.beginRemoteFileAction("mkdir", ipc.DirectoryEntry{}) })
+		if fileToolbarSwitch(c, i18n.Text("remote.hiddenFiles"), &pref.ShowHidden) {
 			w.saveInspectionPreference(pref)
 		}
-		if len(selected) > 1 && ui.Button(c, fmt.Sprintf("下载 %d 项", len(selected))).Icon(lucide.Download).Small().Text().Clicked() {
+		if len(selected) > 1 && ui.Button(c, i18n.Count("remote.downloadItems", len(selected))).Icon(lucide.Download).Small().Text().Clicked() {
 			w.downloadSFTP(selected, true)
 		}
 		upload := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{
-			{Key: "files", Label: "上传文件", Icon: lucide.File},
-			{Key: "folders", Label: "上传文件夹", Icon: lucide.Folder},
+			{Key: "files", Label: i18n.Text("remote.uploadFiles"), Icon: lucide.File},
+			{Key: "folders", Label: i18n.Text("remote.uploadFolders"), Icon: lucide.Folder},
 		}).Trigger(ui.TriggerClick), func() {
-			ui.Button(c, "上传").Icon(lucide.Upload).IconRight(lucide.ChevronDown).Small()
+			ui.Button(c, i18n.Text("remote.upload")).Icon(lucide.Upload).IconRight(lucide.ChevronDown).Small()
 		}).Clicked()
 		if upload != "" {
 			w.selectSFTPUpload(upload == "folders")
@@ -400,15 +418,18 @@ func (w *Window) sftpToolbar(c *ui.Context, selected []string) {
 			}
 		}
 		color := c.Theme.TextTertiary
-		label := "未连接"
+		label := i18n.Text("remote.disconnected")
 		if files.status.Ready {
 			color = c.Theme.Success.Text
-			label = fmt.Sprintf("%d ms", files.status.LatencyMillis)
+			label = i18n.Text("remote.latency", "ms", files.status.LatencyMillis)
 		}
-		ui.Row(c, func() {
-			ui.Div(c, layout.Size(6, 6)).Radius(3).Bg(color)
-			ui.Text(c, hostName+" · "+fileProtocolName(w.fileProtocol())+" · "+label).Size(12).Secondary().NoWrap()
-		}, layout.Gap(6), layout.Middle(), layout.Shrink(0))
+		status := hostName + " · " + fileProtocolName(w.fileProtocol()) + " · " + label
+		ui.Tooltip(c, status, func() {
+			ui.Row(c, func() {
+				ui.Div(c, layout.Size(6, 6)).Radius(3).Bg(color)
+				ui.Text(c, status).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
+			}, layout.Gap(6), layout.Middle(), layout.MinW(0)).Semantics(a11y.RoleText, status)
+		})
 	}, layout.H(40), layout.Shrink(0), layout.Gap(5), layout.Middle(), layout.PadVH(4, 8)).Bg(c.Theme.BgContainer)
 }
 
@@ -419,7 +440,7 @@ func (w *Window) sftpTable(c *ui.Context, rows []ipc.DirectoryEntry) {
 		for _, column := range []struct {
 			key, label string
 			width      float32
-		}{{"name", "名称", 0}, {"size", "大小", 53}, {"modified", "修改时间", 92}, {"permissions", "权限", 45}} {
+		}{{"name", i18n.Text("remote.name"), 0}, {"size", i18n.Text("remote.size"), 53}, {"modified", i18n.Text("remote.modified"), 92}, {"permissions", i18n.Text("remote.permissions"), 45}} {
 			label := column.label
 			if files.sort == column.key {
 				if files.descending {
@@ -446,21 +467,21 @@ func (w *Window) sftpTable(c *ui.Context, rows []ipc.DirectoryEntry) {
 	}, layout.Middle(), layout.H(31), layout.Shrink(0), layout.PadVH(0, 8)).Bg(c.Theme.BgLayout)
 	drop := ui.DropZone(c, func(over bool) {
 		if over {
-			ui.Text(c, "松开以上传到当前目录").Secondary().Layout(layout.PadVH(4, 8))
+			ui.Text(c, i18n.Text("remote.dropToUpload")).Secondary().Layout(layout.PadVH(4, 8))
 		}
 		if files.directory == nil {
-			inspectionEmpty(c, "正在读取远程目录…")
+			inspectionPlaceholder(c, lucide.LoaderCircle, i18n.Text("remote.readingRemoteDirectory"))
 			return
 		}
 		if files.directory.Limited {
-			inspectionEmpty(c, "仅显示前 2000 项")
+			inspectionEmpty(c, i18n.Text("remote.remoteDirectoryLimit"))
 		}
 		if len(rows) == 0 {
-			inspectionEmpty(c, "目录为空")
+			inspectionPlaceholder(c, lucide.FolderOpen, i18n.Text("remote.remoteDirectoryEmpty"))
 			return
 		}
-		ui.VirtualList(c, len(rows), rowH, func(i int) { w.sftpRow(c, rows, i) }, layout.Fill(), layout.MinH(0)).A11yLabel("远程文件")
-	}).Layout(layout.Fill(), layout.MinH(0)).A11yLabel("拖放文件上传")
+		ui.VirtualList(c, len(rows), rowH, func(i int) { w.sftpRow(c, rows, i) }, layout.Fill(), layout.MinH(0)).A11yLabel(i18n.Text("sidebar.remoteFiles"))
+	}).Layout(layout.Fill(), layout.MinH(0)).A11yLabel(i18n.Text("remote.dropFiles"))
 	if dropped := drop.Dropped(); len(dropped) != 0 {
 		w.uploadSFTPPaths(dropped)
 	}
@@ -506,7 +527,7 @@ func (w *Window) sftpRow(c *ui.Context, rows []ipc.DirectoryEntry, index int) {
 				ui.Text(c, cell.text).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.W(cell.width), layout.Shrink(0))
 			}
 			if hovered {
-				if ui.IconButton(c, lucide.Download, "下载 "+inspectLabel(name)).Size(24, 14).Clicked() {
+				if ui.IconButton(c, lucide.Download, i18n.Text("remote.downloadNamed", "name", inspectLabel(name))).Size(24, 14).Clicked() {
 					w.downloadSFTP([]string{name}, false)
 				}
 			} else {
@@ -580,15 +601,15 @@ func (w *Window) showSFTPMenu(c *ui.Context, row *ui.Box, point geom.Point, entr
 	}
 	c.SetFocus(row.ID())
 	items := []ui.MenuItem{
-		{Key: "download", Label: "下载", Icon: lucide.Download},
-		{Key: "save", Label: "下载到…", Icon: lucide.FolderOpen},
+		{Key: "download", Label: i18n.Text("remote.download"), Icon: lucide.Download},
+		{Key: "save", Label: i18n.Text("remote.downloadTo"), Icon: lucide.FolderOpen},
 		{Divider: true},
-		{Key: "copy", Label: "复制路径", Icon: lucide.Copy},
-		{Key: "terminal", Label: "在终端中打开", Icon: lucide.Terminal, Disabled: w.fileProtocol() != model.SFTP},
-		{Key: "rename", Label: "重命名…", Icon: lucide.Pencil},
-		{Key: "chmod", Label: "权限…", Icon: lucide.LockKeyhole, Disabled: !files.status.Permissions},
-		{Key: "delete", Label: "删除…", Icon: lucide.Trash2, Danger: true},
-		{Key: "refresh", Label: "刷新", Icon: lucide.RefreshCw},
+		{Key: "copy", Label: i18n.Text("remote.copyPath"), Icon: lucide.Copy},
+		{Key: "terminal", Label: i18n.Text("remote.openInTerminal"), Icon: lucide.Terminal, Disabled: w.fileProtocol() != model.SFTP},
+		{Key: "rename", Label: i18n.Text("remote.renameMenu"), Icon: lucide.Pencil},
+		{Key: "chmod", Label: i18n.Text("remote.permissionsMenu"), Icon: lucide.LockKeyhole, Disabled: !files.status.Permissions},
+		{Key: "delete", Label: i18n.Text("remote.deleteMenu"), Icon: lucide.Trash2, Danger: true},
+		{Key: "refresh", Label: i18n.Text("remote.refresh"), Icon: lucide.RefreshCw},
 	}
 	directory := w.inspection.directory
 	contextMenuAtWith(c, row.ID(), point, items, func(action string) {
@@ -624,15 +645,15 @@ func (w *Window) sftpQueue(c *ui.Context) {
 		if files.queueOpen {
 			glyph = lucide.ChevronDown
 		}
-		if ui.Button(c, "传输队列").Icon(glyph).Small().Text().Clicked() {
+		if ui.Button(c, i18n.Text("remote.transferQueue")).Icon(glyph).Small().Text().Clicked() {
 			files.queueOpen = !files.queueOpen
 		}
 		if count := activeSFTPTransfers(files.transfer); count > 0 {
-			ui.Tag(c, fmt.Sprintf("%d 进行中", count)).Color("secondary")
+			ui.Tag(c, i18n.Count("remote.activeTransferCount", count)).Color("secondary")
 		}
 		ui.Div(c, layout.Grow(1))
 		if files.status.Polished && files.queueOpen && slices.ContainsFunc(files.transfer, func(job ipc.FileTransfer) bool { return job.State == "complete" || job.State == "skipped" }) {
-			if ui.Button(c, "清除已完成").Small().Text().Clicked() {
+			if ui.Button(c, i18n.Text("remote.clearCompleted")).Small().Text().Clicked() {
 				w.sftpTransfer("remoteTransferClear", "", ipc.RemoteTool{})
 			}
 		}
@@ -640,10 +661,14 @@ func (w *Window) sftpQueue(c *ui.Context) {
 	if !files.queueOpen {
 		return
 	}
+	if len(files.transfer) == 0 {
+		ui.Column(c, func() {
+			ui.Icon(c, lucide.ArrowDownUp).Size(20).Color(c.Theme.TextQuaternary)
+			ui.Text(c, i18n.Text("remote.noTransfers")).Size(c.Theme.FontSizeSM).Secondary()
+		}, layout.Fill(), layout.MinH(0), layout.Center(), layout.Gap(6)).Bg(c.Theme.BgContainer)
+		return
+	}
 	ui.Scroll(c, func() {
-		if len(files.transfer) == 0 {
-			inspectionEmpty(c, "暂无传输")
-		}
 		for _, job := range files.transfer {
 			ui.Key(c, job.ID, func() { w.sftpQueueJob(c, job) })
 		}
@@ -651,7 +676,15 @@ func (w *Window) sftpQueue(c *ui.Context) {
 }
 
 func (w *Window) sftpQueueJob(c *ui.Context, job ipc.FileTransfer) {
-	state := map[string]string{"queued": "等待", "running": "传输中", "conflict": "同名项", "cancelled": "已取消", "failed": "失败", "complete": "已完成", "skipped": "已跳过"}[job.State]
+	stateKey := map[string]string{
+		"queued":    "remote.transferQueued",
+		"running":   "remote.transferring",
+		"conflict":  "remote.transferConflict",
+		"cancelled": "remote.transferCancelled",
+		"failed":    "remote.transferFailed",
+		"complete":  "remote.transferComplete",
+		"skipped":   "remote.transferSkipped",
+	}[job.State]
 	progress := float64(0)
 	if job.Total > 0 {
 		progress = 100 * min(1, float64(job.Bytes)/float64(job.Total))
@@ -668,21 +701,21 @@ func (w *Window) sftpQueueJob(c *ui.Context, job ipc.FileTransfer) {
 		ui.Text(c, inspectLabel(path.Base(job.Path))).Weight(text.Medium).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 		ui.Progress(c, progress).Layout(layout.W(90), layout.Shrink(0))
 		ui.Text(c, sftpTransferRate(c.Now(), job)).Secondary().Size(12).NoWrap().Layout(layout.W(110))
-		ui.Text(c, state).Secondary().Size(12).NoWrap()
+		ui.Text(c, i18n.Text(stateKey)).Secondary().Size(12).NoWrap()
 		switch job.State {
 		case "running", "queued":
-			if ui.Button(c, "取消").Small().Text().Clicked() {
+			if ui.Button(c, i18n.Text("sidebar.cancel")).Small().Text().Clicked() {
 				w.sftpTransfer("remoteTransferCancel", job.ID, ipc.RemoteTool{})
 			}
 		case "failed", "cancelled":
-			if ui.Button(c, "重试").Small().Text().Clicked() {
+			if ui.Button(c, i18n.Text("remote.retry")).Small().Text().Clicked() {
 				w.sftpTransfer("remoteTransferRetry", job.ID, ipc.RemoteTool{Conflict: "ask"})
 			}
 		case "conflict":
-			for _, choice := range []struct{ key, label string }{{"overwrite", "覆盖"}, {"skip", "跳过"}, {"rename", "重命名"}} {
+			for _, choice := range []struct{ key, label string }{{"overwrite", i18n.Text("remote.overwrite")}, {"skip", i18n.Text("remote.skip")}, {"rename", i18n.Text("sidebar.rename")}} {
 				label := choice.label
 				if job.Directory && choice.key == "overwrite" {
-					label = "替换文件夹"
+					label = i18n.Text("remote.replaceFolder")
 				}
 				if ui.Button(c, label).Small().Text().Clicked() {
 					if choice.key == "overwrite" {
@@ -698,8 +731,8 @@ func (w *Window) sftpQueueJob(c *ui.Context, job ipc.FileTransfer) {
 			}
 		case "complete":
 			if job.Direction == "download" && w.manager != nil {
-				toolButton(c, lucide.FolderOpen, "在文件管理器中显示", false, func() { w.fileActionError(shell.RevealPath(w.manager.app, job.LocalPath)) })
-				toolButton(c, lucide.ExternalLink, "打开下载的文件", false, func() { w.fileActionError(shell.OpenPath(w.manager.app, job.LocalPath)) })
+				toolButton(c, lucide.FolderOpen, i18n.Text("sidebar.revealInFileManager"), false, func() { w.fileActionError(shell.RevealPath(w.manager.app, job.LocalPath)) })
+				toolButton(c, lucide.ExternalLink, i18n.Text("remote.openDownloadedFile"), false, func() { w.fileActionError(shell.OpenPath(w.manager.app, job.LocalPath)) })
 			}
 		}
 	}, layout.H(30), layout.Middle(), layout.Gap(8))
@@ -720,5 +753,47 @@ func sftpTransferRate(now time.Time, job ipc.FileTransfer) string {
 	if rate <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s/s · %ds", sftpSize(rate), max(0, (job.Total-job.Bytes)/rate))
+	return i18n.Text("remote.transferRate", "rate", sftpSize(rate), "seconds", max(0, (job.Total-job.Bytes)/rate))
+}
+
+// sshTerminalRequired recognises the daemon's "connect an SSH terminal first"
+// error. Daemon errors cross IPC as text whose original form is Chinese.
+func sshTerminalRequired(err error) bool {
+	return err != nil && err.Error() == i18n.T(i18n.Chinese, "backend.sshTerminalRequired")
+}
+
+func (w *Window) sftpHost() (id, name string) {
+	name = "SSH"
+	if tab := w.currentTab(w.state.Session(w.view.session)); tab != nil {
+		id = tab.HostID
+		if host := w.state.SSHHost(tab.HostID); host != nil {
+			name = host.Name
+		}
+	}
+	return id, name
+}
+
+// sftpConnectPrompt replaces the file browser while the host has no SSH
+// terminal: SFTP rides on that connection, so offer to open one.
+func (w *Window) sftpConnectPrompt(c *ui.Context) {
+	id, name := w.sftpHost()
+	ui.Column(c, func() {
+		ui.Column(c, func() {
+			ui.Icon(c, lucide.Unplug).Size(26).Color(c.Theme.TextTertiary)
+		}, layout.Size(56, 56), layout.Center()).Radius(28).Bg(c.Theme.FillQuaternary)
+		ui.Div(c, layout.H(4))
+		ui.Text(c, i18n.Text("remote.notConnectedTitle", "host", name)).Weight(text.Semibold)
+		ui.Text(c, i18n.Text("remote.notConnectedHint")).Size(c.Theme.FontSizeSM).Secondary().Align(ui.AlignCenter).Layout(layout.MaxW(360))
+		ui.Div(c, layout.H(6))
+		if ui.Button(c, i18n.Text("remote.openSSHTerminal")).Icon(lucide.SquareTerminal).Primary().Disabled(id == "").Clicked() {
+			w.openSSHHostTerminal(id)
+		}
+	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Center(), layout.Gap(6), layout.Pad(24)).Bg(c.Theme.BgContainer)
+}
+
+func sftpErrorNotice(c *ui.Context, message string) {
+	ui.Row(c, func() {
+		ui.Icon(c, lucide.CircleAlert).Size(14).Color(c.Theme.Error.Base)
+		ui.Text(c, message).Size(c.Theme.FontSizeSM).Color(c.Theme.Error.Base).NoWrap().Ellipsis().Layout(layout.MinW(0))
+	}, layout.H(30), layout.Shrink(0), layout.Middle(), layout.Gap(6), layout.PadVH(0, 12)).Bg(c.Theme.Error.Bg)
 }

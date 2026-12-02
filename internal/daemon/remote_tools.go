@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -74,11 +75,11 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 		host := d.state.SSHHost(hostID)
 		d.mu.Unlock()
 		if host == nil {
-			return fail(errors.New("主机不存在"))
+			return fail(i18n.NewError("backend.hostMissing"))
 		}
 		config := host.TransferConfig()
 		if !config.Enabled {
-			return fail(errors.New("文件传输未启用，请先编辑主机连接配置"))
+			return fail(i18n.NewError("backend.fileTransferDisabled"))
 		}
 		ftpMode = config.Protocol == model.FTP || config.Protocol == model.FTPS
 		if ftpMode {
@@ -95,7 +96,7 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 		}
 	}
 	if terminal == nil && workspace == nil {
-		return fail(errors.New("请先连接此主机的 SSH 终端"))
+		return fail(i18n.NewError("backend.sshTerminalRequired"))
 	}
 	invoke := func(r ipc.Control) (ipc.Result, error) {
 		if workspace != nil {
@@ -145,14 +146,14 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 				return fail(err)
 			}
 			if !repo.exists {
-				return fail(errors.New("远程目录不在 Git 工作树内"))
+				return fail(i18n.NewError("backend.remoteDirectoryOutsideGit"))
 			}
 			resolved.Root.Path = repo.dir
 		}
 		return d.openRemoteInspectionTab(request, hostID, resolved.Root.Path)
 	case "remoteFileChange":
 		if !ftpMode && terminal.host.client.Welcome.Capabilities&ipc.RemoteFileChangesV1 == 0 {
-			return fail(errors.New("请用新版 SSH 终端打开远程文件以使用此操作"))
+			return fail(i18n.NewError("backend.remoteFileNeedsNewTerminal"))
 		}
 		switch request.Name {
 		case "mkdir", "rename", "delete", "chmod", "permissions":
@@ -194,7 +195,7 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 		target := resolved.Inspect.Root.Path
 		if request.Op == "remoteFileTerminal" {
 			if ftpMode {
-				return fail(errors.New("此文件目录属于 FTP 主机"))
+				return fail(i18n.NewError("backend.fileDirectoryIsFTP"))
 			}
 			result := d.mutateInDirectory(ipc.Control{Op: "split", SessionID: request.SessionID, PaneID: terminal.paneID, Direction: model.Across, TabKind: model.SSHTab}, target)
 			result.Inspect = resolved.Inspect
@@ -205,11 +206,11 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 		next := d.state.Clone()
 		session := next.Session(request.SessionID)
 		if session == nil {
-			return fail(errors.New("会话已关闭"))
+			return fail(i18n.NewError("backend.sessionClosed"))
 		}
 		tab := session.Tab(request.TabID)
 		if tab == nil || tab.Kind != model.SFTPTab || tab.HostID != hostID || tab.Directory != directory {
-			return fail(errors.New("远程目录已改变"))
+			return fail(i18n.NewError("backend.remoteDirectoryChanged"))
 		}
 		tab.Directory = target
 		if err := d.save(next); err != nil {
@@ -219,12 +220,13 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 	case "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "remoteTransferClear":
 		polished := ftpMode || terminal.host.client.Welcome.Capabilities&ipc.SFTPPolishV1 != 0
 		if request.Op == "remoteTransferClear" && !polished {
-			return fail(errors.New("该操作需要新版 SSH 宿主"))
+			return fail(i18n.NewError("backend.remoteOperationNeedsNewHost"))
 		}
 		if request.Op == "remoteTransferStart" && !polished && request.RemoteTool.Conflict != "" {
-			return fail(errors.New("文件冲突处理需要新版 SSH 宿主"))
+			return fail(i18n.NewError("backend.fileConflictNeedsNewHost"))
 		}
 		request.RemoteTool.Directory = directory
+		request.Settings.Language = d.language()
 		reply, err := invoke(request)
 		if err != nil {
 			return fail(err)
@@ -282,11 +284,11 @@ func (d *Daemon) openRemoteInspectionTab(request ipc.Control, hostID, directory 
 	session := next.Session(request.SessionID)
 	if session == nil {
 		if request.SessionID != "" || request.TabKind != model.SFTPTab {
-			return fail(errors.New("会话已关闭"))
+			return fail(i18n.NewError("backend.sessionClosed"))
 		}
 		host := next.SSHHost(hostID)
 		if host == nil {
-			return fail(errors.New("主机不存在"))
+			return fail(i18n.NewError("backend.hostMissing"))
 		}
 		next.Sessions = append(next.Sessions, model.Session{ID: rand.Text(), Name: host.Name, NameMode: "auto", HostID: "local", Dir: d.store.Directory(), GroupID: model.Ungrouped})
 		session = &next.Sessions[len(next.Sessions)-1]
@@ -361,7 +363,7 @@ func remoteRepository(ctx context.Context, term *terminal, directory string) (gi
 func (d *Daemon) sshForwardControl(request ipc.Control) ipc.Result {
 	terminal, hostID, _ := d.findRemoteHost(request)
 	if terminal == nil {
-		return fail(errors.New("请先连接此主机的 SSH 终端"))
+		return fail(i18n.NewError("backend.sshTerminalRequired"))
 	}
 	if request.Op == "sshForwardStart" && request.ForwardRule.ID == "" {
 		request.ForwardRule.ID = rand.Text()
@@ -406,7 +408,7 @@ func (d *Daemon) sshForwardControl(request ipc.Control) ipc.Result {
 
 func dialRemoteTool(ctx context.Context, term *terminal) (*client.Client, error) {
 	if term.host.client.Welcome.Capabilities&ipc.RemoteToolsV1 == 0 {
-		return nil, errors.New("此 SSH 终端使用旧版宿主，请打开新的 SSH 标签页以使用远程工具")
+		return nil, i18n.NewError("backend.remoteToolsNeedNewSSHTab")
 	}
 	endpoint := term.host.endpoint
 	var credential hostCredential

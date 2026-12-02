@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
@@ -24,49 +25,49 @@ type terminalMenuState struct {
 }
 
 func terminalMenuItems(state terminalMenuState) []ui.MenuItem {
-	maxLabel, maxIcon := "最大化分屏", icon.Fullscreen
+	maxLabel, maxIcon := i18n.Text("sidebar.maximizePane"), icon.Fullscreen
 	if state.maximized {
-		maxLabel, maxIcon = "还原分屏", icon.FullscreenExit
+		maxLabel, maxIcon = i18n.Text("sidebar.restorePane"), icon.FullscreenExit
 	}
-	reveal := "在文件管理器中显示当前目录"
+	reveal := i18n.Text("sidebar.revealCurrentDirectoryInFileManager")
 	if runtime.GOOS == "darwin" {
-		reveal = "在 Finder 中显示当前目录"
+		reveal = i18n.Text("sidebar.revealCurrentDirectoryInFinder")
 	}
 	items := []ui.MenuItem{
-		{Key: "copy", Label: "复制", Icon: lucide.Copy, Shortcut: "⌘C", Disabled: !state.selected},
-		{Key: "paste", Label: "粘贴", Icon: lucide.ClipboardPaste, Shortcut: "⌘V", Disabled: !state.running || !state.connected},
-		{Key: "select", Label: "全选", Icon: lucide.MousePointer2, Shortcut: "⌘A"},
-		{Key: "find", Label: "查找…", Icon: lucide.Search, Shortcut: "⌘F"},
+		{Key: "copy", Label: i18n.Text("sidebar.copy"), Icon: lucide.Copy, Shortcut: "⌘C", Disabled: !state.selected},
+		{Key: "paste", Label: i18n.Text("sidebar.paste"), Icon: lucide.ClipboardPaste, Shortcut: "⌘V", Disabled: !state.running || !state.connected},
+		{Key: "select", Label: i18n.Text("sidebar.selectAll"), Icon: lucide.MousePointer2, Shortcut: "⌘A"},
+		{Key: "find", Label: i18n.Text("sidebar.find"), Icon: lucide.Search, Shortcut: "⌘F"},
 	}
 	if state.link {
-		items = append(items, ui.MenuItem{Key: "link", Label: "打开链接", Icon: lucide.ExternalLink})
+		items = append(items, ui.MenuItem{Key: "link", Label: i18n.Text("sidebar.openLink"), Icon: lucide.ExternalLink})
 	}
 	if state.path && state.files {
-		items = append(items, ui.MenuItem{Key: "path", Label: "在文件标签页中定位", Icon: lucide.FolderSearch})
+		items = append(items, ui.MenuItem{Key: "path", Label: i18n.Text("sidebar.showInFilesTab"), Icon: lucide.FolderSearch})
 	}
 	items = append(items,
 		ui.MenuItem{Divider: true},
-		ui.MenuItem{Key: "split-right", Label: "向右拆分终端", Icon: lucide.Columns2, Shortcut: "⌘D", Disabled: !state.connected || state.maximized},
-		ui.MenuItem{Key: "split-down", Label: "向下拆分终端", Icon: lucide.Rows2, Shortcut: "⌘⇧D", Disabled: !state.connected || state.maximized},
+		ui.MenuItem{Key: "split-right", Label: i18n.Text("sidebar.splitRight"), Icon: lucide.Columns2, Shortcut: "⌘D", Disabled: !state.connected || state.maximized},
+		ui.MenuItem{Key: "split-down", Label: i18n.Text("sidebar.splitDown"), Icon: lucide.Rows2, Shortcut: "⌘⇧D", Disabled: !state.connected || state.maximized},
 		ui.MenuItem{Key: "maximize", Label: maxLabel, Icon: maxIcon, Shortcut: "⌘⇧↵", Disabled: !state.multiple},
-		ui.MenuItem{Key: "tab", Label: "在新标签页中打开", Icon: lucide.Plus, Shortcut: "⌘T", Disabled: !state.connected},
+		ui.MenuItem{Key: "tab", Label: i18n.Text("sidebar.openInNewTab"), Icon: lucide.Plus, Shortcut: "⌘T", Disabled: !state.connected},
 		ui.MenuItem{Divider: true},
-		ui.MenuItem{Key: "title", Label: "设置标题…", Icon: lucide.Pencil, Disabled: !state.connected, Children: []ui.MenuItem{
-			{Key: "title-tab", Label: "标签页标题", Icon: lucide.PanelTop},
-			{Key: "title-pane", Label: "分屏标题", Icon: lucide.Terminal},
+		ui.MenuItem{Key: "title", Label: i18n.Text("sidebar.setTitle"), Icon: lucide.Pencil, Disabled: !state.connected, Children: []ui.MenuItem{
+			{Key: "title-tab", Label: i18n.Text("sidebar.tabTitle"), Icon: lucide.PanelTop},
+			{Key: "title-pane", Label: i18n.Text("sidebar.paneTitle"), Icon: lucide.Terminal},
 		}},
-		ui.MenuItem{Key: "directory", Label: "复制当前目录路径", Icon: lucide.Copy},
-		ui.MenuItem{Key: "files", Label: "在文件标签页中打开当前目录", Icon: lucide.Folder, Disabled: !state.files},
+		ui.MenuItem{Key: "directory", Label: i18n.Text("sidebar.copyCurrentDirectoryPath"), Icon: lucide.Copy},
+		ui.MenuItem{Key: "files", Label: i18n.Text("sidebar.openCurrentDirectoryInFilesTab"), Icon: lucide.Folder, Disabled: !state.files},
 		ui.MenuItem{Key: "reveal", Label: reveal, Icon: lucide.FolderOpen, Disabled: !state.connected},
 		ui.MenuItem{Divider: true},
-		ui.MenuItem{Key: "session-id", Label: "复制会话 ID", Icon: lucide.Copy},
-		ui.MenuItem{Key: "tab-id", Label: "复制标签页 ID", Icon: lucide.Copy},
-		ui.MenuItem{Key: "pane-id", Label: "复制分屏 ID", Icon: lucide.Copy},
+		ui.MenuItem{Key: "session-id", Label: i18n.Text("sidebar.copySessionID"), Icon: lucide.Copy},
+		ui.MenuItem{Key: "tab-id", Label: i18n.Text("sidebar.copyTabID"), Icon: lucide.Copy},
+		ui.MenuItem{Key: "pane-id", Label: i18n.Text("sidebar.copyPaneID"), Icon: lucide.Copy},
 		ui.MenuItem{Divider: true},
-		ui.MenuItem{Key: "clear", Label: "清屏", Icon: lucide.Eraser, Disabled: !state.display},
-		ui.MenuItem{Key: "reset", Label: "重置终端", Icon: lucide.RotateCcw, Disabled: !state.display},
+		ui.MenuItem{Key: "clear", Label: i18n.Text("sidebar.clearScreen"), Icon: lucide.Eraser, Disabled: !state.display},
+		ui.MenuItem{Key: "reset", Label: i18n.Text("sidebar.resetTerminal"), Icon: lucide.RotateCcw, Disabled: !state.display},
 		ui.MenuItem{Divider: true},
-		ui.MenuItem{Key: "close", Label: "关闭分屏", Icon: lucide.X, Shortcut: "⌘W", Danger: true, Disabled: !state.connected})
+		ui.MenuItem{Key: "close", Label: i18n.Text("sidebar.closePane"), Icon: lucide.X, Shortcut: "⌘W", Danger: true, Disabled: !state.connected})
 	return items
 }
 
@@ -143,17 +144,17 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 				items[i].Disabled = true
 			case "files":
 				if caps&ipc.RemoteToolsV1 != 0 {
-					items[i] = remoteFilesEntry
+					items[i] = localizedRemoteFilesEntry()
 				}
 			}
 		}
 	}
 	if !isSSH && w.canHandoffChat() && (terminalChatEligible(tab, &pane) || terminalChatRestriction(pane) != "") {
-		items = append(items, w.terminalChatMenuItem(*s, pane, "chat-handoff", "在聊天中继续", "⌘⇧J"))
+		items = append(items, w.terminalChatMenuItem(*s, pane, "chat-handoff", i18n.Text("sidebar.continueInChat"), "⌘⇧J"))
 	}
 	if w.canHandoffChat() {
-		items = append(items, ui.MenuItem{Key: "chat-context", Label: "交给 AI", Icon: lucide.MessageCircle},
-			ui.MenuItem{Key: "copy-chat-context", Label: "复制上下文", Icon: lucide.Copy})
+		items = append(items, ui.MenuItem{Key: "chat-context", Label: i18n.Text("sidebar.sendToAI"), Icon: lucide.MessageCircle},
+			ui.MenuItem{Key: "copy-chat-context", Label: i18n.Text("sidebar.copyContext"), Icon: lucide.Copy})
 	}
 	contextMenuAtWith(c, box.ID(), point, items, func(action string) {
 		if w.view.session != s.ID || w.view.tab != tab.ID || w.terms[id] == nil {
@@ -169,7 +170,7 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 				return
 			}
 			if action == "chat-context" && !isSSH && isChatAgentPane(&pane) {
-				w.reportProblem("等待终端中的 Agent 提供可续接的对话 ID")
+				w.reportProblem(i18n.Text("sidebar.waitingForConversationID"))
 				w.invalidate()
 				return
 			}
@@ -278,13 +279,13 @@ func (w *Window) terminalPaneTools(c *ui.Context, id string, multiple bool, opts
 				}
 			})
 		}
-		button(lucide.Columns2, "左右分", disabled, func() { w.setPane(id); w.split(model.Across) })
-		button(lucide.Rows2, "上下分", disabled, func() { w.setPane(id); w.split(model.Down) })
+		button(lucide.Columns2, i18n.Text("sidebar.splitHorizontally"), disabled, func() { w.setPane(id); w.split(model.Across) })
+		button(lucide.Rows2, i18n.Text("sidebar.splitVertically"), disabled, func() { w.setPane(id); w.split(model.Down) })
 		if w.view.maximized == "" {
-			button(icon.Fullscreen, "最大化", !multiple, func() { w.setPane(id); w.view.toggleMax() })
+			button(icon.Fullscreen, i18n.Text("sidebar.maximize"), !multiple, func() { w.setPane(id); w.view.toggleMax() })
 		} else {
-			button(icon.FullscreenExit, "还原", false, w.view.toggleMax)
+			button(icon.FullscreenExit, i18n.Text("sidebar.restore"), false, w.view.toggleMax)
 		}
-		button(lucide.X, "关闭分屏", w.client == nil || w.busy, func() { w.closePane(id) })
+		button(lucide.X, i18n.Text("sidebar.closePane"), w.client == nil || w.busy, func() { w.closePane(id) })
 	}, opts...).Bg(workspaceCard(c.Theme)).Radius(5)
 }

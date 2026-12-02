@@ -2,9 +2,10 @@ package model
 
 import (
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 const (
@@ -41,19 +42,19 @@ func (h SSHHost) validateTransfer() error {
 	switch f.Protocol {
 	case SFTP:
 		if f.Enabled && !h.HasSSH() {
-			return errors.New("SFTP 需要 SSH 主机配置")
+			return i18n.NewError("backend.sftpNeedsSSH")
 		}
 	case FTP, FTPS:
 		if f.UseSSH && !h.HasSSH() {
-			return errors.New("FTP 的 SSH 堡垒机需要 SSH 主机配置")
+			return i18n.NewError("backend.ftpBastionNeedsSSH")
 		}
 		if f.Enabled && (f.Host == "" || f.User == "" || f.Port < 1 || f.Port > 65535 ||
 			strings.ContainsAny(f.Host, " \t\r\n\x00/[]") || strings.ContainsAny(f.User, "\r\n\x00") ||
 			strings.ContainsAny(f.TLSServerName, " \t\r\n\x00/")) {
-			return errors.New("请检查 FTP 主机、端口、用户名和 TLS 服务器名称")
+			return i18n.NewError("backend.ftpConnectionInvalid")
 		}
 	default:
-		return errors.New("请选择文件传输协议")
+		return i18n.NewError("backend.fileProtocolRequired")
 	}
 	return nil
 }

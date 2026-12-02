@@ -194,9 +194,7 @@ for line in sys.stdin:
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
 		}
-		done := make(chan struct{})
-		go func() { _ = command.Wait(); close(done) }()
-		t.Cleanup(func() { _ = command.Process.Kill(); <-done })
+		done := reapFixtureDaemon(t, command, profile)
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
 		for ctx.Err() == nil {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"golang.org/x/crypto/ssh"
@@ -31,6 +32,7 @@ type remoteTools struct {
 
 type remoteTransfer struct {
 	state    ipc.FileTransfer
+	failure  error
 	request  ipc.RemoteTool
 	cancel   context.CancelFunc
 	retrying bool
@@ -44,7 +46,7 @@ func (p *Process) currentClient() (*ssh.Client, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.target == nil {
-		return nil, errors.New("SSH 通道尚未连接")
+		return nil, i18n.NewError("backend.sshChannelDisconnected")
 	}
 	return p.target, nil
 }
@@ -127,7 +129,7 @@ func (p *FileService) RemoteFileContext(ctx context.Context, op string, request 
 			return nil, err
 		}
 		if !info.IsDir() {
-			return nil, errors.New("请选择远程目录")
+			return nil, i18n.NewError("backend.remoteDirectoryRequired")
 		}
 		return result, nil
 	case "list":
@@ -161,7 +163,7 @@ func (p *FileService) RemoteFileContext(ctx context.Context, op string, request 
 			return nil, err
 		}
 		if !info.Mode().IsRegular() {
-			return nil, errors.New("仅支持常规文件预览")
+			return nil, i18n.NewError("backend.previewRegularOnly")
 		}
 		file, err := client.Open(target)
 		if err != nil {
@@ -182,11 +184,17 @@ func (p *FileService) RemoteFileContext(ctx context.Context, op string, request 
 }
 
 func (p *FileService) Transfers() []ipc.FileTransfer {
+	return p.TransfersFor(i18n.Chinese)
+}
+
+func (p *FileService) TransfersFor(language i18n.Language) []ipc.FileTransfer {
 	p.tools.mu.Lock()
 	defer p.tools.mu.Unlock()
 	jobs := make([]ipc.FileTransfer, 0, len(p.tools.transfers))
 	for _, job := range p.tools.transfers {
-		jobs = append(jobs, job.state)
+		state := job.state
+		state.Error = i18n.ErrorText(language, job.failure)
+		jobs = append(jobs, state)
 	}
 	slices.SortFunc(jobs, func(a, b ipc.FileTransfer) int { return strings.Compare(a.ID, b.ID) })
 	return jobs
@@ -205,7 +213,7 @@ func (p *FileService) RetryTransfer(id, policy string) error {
 	previous := p.tools.transfers[id]
 	if previous == nil || previous.cancel != nil || previous.retrying || (previous.state.State != "failed" && previous.state.State != "cancelled" && previous.state.State != "conflict") {
 		p.tools.mu.Unlock()
-		return errors.New("该传输无法重试")
+		return i18n.NewError("backend.transferCannotRetry")
 	}
 	request := previous.request
 	previous.retrying = true
@@ -237,12 +245,12 @@ func (p *FileService) ClearCompletedTransfers() {
 func (p *FileService) StartTransfer(request ipc.RemoteTool) error {
 	if (request.Direction != "upload" && request.Direction != "download") || !filepath.IsAbs(request.LocalPath) ||
 		len(request.Path) == 0 || !strings.HasPrefix(request.Directory, "/") {
-		return errors.New("无效的远程传输路径")
+		return i18n.NewError("backend.transferPathInvalid")
 	}
 	switch request.Conflict {
 	case "", "ask", "overwrite", "skip", "rename":
 	default:
-		return errors.New("无效的同名处理方式")
+		return i18n.NewError("backend.transferConflictActionInvalid")
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	id := rand.Text()
@@ -259,7 +267,7 @@ func (p *FileService) StartTransfer(request ipc.RemoteTool) error {
 	if len(p.tools.transfers) >= 48 {
 		p.tools.mu.Unlock()
 		cancel()
-		return errors.New("远程传输队列已满")
+		return i18n.NewError("backend.transferQueueFull")
 	}
 	p.tools.transfers[id] = job
 	p.tools.mu.Unlock()
@@ -285,7 +293,7 @@ func (p *FileService) StartTransfer(request ipc.RemoteTool) error {
 		case errors.Is(err, errUploadSkipped):
 			job.state.State = "skipped"
 		default:
-			job.state.State, job.state.Error = "failed", err.Error()
+			job.state.State, job.failure = "failed", err
 		}
 		p.tools.mu.Unlock()
 	}()
@@ -496,7 +504,7 @@ func (p *Process) PauseForward(id string) error {
 	forward := p.tools.forwards[id]
 	if forward == nil {
 		p.tools.mu.Unlock()
-		return errors.New("找不到转发规则")
+		return i18n.NewError("backend.forwardRuleMissing")
 	}
 	rule := forward.rule
 	rule.Paused, rule.Error = true, ""
@@ -540,7 +548,7 @@ func (p *Process) StartForward(rule model.SSHForward) error {
 	p.tools.mu.Lock()
 	if old := p.tools.forwards[rule.ID]; old != nil && (old.listener != nil || old.cancel != nil) {
 		p.tools.mu.Unlock()
-		return errors.New("转发已在运行")
+		return i18n.NewError("backend.forwardAlreadyRunning")
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	forward.cancel = cancel
@@ -553,7 +561,7 @@ func (p *Process) StartForward(rule model.SSHForward) error {
 		if listener != nil {
 			listener.Close()
 		}
-		return errors.New("转发启动已取消")
+		return i18n.NewError("backend.forwardStartCancelled")
 	}
 	if err != nil {
 		forward.rule.Error, forward.cancel = err.Error(), nil

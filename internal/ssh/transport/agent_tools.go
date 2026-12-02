@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"golang.org/x/crypto/ssh"
 )
@@ -38,7 +39,7 @@ func cachedAgentInventory(ctx context.Context, scan ipc.AgentInventoryScan, run 
 			}
 		}
 		if scan.LoginPathAt.IsZero() {
-			return nil, scan, errors.New("SSH 登录 Shell 未返回 PATH")
+			return nil, scan, i18n.NewError("backend.sshLoginPathMissing")
 		}
 	}
 	items, _ := agent.ParseRemoteInventory(agent.Catalog(), string(data))

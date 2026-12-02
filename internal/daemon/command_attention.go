@@ -1,12 +1,11 @@
 package daemon
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
-
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
@@ -35,7 +34,7 @@ func (t *commandTracker) observe(e vt.Event, at time.Time, settings model.Notifi
 		result := model.AttentionEvent{Reason: model.Done, Source: "shell", At: at, ExitCode: e.ExitCode, Summary: line, Duration: at.Sub(start)}
 		if e.ExitCode != 0 {
 			result.Reason = model.Failure
-			result.Summary = fmt.Sprintf("%s · 退出 %d", line, e.ExitCode)
+			result.Summary = line + i18n.T(i18n.Chinese, "backend.commandExitSuffix", "code", e.ExitCode)
 		}
 		return result
 	}

@@ -2,7 +2,7 @@ package window
 
 import (
 	"bytes"
-	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"path"
 	"path/filepath"
 	"slices"
@@ -12,10 +12,12 @@ import (
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/icon"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/text"
+	"github.com/tangoui/tango/ui/theme"
 )
 
 func (w *Window) requestGitDiscovery() {
@@ -72,29 +74,36 @@ func groupGitRepositories(entries []ipc.GitRepositoryEntry) []discoveredReposito
 	return rows
 }
 
+const (
+	gitDiscoveryPad         = 5
+	gitDiscoveryGap         = 8
+	gitDiscoveryToggleWidth = 24
+	gitDiscoveryChildInset  = 18
+)
+
 func (w *Window) gitDiscoveryPanel(c *ui.Context) {
 	g := &w.inspection.git
 	ui.Column(c, func() {
 		ui.Row(c, func() {
-			ui.Text(c, "发现的仓库").Weight(text.Medium)
-			ui.Input(c, &g.discoveryFilter).Placeholder("搜索仓库或分支").A11yLabel("过滤仓库").Layout(layout.Grow(1), layout.MaxW(280))
+			ui.Text(c, i18n.Text("git.discovered")).Weight(text.Medium)
+			ui.Input(c, &g.discoveryFilter).Placeholder(i18n.Text("git.search")).A11yLabel(i18n.Text("git.filter")).Layout(layout.Grow(1), layout.MaxW(280))
 		}, layout.Middle(), layout.Gap(12), layout.PadVH(4, 12))
 		if g.discoveryLoading {
-			inspectionEmpty(c, "扫描中…")
+			gitDiscoveryNotice(c, lucide.LoaderCircle, i18n.Text("git.scanning"), c.Theme.TextSecondary)
 		}
 		if g.discoveryError != "" {
-			inspectionEmpty(c, g.discoveryError)
+			gitDiscoveryNotice(c, lucide.CircleAlert, g.discoveryError, c.Theme.Error.Base)
 		}
 		if g.discovery == nil {
 			return
 		}
 		if g.discovery.Limited {
-			inspectionEmpty(c, "已达到扫描上限")
+			gitDiscoveryNotice(c, lucide.Info, i18n.Text("git.scanLimit"), c.Theme.TextSecondary)
 		}
 		if !g.discoveryLoading && len(g.discovery.Entries) == 0 {
 			ui.Column(c, func() {
-				ui.Text(c, "三级目录内没有发现 Git 仓库").Secondary()
-				if ui.Button(c, "刷新").Icon(lucide.RefreshCw).Small().Text().Clicked() {
+				ui.Text(c, i18n.Text("git.noneFound")).Secondary()
+				if ui.Button(c, i18n.Text("git.reload")).Icon(lucide.RefreshCw).Small().Text().Clicked() {
 					w.requestGitDiscovery()
 				}
 			}, layout.Center(), layout.Fill(), layout.Gap(6))
@@ -124,11 +133,14 @@ func (w *Window) gitDiscoveryPanel(c *ui.Context) {
 					slices.SortFunc(children, func(a, b ipc.GitRepositoryEntry) int { return bytes.Compare(a.Path, b.Path) })
 					_, loaded := g.discoveredWorktrees[name]
 					if len(children) == 0 && filter == "" {
-						if !loaded {
-							inspectionEmpty(c, "正在读取工作树…")
-						} else {
-							inspectionEmpty(c, "没有其他工作树")
-						}
+						ui.Row(c, func() {
+							label := i18n.Text("git.loadingWorktrees")
+							if loaded {
+								label = i18n.Text("git.noWorktrees")
+							}
+							ui.Text(c, label).Size(c.Theme.FontSizeSM).Secondary().Ellipsis()
+						}, layout.H(30), layout.Shrink(0), layout.Middle(),
+							layout.PadSE(0, gitDiscoveryPad+gitDiscoveryToggleWidth+gitDiscoveryGap+gitDiscoveryChildInset, gitDiscoveryPad))
 					}
 					for _, item := range children {
 						if filter == "" || match(group.entry) || match(item) {
@@ -143,8 +155,9 @@ func (w *Window) gitDiscoveryPanel(c *ui.Context) {
 
 func (w *Window) discoveredRepositoryRow(c *ui.Context, item ipc.GitRepositoryEntry, child bool) {
 	relative := string(item.Path)
-	kind := map[string]string{"repository": "仓库", "worktree": "工作树", "submodule": "子模块"}[item.Kind]
-	row := ui.Div(c, layout.Dir(layout.Row), layout.Fill(), layout.H(32), layout.Middle(), layout.PadVH(0, 5), layout.Gap(8)).
+	kind := map[string]string{"repository": i18n.Text("git.repository"), "worktree": i18n.Text("git.worktree"), "submodule": i18n.Text("git.submodule")}[item.Kind]
+	row := ui.Div(c, layout.Dir(layout.Row), layout.Fill(), layout.H(32), layout.Shrink(0), layout.Middle(),
+		layout.PadVH(0, gitDiscoveryPad), layout.Gap(gitDiscoveryGap)).
 		Radius(c.Theme.RadiusSM).Semantics(a11y.RoleButton, inspectLabel(relative))
 	action := row.Focusable(input.CursorPointer)
 	if action.Hovered {
@@ -159,20 +172,21 @@ func (w *Window) discoveredRepositoryRow(c *ui.Context, item ipc.GitRepositoryEn
 			if w.inspection.git.expandedRepository == relative {
 				icon = lucide.ChevronDown
 			}
-			if ui.Button(c, "").Icon(icon).A11yLabel("工作树 · " + inspectLabel(relative)).Small().Text().Layout(layout.W(24)).Clicked() {
+			if ui.Button(c, "").Icon(icon).A11yLabel(i18n.Text("git.worktreeLabel", "path", inspectLabel(relative))).Small().Text().Layout(layout.W(gitDiscoveryToggleWidth), layout.Shrink(0)).Clicked() {
 				w.toggleDiscoveredWorktrees(relative)
 			}
-		} else if child {
-			ui.Div(c, layout.W(42))
 		} else {
-			ui.Div(c, layout.W(24))
+			ui.Div(c, layout.W(gitDiscoveryToggleWidth), layout.Shrink(0))
 		}
-		ui.Icon(c, lucide.GitBranch).Size(16)
-		ui.Text(c, inspectLabel(filepath.Base(relative))).Weight(text.Medium).NoWrap().Ellipsis().Layout(layout.MaxW(160))
+		ui.Row(c, func() {
+			ui.Icon(c, lucide.GitBranch).Size(16)
+			ui.Text(c, inspectLabel(filepath.Base(relative))).Weight(text.Medium).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		}, layout.W(166), layout.MinW(0), layout.Gap(gitDiscoveryGap), layout.Middle(),
+			layout.PadSE(0, gitDiscoveryNameInset(child), 0))
 		ui.Text(c, inspectLabel(relative)).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 		ui.Row(c, func() { ui.Tag(c, kind).Color("outline") }, layout.W(64), layout.Shrink(0))
 		ui.Text(c, item.Branch).Secondary().NoWrap().Ellipsis().Layout(layout.W(114), layout.Shrink(0))
-		count := ui.Text(c, fmt.Sprintf("%d 项改动", item.Changes)).NoWrap().Layout(layout.W(72), layout.Shrink(0))
+		count := ui.Text(c, i18n.Count("git.changedItems", item.Changes)).NoWrap().Ellipsis().Align(ui.AlignEnd).Layout(layout.W(78), layout.Shrink(0))
 		if item.Changes == 0 {
 			count.Secondary()
 		}
@@ -182,9 +196,9 @@ func (w *Window) discoveredRepositoryRow(c *ui.Context, item ipc.GitRepositoryEn
 	}
 	if point, ok := itemContextPoint(c, row, c.KeysFor(row.ID())); ok {
 		contextMenuAt(c, row.ID(), point, []ui.MenuItem{
-			{Key: "terminal", Label: "在新终端标签页中打开", Icon: lucide.Terminal},
-			{Key: "files", Label: "在文件标签页中打开", Icon: lucide.Folder},
-			{Key: "copy", Label: "复制路径", Icon: lucide.Copy},
+			{Key: "terminal", Label: i18n.Text("git.openTerminal"), Icon: lucide.Terminal},
+			{Key: "files", Label: i18n.Text("git.openFiles"), Icon: lucide.Folder},
+			{Key: "copy", Label: i18n.Text("git.copyPath"), Icon: lucide.Copy},
 		}, func(action string) {
 			switch action {
 			case "terminal":
@@ -196,6 +210,13 @@ func (w *Window) discoveredRepositoryRow(c *ui.Context, item ipc.GitRepositoryEn
 			}
 		})
 	}
+}
+
+func gitDiscoveryNameInset(child bool) float32 {
+	if child {
+		return gitDiscoveryChildInset
+	}
+	return 0
 }
 
 func (w *Window) toggleDiscoveredWorktrees(relative string) {
@@ -244,7 +265,7 @@ func (w *Window) worktreeMenu(c *ui.Context) {
 		return
 	}
 	choice := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick), func() {
-		ui.Button(c, "其他工作树").Small()
+		ui.Button(c, i18n.Text("git.otherWorktrees")).Small()
 	}).Clicked()
 	if choice != "" {
 		w.requestInspection("tabs:worktree", ipc.Control{Op: "openGitWorktree", TabKind: model.GitTab, Inspect: ipc.InspectionRequest{Path: []byte(choice)}}, func(reply inspectionReply) {
@@ -267,4 +288,13 @@ func (w *Window) addDiscoveredRepository(entry ipc.GitRepositoryEntry) {
 	}
 	g.discovery.Entries = append(g.discovery.Entries, entry)
 	slices.SortFunc(g.discovery.Entries, func(a, b ipc.GitRepositoryEntry) int { return bytes.Compare(a.Path, b.Path) })
+}
+
+// gitDiscoveryNotice is a fixed-height status line between the search field
+// and the repository list, aligned with the rows' toggle column.
+func gitDiscoveryNotice(c *ui.Context, glyph *icon.Icon, label string, color theme.Color) {
+	ui.Row(c, func() {
+		ui.Icon(c, glyph).Size(14).Color(color)
+		ui.Text(c, label).Size(c.Theme.FontSizeSM).Color(color).NoWrap().Ellipsis().Layout(layout.MinW(0))
+	}, layout.H(28), layout.Shrink(0), layout.Middle(), layout.Gap(6), layout.PadVH(0, 12+gitDiscoveryPad))
 }

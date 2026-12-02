@@ -1,17 +1,22 @@
 package window
 
 import (
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/ui/theme"
 	"github.com/tangoui/tango/uihost"
 )
 
-var windowAccents = []struct{ name, color string }{
-	{"中性灰", "#18181b"},
-	{"蓝色", "#2563eb"},
-	{"橙色", "#ea7a1f"},
-	{"绿色", "#16a34a"},
-	{"紫色", "#7c3aed"},
-	{"玫红", "#db2777"},
+type windowAccent struct{ key, color string }
+
+func (a windowAccent) label() string { return i18n.Text(a.key) }
+
+var windowAccents = []windowAccent{
+	{"scheme.accent.gray", "#18181b"},
+	{"scheme.accent.blue", "#2563eb"},
+	{"scheme.accent.orange", "#ea7a1f"},
+	{"scheme.accent.green", "#16a34a"},
+	{"scheme.accent.purple", "#7c3aed"},
+	{"scheme.accent.pink", "#db2777"},
 }
 
 func configuredWorkspaceTheme(dark bool, prefs terminalAppearance) *theme.Theme {

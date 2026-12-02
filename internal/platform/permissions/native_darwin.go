@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/cstrings"
 	"github.com/ebitengine/purego/objc"
 	"golang.org/x/sys/unix"
 )
@@ -52,6 +53,15 @@ var loadNotifications = sync.OnceValue(func() bool {
 	_, err := purego.Dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", purego.RTLD_GLOBAL|purego.RTLD_NOW)
 	return err == nil
 })
+
+func NotificationBundleID() string {
+	var id string
+	withPool(func() {
+		bundle := objc.ID(objc.GetClass("NSBundle")).Send(objc.RegisterName("mainBundle"))
+		id = cstrings.NSStringToString(bundle.Send(objc.RegisterName("bundleIdentifier")))
+	})
+	return id
+}
 
 func NotificationStatus(ctx context.Context) Status {
 	if !loadNotifications() {

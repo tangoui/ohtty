@@ -1,6 +1,7 @@
 package window
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
@@ -33,14 +35,14 @@ func itemContextPoint(c *ui.Context, row *ui.Box, keys []input.KeyEvent) (geom.P
 
 func nativeFileItems(remote bool) []ui.MenuItem {
 	if remote {
-		return []ui.MenuItem{{Key: "download", Label: "下载到…", Icon: lucide.Download, Disabled: true}}
+		return []ui.MenuItem{{Key: "download", Label: i18n.Text("remote.downloadTo"), Icon: lucide.Download, Disabled: true}}
 	}
-	reveal := "在文件管理器中显示"
+	reveal := i18n.Text("sidebar.revealInFileManager")
 	if runtime.GOOS == "darwin" {
-		reveal = "在 Finder 中显示"
+		reveal = i18n.Text("sidebar.revealInFinder")
 	}
 	return []ui.MenuItem{
-		{Key: "open", Label: "用默认应用打开", Icon: lucide.ExternalLink},
+		{Key: "open", Label: i18n.Text("remote.openWithDefaultApp"), Icon: lucide.ExternalLink},
 		{Key: "reveal", Label: reveal, Icon: lucide.FolderOpen},
 	}
 }
@@ -49,23 +51,23 @@ func fileContextItems(directory, git, remote bool) []ui.MenuItem {
 	native := nativeFileItems(remote)
 	if git {
 		items := []ui.MenuItem{
-			{Key: "diff", Label: "查看差异", Icon: lucide.FileDiff},
-			{Key: "locate", Label: "在文件页定位", Icon: lucide.FolderTree},
+			{Key: "diff", Label: i18n.Text("remote.viewDiff"), Icon: lucide.FileDiff},
+			{Key: "locate", Label: i18n.Text("remote.locateInFiles"), Icon: lucide.FolderTree},
 			{Divider: true},
-			{Key: "copy", Label: "复制路径", Icon: lucide.Copy, Shortcut: "⌘⌥C"},
+			{Key: "copy", Label: i18n.Text("remote.copyPath"), Icon: lucide.Copy, Shortcut: "⌘⌥C"},
 		}
 		return append(items, native...)
 	}
 	copyItems := []ui.MenuItem{
-		{Key: "copy", Label: "复制路径", Icon: lucide.Copy, Shortcut: "⌘⌥C"},
-		{Key: "relative", Label: "复制相对路径", Icon: lucide.Copy, Shortcut: "⌘⌥⇧C"},
-		{Key: "name", Label: "复制名称", Icon: lucide.Copy},
-		{Key: "insert", Label: "把路径插入当前终端", Icon: lucide.Terminal},
+		{Key: "copy", Label: i18n.Text("remote.copyPath"), Icon: lucide.Copy, Shortcut: "⌘⌥C"},
+		{Key: "relative", Label: i18n.Text("remote.copyRelativePath"), Icon: lucide.Copy, Shortcut: "⌘⌥⇧C"},
+		{Key: "name", Label: i18n.Text("remote.copyName"), Icon: lucide.Copy},
+		{Key: "insert", Label: i18n.Text("remote.insertPathInTerminal"), Icon: lucide.Terminal},
 	}
 	if directory {
 		items := []ui.MenuItem{
-			{Key: "split", Label: "在新分屏中打开", Icon: lucide.Columns2},
-			{Key: "session", Label: "在新会话中打开", Icon: lucide.Plus},
+			{Key: "split", Label: i18n.Text("remote.openInNewPane"), Icon: lucide.Columns2},
+			{Key: "session", Label: i18n.Text("remote.openInNewSession"), Icon: lucide.Plus},
 		}
 		if remote {
 			items = append(items, native...)
@@ -75,14 +77,14 @@ func fileContextItems(directory, git, remote bool) []ui.MenuItem {
 		items = append(items, ui.MenuItem{Divider: true})
 		items = append(items, copyItems...)
 		return append(items, ui.MenuItem{Divider: true},
-			ui.MenuItem{Key: "pin", Label: "设为文件页根目录", Icon: lucide.Pin},
-			ui.MenuItem{Key: "refresh", Label: "刷新", Icon: lucide.RefreshCw})
+			ui.MenuItem{Key: "pin", Label: i18n.Text("remote.pinFileRoot"), Icon: lucide.Pin},
+			ui.MenuItem{Key: "refresh", Label: i18n.Text("remote.refresh"), Icon: lucide.RefreshCw})
 	}
-	items := []ui.MenuItem{{Key: "preview", Label: "预览", Icon: lucide.Eye}}
+	items := []ui.MenuItem{{Key: "preview", Label: i18n.Text("remote.preview"), Icon: lucide.Eye}}
 	items = append(items, native...)
 	items = append(items, ui.MenuItem{Divider: true})
 	items = append(items, copyItems...)
-	return append(items, ui.MenuItem{Key: "split", Label: "在新分屏中打开所在目录", Icon: lucide.Columns2})
+	return append(items, ui.MenuItem{Key: "split", Label: i18n.Text("remote.openParentInNewPane"), Icon: lucide.Columns2})
 }
 
 func (w *Window) fileContextMenu(c *ui.Context, id ui.ID, point geom.Point, path string, directory bool) {
@@ -92,7 +94,7 @@ func (w *Window) fileContextMenu(c *ui.Context, id ui.ID, point geom.Point, path
 	if !remote {
 		items = w.fileTreeMenu(path, directory, items)
 		if w.client != nil && w.client.Welcome.Capabilities&ipc.TypedTabsV1 != 0 {
-			items = append(items, ui.MenuItem{Key: "terminal-tab", Label: "在新标签页中打开终端", Icon: lucide.Terminal})
+			items = append(items, ui.MenuItem{Key: "terminal-tab", Label: i18n.Text("remote.openTerminalInNewTab"), Icon: lucide.Terminal})
 		}
 	}
 	if w.client == nil || w.client.Welcome.Capabilities&ipc.FileActionsV1 == 0 {
@@ -119,54 +121,54 @@ func (w *Window) fileTreeMenu(key string, directory bool, base []ui.MenuItem) []
 	editable := w.writableFileTree()
 	if editable {
 		items = append(items,
-			ui.MenuItem{Key: "new-file", Label: "新文件", Icon: lucide.FilePlus},
-			ui.MenuItem{Key: "new-folder", Label: "新建文件夹", Icon: lucide.FolderPlus})
+			ui.MenuItem{Key: "new-file", Label: i18n.Text("remote.newFile"), Icon: lucide.FilePlus},
+			ui.MenuItem{Key: "new-folder", Label: i18n.Text("remote.newFolder"), Icon: lucide.FolderPlus})
 		if key != "." {
-			items = append(items, ui.MenuItem{Key: "copy-file", Label: "复制", Icon: lucide.Copy})
+			items = append(items, ui.MenuItem{Key: "copy-file", Label: i18n.Text("sidebar.copy"), Icon: lucide.Copy})
 		}
 		if key != "." && !directory {
-			items = append(items, ui.MenuItem{Key: "duplicate", Label: "创建副本", Icon: lucide.Files})
+			items = append(items, ui.MenuItem{Key: "duplicate", Label: i18n.Text("remote.duplicateFile"), Icon: lucide.Files})
 		}
 		if directory && w.manager != nil && w.manager.copiedFile.root == f.root.Path && w.manager.copiedFile.relative != "" {
-			items = append(items, ui.MenuItem{Key: "paste-file", Label: "粘贴", Icon: lucide.ClipboardPaste})
+			items = append(items, ui.MenuItem{Key: "paste-file", Label: i18n.Text("sidebar.paste"), Icon: lucide.ClipboardPaste})
 		}
 		items = append(items, ui.MenuItem{Divider: true})
 	}
 	if directory {
 		if w.canSearchFiles() {
-			items = append(items, ui.MenuItem{Key: "find", Label: "在文件夹中查找", Icon: lucide.Search, Shortcut: "⌘⇧F"})
+			items = append(items, ui.MenuItem{Key: "find", Label: i18n.Text("remote.findInFolder"), Icon: lucide.Search, Shortcut: "⌘⇧F"})
 		}
 		if slices.Contains(f.expanded, key) {
-			items = append(items, ui.MenuItem{Key: "collapse", Label: "折叠文件夹", Icon: lucide.FolderClosed})
+			items = append(items, ui.MenuItem{Key: "collapse", Label: i18n.Text("remote.collapseFolder"), Icon: lucide.FolderClosed})
 		}
 	} else {
 		if w.client != nil && w.client.Welcome.Capabilities&ipc.GitPolishV1 != 0 {
-			items = append(items, ui.MenuItem{Key: "file-git-history", Label: "查看文件历史", Icon: lucide.History})
+			items = append(items, ui.MenuItem{Key: "file-git-history", Label: i18n.Text("remote.fileHistory"), Icon: lucide.History})
 		}
 		switch strings.ToLower(filepath.Ext(key)) {
 		case ".md", ".markdown":
-			items = append(items, ui.MenuItem{Key: "markdown", Label: "打开 Markdown 预览", Icon: lucide.BookOpen})
+			items = append(items, ui.MenuItem{Key: "markdown", Label: i18n.Text("remote.openMarkdownPreview"), Icon: lucide.BookOpen})
 		case ".html", ".htm", ".svg", ".png", ".jpeg", ".jpg", ".gif", ".webp":
 			if fileDefaultBrowser() != "" {
-				items = append(items, ui.MenuItem{Key: "browser", Label: "在浏览器中打开", Icon: lucide.Globe})
+				items = append(items, ui.MenuItem{Key: "browser", Label: i18n.Text("remote.openInBrowser"), Icon: lucide.Globe})
 			}
 		}
 	}
-	openWith := []ui.MenuItem{{Key: "reveal", Label: "在文件管理器中显示", Icon: lucide.FolderOpen},
-		{Key: "open", Label: "默认应用", Icon: lucide.ExternalLink}}
+	openWith := []ui.MenuItem{{Key: "reveal", Label: i18n.Text("sidebar.revealInFileManager"), Icon: lucide.FolderOpen},
+		{Key: "open", Label: i18n.Text("remote.defaultApp"), Icon: lucide.ExternalLink}}
 	if runtime.GOOS == "darwin" {
 		openWith[0].Label = "Finder"
 	}
 	for _, app := range installedFileEditors() {
 		openWith = append(openWith, ui.MenuItem{Key: "open-with:" + app.target, Label: app.name, Icon: lucide.Code})
 	}
-	items = append(items, ui.MenuItem{Key: "open-with", Label: "打开于", Icon: lucide.ExternalLink, Children: openWith})
+	items = append(items, ui.MenuItem{Key: "open-with", Label: i18n.Text("remote.openWith"), Icon: lucide.ExternalLink, Children: openWith})
 	items = append(items, ui.MenuItem{Divider: true})
 	items = append(items, base...)
 	if editable && key != "." {
 		items = append(items, ui.MenuItem{Divider: true},
-			ui.MenuItem{Key: "rename-file", Label: "重命名", Icon: lucide.Pencil, Shortcut: "↵"},
-			ui.MenuItem{Key: "trash-file", Label: "删除", Icon: lucide.Trash2, Shortcut: "⌘⌫", Danger: true})
+			ui.MenuItem{Key: "rename-file", Label: i18n.Text("sidebar.rename"), Icon: lucide.Pencil, Shortcut: "↵"},
+			ui.MenuItem{Key: "trash-file", Label: i18n.Text("sidebar.delete"), Icon: lucide.Trash2, Shortcut: "⌘⌫", Danger: true})
 	}
 	return items
 }
@@ -222,7 +224,7 @@ func (w *Window) gitContextMenu(c *ui.Context, row *ui.Box, selected gitSelectio
 		items = slices.DeleteFunc(items, func(item ui.MenuItem) bool { return item.Key != "diff" })
 	}
 	if w.client != nil && w.client.Welcome.Capabilities&ipc.GitPolishV1 != 0 {
-		items = append(items, ui.MenuItem{Key: "file-git-history", Label: "查看文件历史", Icon: lucide.History})
+		items = append(items, ui.MenuItem{Key: "file-git-history", Label: i18n.Text("remote.fileHistory"), Icon: lucide.History})
 	}
 	if w.client == nil || w.client.Welcome.Capabilities&ipc.FileActionsV1 == 0 {
 		for i := range items {
@@ -357,7 +359,7 @@ func (w *Window) fileActionError(err error) {
 func terminalPathLiteral(path, shellName string) (string, error) {
 	if runtime.GOOS == "windows" {
 		if strings.ContainsAny(path, "%!\"\r\n") {
-			return "", fmt.Errorf("path contains characters requiring manual input in the Windows shell")
+			return "", errors.New(i18n.Text("remote.windowsShellManualPath"))
 		}
 		if strings.HasPrefix(strings.ToLower(shellName), "pwsh") || strings.HasPrefix(strings.ToLower(shellName), "powershell") {
 			return "'" + strings.ReplaceAll(path, "'", "''") + "'", nil
@@ -372,7 +374,7 @@ func terminalPathLiteral(path, shellName string) (string, error) {
 		return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'", nil
 	}
 	if shellName != "bash" && shellName != "zsh" {
-		return "", fmt.Errorf("this shell requires manual input for paths with control characters")
+		return "", errors.New(i18n.Text("remote.shellManualControlCharacters"))
 	}
 	var escaped strings.Builder
 	escaped.WriteString("$'")

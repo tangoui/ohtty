@@ -2,6 +2,7 @@ package window
 
 import (
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
@@ -39,9 +40,9 @@ func (entry conversationTab) members() []string {
 
 func (entry conversationTab) shape() string {
 	if entry.tab.Kind == model.ChatTab || entry.pane != nil && entry.pane.ChatOpen {
-		return "聊天"
+		return i18n.Text("chat.surfaceChat")
 	}
-	return "终端"
+	return i18n.Text("chat.surfaceTerminal")
 }
 
 func conversationTabs(state model.State, session model.Session, activeTab string) []conversationTab {
@@ -235,7 +236,7 @@ func (w *Window) conversationTitle(session model.Session, entry conversationTab)
 		}
 	}
 	if entry.agentSplit && entry.tab.Name == "" {
-		return "分屏终端"
+		return i18n.Text("chat.splitTerminal")
 	}
 	return w.tabTitle(session, entry.tab)
 }

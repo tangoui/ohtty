@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
@@ -24,13 +25,13 @@ func (w *Window) commandPalette(c *ui.Context) {
 	var items []ui.CommandItem
 	if !w.paletteAttention {
 		items = []ui.CommandItem{
-			{Value: "new", Group: "操作", Label: "新建会话", Icon: lucide.Plus, Shortcut: "⌘N", Disabled: w.client == nil},
-			{Value: "settings", Group: "操作", Label: "设置", Icon: lucide.Settings, Shortcut: "⌘,"},
+			{Value: "new", Group: i18n.Text("projects.actions"), Label: i18n.Text("picker.newSession"), Icon: lucide.Plus, Shortcut: "⌘N", Disabled: w.client == nil},
+			{Value: "settings", Group: i18n.Text("projects.actions"), Label: i18n.Text("projects.settings"), Icon: lucide.Settings, Shortcut: "⌘,"},
 		}
 		if w.view.session != "" {
 			for _, item := range w.tabCreationItems() {
 				if !item.Divider && len(item.Children) == 0 {
-					items = append(items, ui.CommandItem{Value: "tab:" + item.Key, Group: "标签页", Label: item.Label,
+					items = append(items, ui.CommandItem{Value: "tab:" + item.Key, Group: i18n.Text("projects.tabs"), Label: item.Label,
 						Icon: item.Icon, Shortcut: item.Shortcut, Disabled: item.Disabled || w.client == nil})
 				}
 			}
@@ -38,9 +39,9 @@ func (w *Window) commandPalette(c *ui.Context) {
 	}
 	if !w.paletteAttention && w.supportsSSH() {
 		for _, host := range w.state.SSHHosts {
-			items = append(items, ui.CommandItem{Value: "tab:ssh-tab:" + host.ID, Group: "SSH", Label: "连接 " + host.Name, Icon: lucide.Server})
+			items = append(items, ui.CommandItem{Value: "tab:ssh-tab:" + host.ID, Group: "SSH", Label: i18n.Text("projects.connectHost", "host", host.Name), Icon: lucide.Server})
 			if w.remoteToolsAvailable() {
-				items = append(items, ui.CommandItem{Value: "tab:sftp:" + host.ID, Group: "SSH", Label: "打开 " + host.Name + " 的远程文件", Icon: lucide.Folder})
+				items = append(items, ui.CommandItem{Value: "tab:sftp:" + host.ID, Group: "SSH", Label: i18n.Text("projects.openRemoteFiles", "host", host.Name), Icon: lucide.Folder})
 			}
 		}
 	}
@@ -55,16 +56,16 @@ func (w *Window) commandPalette(c *ui.Context) {
 		}
 		directory := w.sessionDirectory(session)
 		location := inspectLabel(homePath(w.home, directory))
-		items = append(items, ui.CommandItem{Value: "session:" + session.ID, Group: "会话",
+		items = append(items, ui.CommandItem{Value: "session:" + session.ID, Group: i18n.Text("projects.sessions"),
 			Label:    paletteLocation(label, location, labelWidth, style),
 			Keywords: []string{session.Dir, directory, location}, Icon: lucide.Terminal})
 	}
-	dialogTitle, empty := "命令面板", "没有匹配的会话或操作"
+	dialogTitle, empty := i18n.Text("projects.commandPalette"), i18n.Text("projects.noMatches")
 	if w.paletteAttention {
-		dialogTitle, empty = "提醒中心", "没有待处理会话"
+		dialogTitle, empty = i18n.Text("projects.attentionCenter"), i18n.Text("projects.noSessionsNeedAttention")
 	}
 	adaptiveModal(c, &w.paletteOpen, dialogTitle, chooserWidth).NoFooter().Closable(false).Body(func() {
-		item, selected := ui.Command(c, items).Placeholder("搜索会话").Empty(empty).
+		item, selected := ui.Command(c, items).Placeholder(i18n.Text("projects.searchSessions")).Empty(empty).
 			MaxHeight(panelBodyHeight(c.Size().H, modalChrome(c, false)+tokens.InputHeight)).Layout(layout.Fill()).Selected()
 		if !selected {
 			return
@@ -74,7 +75,7 @@ func (w *Window) commandPalette(c *ui.Context) {
 		case "new":
 			w.openCreate()
 		case "settings":
-			w.openSettingsSection("通用")
+			w.openSettingsSection(generalSection)
 		default:
 			if id, ok := strings.CutPrefix(item.Value, "session:"); ok {
 				w.showSession(id)

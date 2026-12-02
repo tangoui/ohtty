@@ -1,10 +1,10 @@
 package window
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -16,12 +16,21 @@ import (
 
 func (w *Window) toolOperationFooter(c *ui.Context, session *model.Session, tab *model.Tab, pane model.Pane, width float32) {
 	action, _, _ := strings.Cut(pane.Command.Text, " ")
-	status, color, glyph := action+"完成", c.Theme.Success.Text, lucide.CircleCheck
+	request := pane.Command.ToolOperationRequest()
+	status, color, glyph := i18n.Text("agentTools.operationComplete", "operation", action), c.Theme.Success.Text, lucide.CircleCheck
+	switch request.Action {
+	case "install":
+		status = i18n.Text("agentTools.installComplete")
+	case "update":
+		status = i18n.Text("agentTools.updateComplete")
+	case "uninstall":
+		status = i18n.Text("agentTools.uninstallComplete")
+	}
 	failed := pane.ToolOperationFailed()
 	if failed {
-		status, color, glyph = fmt.Sprintf("失败 · 退出码 %d", pane.ExitCode), c.Theme.Error.Text, lucide.CircleAlert
+		status, color, glyph = i18n.Text("agentTools.operationFailed", "code", pane.ExitCode), c.Theme.Error.Text, lucide.CircleAlert
 		if pane.Status == model.Interrupted {
-			status = "操作已中断"
+			status = i18n.Text("agentTools.interrupted")
 		}
 	}
 	paintStatus := func() {
@@ -33,20 +42,20 @@ func (w *Window) toolOperationFooter(c *ui.Context, session *model.Session, tab 
 	paintActions := func() {
 		ui.Row(c, func() {
 			if failed {
-				if ui.Button(c, "重试").Small().Primary().Disabled(!w.agentToolsSupported() || w.agentTools.pending).Clicked() {
+				if ui.Button(c, i18n.Text("chat.retry")).Small().Primary().Disabled(!w.agentToolsSupported() || w.agentTools.pending).Clicked() {
 					w.previewAgentToolRetry(session.ID, tab.ID, pane.ID)
 				}
-				if ui.Button(c, "查看 AI 工具").Small().Clicked() {
+				if ui.Button(c, i18n.Text("chat.viewAITools")).Small().Clicked() {
 					w.openToolOperationSettings(session.ID, tab, nil)
 				}
 				return
 			}
 			tool, known := agent.Lookup(pane.Command.AgentName)
-			if known && pane.Command.ToolOperationRequest().Action != "uninstall" &&
-				ui.Button(c, "打开 "+tool.Name).Small().Primary().Disabled(w.client == nil || w.busy).Clicked() {
+			if known && request.Action != "uninstall" &&
+				ui.Button(c, i18n.Text("agentTools.openTool", "tool", tool.Name)).Small().Primary().Disabled(w.client == nil || w.busy).Clicked() {
 				w.openToolOperationAgent(session, tab, pane)
 			}
-			if ui.Button(c, "关闭标签").Small().Disabled(w.client == nil || w.busy).Clicked() {
+			if ui.Button(c, i18n.Text("agentTools.closeTab")).Small().Disabled(w.client == nil || w.busy).Clicked() {
 				w.closeTab(tab.ID)
 			}
 		}, layout.End(), layout.Middle(), layout.Gap(6), layout.WrapItems())
@@ -65,7 +74,7 @@ func (w *Window) toolOperationFooter(c *ui.Context, session *model.Session, tab 
 		}
 	}
 	ui.Column(c, bar, layout.Shrink(0), layout.PadVH(8, 12)).Bg(c.Theme.ItemHoverBg).
-		Border(1, c.Theme.BorderSecondary).Radius(8).Semantics(a11y.RoleGroup, "AI 工具操作结果")
+		Border(1, c.Theme.BorderSecondary).Radius(8).Semantics(a11y.RoleGroup, i18n.Text("agentTools.operationResult"))
 }
 
 func (w *Window) openToolOperationAgent(session *model.Session, tab *model.Tab, pane model.Pane) {

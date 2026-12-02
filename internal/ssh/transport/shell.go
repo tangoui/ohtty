@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -22,16 +23,16 @@ func (c *connection) Close() {
 }
 
 func (p *Process) shell(conn *connection, options Options) (int, bool) {
-	p.stage("shell", "正在启动远程终端")
+	p.stage("shell", i18n.NewError("backend.sshStartingTerminal"))
 	release := contextClose(p.ctx, conn.Close)
 	defer release()
 	session, err := p.openShell(conn.target, options)
 	if err != nil {
-		p.stage("failed", "远程主机未能启动终端")
+		p.stage("failed", i18n.NewError("backend.sshTerminalStartFailed"))
 		return 1, false
 	}
 	defer session.Close()
-	p.stage("ready", "")
+	p.stage("ready", nil)
 	done := make(chan error, 1)
 	go func() { done <- session.Wait() }()
 	var keepalive <-chan time.Time
@@ -68,7 +69,7 @@ func (p *Process) shell(conn *connection, options Options) (int, bool) {
 					return 1, true
 				}
 			case <-timeout.C:
-				p.stage("reconnecting", "等待原 SSH 通道恢复")
+				p.stage("reconnecting", i18n.NewError("backend.sshWaitingForChannel"))
 				grace := time.NewTimer(22 * time.Second)
 				select {
 				case err := <-ping:
@@ -76,7 +77,7 @@ func (p *Process) shell(conn *connection, options Options) (int, bool) {
 					if err != nil {
 						return 1, true
 					}
-					p.stage("ready", "")
+					p.stage("ready", nil)
 				case <-grace.C:
 					return 1, true
 				case <-p.ctx.Done():

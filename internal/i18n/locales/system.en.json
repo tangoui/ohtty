@@ -1,0 +1,17 @@
+{
+  "system.startMigration": "Start the ohtty background service to migrate {path}",
+  "system.migrationTargetExists": "The destination {path} already exists or cannot be read",
+  "system.migrationBackupFailed": "Could not back up the previous data directory: {error}",
+  "system.migrationFailed": "Could not migrate the data directory (backup saved to {path}): {error}",
+  "system.migrationUnknownContent": "The old directory was preserved because it contains unrecognized files",
+  "system.migrationUnknownEvents": "The old directory was preserved because its event queue contains unrecognized files",
+  "system.bootTimeout": "Timed out waiting for the background service",
+  "system.bootExit": "The background service exited: {error}",
+  "system.restartTimeout": "Waiting for the background service: {error}",
+  "system.removeLegacy": "Existing sessions or hooks may still use the compatibility launcher. Refresh its status and try again.",
+  "system.connectLegacy": "Could not connect to the previous background service: {error}",
+  "system.quitLegacy": "Could not stop the previous background service: {error}",
+  "system.waitLegacy": "Waiting for the previous background service to stop: {error}",
+  "system.waitLegacyListener": "Waiting for the previous background service to release its socket: {error}",
+  "system.waitCurrent": "Waiting for the ohtty background service: {error}"
+}

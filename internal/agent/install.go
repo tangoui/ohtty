@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type ToolRequest struct {
@@ -49,20 +50,20 @@ var scripts = map[ID]string{
 func PlanToolOperation(request ToolRequest, current Instance, resolve func(string) string) (ToolPlan, error) {
 	item, known := Lookup(request.AgentID)
 	if !known || request.AgentID == "claude-agent-teams" {
-		return ToolPlan{}, errors.New("请选择可独立管理的 AI CLI")
+		return ToolPlan{}, i18n.NewError("backend.toolUnsupported")
 	}
-	labels := map[string]string{"install": "安装", "update": "更新", "uninstall": "卸载"}
-	label, valid := labels[request.Action]
+	titleKeys := map[string]string{"install": "backend.toolInstallTitle", "update": "backend.toolUpdateTitle", "uninstall": "backend.toolUninstallTitle"}
+	titleKey, valid := titleKeys[request.Action]
 	if !valid {
-		return ToolPlan{}, errors.New("未知工具操作")
+		return ToolPlan{}, i18n.NewError("backend.toolActionUnknown")
 	}
 	if request.Action == "install" && current.Path != "" {
-		return ToolPlan{}, errors.New("已检测到此工具，请选择更新或卸载")
+		return ToolPlan{}, i18n.NewError("backend.toolAlreadyInstalled")
 	}
 	if request.Action != "install" && current.Path == "" {
-		return ToolPlan{}, errors.New("未找到此工具")
+		return ToolPlan{}, i18n.NewError("backend.toolMissing")
 	}
-	result := ToolPlan{Request: request, Title: label + " " + item.Name, Fingerprint: current.Fingerprint}
+	result := ToolPlan{Request: request, Title: i18n.T(i18n.Chinese, titleKey, "tool", item.Name), Fingerprint: current.Fingerprint}
 	pkg, formula := npmPackages[request.AgentID], brewFormula[request.AgentID]
 	source := current.Source
 	if request.Action == "install" {
@@ -125,14 +126,14 @@ func PlanToolOperation(request ToolRequest, current Instance, resolve func(strin
 		result.Source = download
 	}
 	if program == "" {
-		return ToolPlan{}, errors.New("安装渠道无法确认，请查看官方文档")
+		return ToolPlan{}, i18n.NewError("backend.toolSourceUnknown")
 	}
 	if resolve == nil {
-		return ToolPlan{}, errors.New("找不到对应的包管理器")
+		return ToolPlan{}, i18n.NewError("backend.toolInstallerMissing")
 	}
 	result.Executable = resolve(program)
 	if !filepath.IsAbs(result.Executable) && !path.IsAbs(result.Executable) {
-		return ToolPlan{}, errors.New("找不到对应的包管理器")
+		return ToolPlan{}, i18n.NewError("backend.toolInstallerMissing")
 	}
 	if result.Source == "" {
 		result.Source = source
@@ -156,7 +157,7 @@ func (p ToolPlan) Preview() string {
 // CommandLabel is a short preview for the UI. Execution uses Executable and Args.
 func (p ToolPlan) CommandLabel() string {
 	if strings.HasPrefix(p.Source, "https://") {
-		return "官方安装脚本 · " + p.Source
+		return i18n.Text("backend.officialScriptSource", "source", p.Source)
 	}
 	name := path.Base(strings.ReplaceAll(p.Executable, "\\", "/"))
 	if p.Source == "npm" {
@@ -193,14 +194,14 @@ func InstallHint(id ID) string {
 	}
 	if formula := brewFormula[id]; formula != "" {
 		if id == "claude" || id == "droid" {
-			return "Homebrew cask 或官方安装渠道"
+			return i18n.Text("backend.brewCaskOrOfficialSource")
 		}
 		return "Homebrew · " + formula
 	}
 	if scripts[id] != "" {
-		return "官方安装脚本"
+		return i18n.Text("backend.officialScript")
 	}
-	return "参阅官方文档"
+	return i18n.Text("backend.seeOfficialDocs")
 }
 
 func LatestVersion(ctx context.Context, client *http.Client, instance Instance) string {

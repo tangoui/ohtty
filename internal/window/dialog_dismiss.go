@@ -1,6 +1,7 @@
 package window
 
 import (
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/geom"
 	"github.com/tangoui/tango/ui/layout"
@@ -19,8 +20,8 @@ func (d *draftDismiss) finish(c *ui.Context, open *bool, dismissed, dirty bool) 
 	if !d.confirm {
 		return
 	}
-	dialog := adaptiveModal(c, &d.confirm, "放弃未保存的修改？", confirmWidth).
-		Centered().Danger().OkText("放弃").CancelText("继续编辑").
+	dialog := adaptiveModal(c, &d.confirm, i18n.Text("draft.discardTitle"), confirmWidth).
+		Centered().Danger().OkText(i18n.Text("draft.discard")).CancelText(i18n.Text("draft.keepEditing")).
 		Body(func() {})
 	if dialog.Ok() && !dialog.Cancelled() {
 		*open, d.confirm = false, false

@@ -59,7 +59,7 @@ function navigation(locale: 'zh' | 'en') {
 
 export default defineConfig({
   title: 'ohtty',
-  description: '让多个编程 Agent 在分屏终端中并行工作',
+  description: '轻量级 Agent 平台：任何 Agent，一个终端',
   base,
   appearance: 'dark',
   head: [['link', { rel: 'icon', type: 'image/png', href: base + logo.slice(1) }]],
@@ -83,7 +83,7 @@ export default defineConfig({
     en: {
       label: 'English',
       lang: 'en-US',
-      description: 'A terminal workspace for running coding agents side by side',
+      description: 'A lightweight agent platform: any agent, one terminal',
       themeConfig: navigation('en'),
     },
   },

@@ -11,6 +11,8 @@ import (
 	"github.com/ebitengine/purego/cstrings"
 	"github.com/ebitengine/purego/objc"
 	"golang.org/x/sys/unix"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 func renameInspectionFile(root *os.Root, from, to string) error {
@@ -39,7 +41,7 @@ func trashInspectionPath(ctx context.Context, path string) (string, error) {
 		if failure != 0 {
 			return "", errors.New(cstrings.NSStringToString(failure.Send(objc.RegisterName("localizedDescription"))))
 		}
-		return "", errors.New("无法将项目移到废纸篓")
+		return "", i18n.NewError("backend.trashFailed")
 	}
 	return cstrings.NSStringToString(result.Send(objc.RegisterName("path"))), nil
 }

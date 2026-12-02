@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
@@ -33,7 +33,7 @@ type inventoryEntry struct {
 	inventoryData
 	revision                           uint64
 	attempted                          time.Time
-	problem                            string
+	problem                            error
 	running, forced, checking, checked bool
 	dirty                              bool
 	pending                            inventoryJob
@@ -108,17 +108,17 @@ func (c *inventoryCache) close() {
 	c.workers.Wait()
 }
 
-func (e *inventoryEntry) snapshot(host string) ipc.AgentInventoryUpdate {
+func (e *inventoryEntry) snapshot(host string) (ipc.AgentInventoryUpdate, error) {
 	return ipc.AgentInventoryUpdate{
 		AgentInventoryStatus: ipc.AgentInventoryStatus{
 			Host: host, At: e.At, Revision: e.revision,
-			Refreshing: e.running, UpdatesChecked: e.checked, Problem: e.problem,
+			Refreshing: e.running, UpdatesChecked: e.checked,
 		},
 		Agents: e.Agents,
-	}
+	}, e.problem
 }
 
-func (d *Daemon) requestInventory(host string, job inventoryJob) ipc.AgentInventoryUpdate {
+func (d *Daemon) requestInventory(host string, job inventoryJob) (ipc.AgentInventoryUpdate, error) {
 	c := d.inventory
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -148,13 +148,13 @@ func (d *Daemon) startInventoryLocked(host string, entry *inventoryEntry, job in
 	c.revision++
 	entry.revision = c.revision
 	entry.running, entry.forced, entry.checking = true, job.force, job.updates
-	entry.checked, entry.problem = false, ""
+	entry.checked, entry.problem = false, nil
 	entry.dirty = false
 	entry.attempted = time.Now()
 	prior := entry.inventoryData
-	started := entry.snapshot(host)
+	started, _ := entry.snapshot(host)
 	c.workers.Go(func() {
-		d.publishInventory(started)
+		d.publishInventory(started, nil)
 		data, err := d.scanInventory(c.ctx, host, job, prior)
 		c.mu.Lock()
 		if c.ctx.Err() != nil {
@@ -163,7 +163,7 @@ func (d *Daemon) startInventoryLocked(host string, entry *inventoryEntry, job in
 		}
 		entry.running, entry.checked = false, job.updates
 		if err != nil {
-			entry.problem = err.Error()
+			entry.problem = err
 		} else {
 			entry.inventoryData = data
 			select {
@@ -177,9 +177,9 @@ func (d *Daemon) startInventoryLocked(host string, entry *inventoryEntry, job in
 			entry.pending = inventoryJob{}
 			d.startInventoryLocked(host, entry, next)
 		}
-		update := entry.snapshot(host)
+		update, problem := entry.snapshot(host)
 		c.mu.Unlock()
-		d.publishInventory(update)
+		d.publishInventory(update, problem)
 	})
 }
 
@@ -263,10 +263,11 @@ func (d *Daemon) inventoryPreferences(items []agent.Inventory) []agent.Inventory
 	return items
 }
 
-func (d *Daemon) publishInventory(update ipc.AgentInventoryUpdate) {
-	frame := ipc.Marshal(ipc.AgentInventoryChanged, 0, 0, update.Revision, update)
+func (d *Daemon) publishInventory(update ipc.AgentInventoryUpdate, problem error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	update.Problem = i18n.ErrorText(d.state.Settings.Language, problem)
+	frame := ipc.Marshal(ipc.AgentInventoryChanged, 0, 0, update.Revision, update)
 	for peer, caps := range d.peers {
 		if caps&ipc.AgentInventoryV1 != 0 {
 			peer.Send(frame)
@@ -281,9 +282,10 @@ func (d *Daemon) cachedInventory(request ipc.Control, host string, term *termina
 		}
 	}
 	if host == "" {
-		return fail(errors.New("请选择 SSH 主机的标签页"))
+		return fail(i18n.NewError("backend.sshTabRequired"))
 	}
-	update := d.requestInventory(host, inventoryJob{term: term, force: request.Name == "refresh-login-path", updates: request.AgentUpdates})
+	update, problem := d.requestInventory(host, inventoryJob{term: term, force: request.Name == "refresh-login-path", updates: request.AgentUpdates})
+	update.Problem = i18n.ErrorText(d.language(), problem)
 	items := update.Agents
 	if request.AgentName != "" {
 		items = nil

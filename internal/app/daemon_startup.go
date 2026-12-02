@@ -2,8 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,25 +51,33 @@ func startDaemon(ctx context.Context, executable string, profile ipc.Profile) er
 	status := filepath.Join(dir, daemonStartupError)
 	for {
 		if data, err := os.ReadFile(status); err == nil {
-			return errors.New(string(data))
+			return readStartupError(data)
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-deadline.C:
-			return errors.New("等待后台服务启动超时")
+			return i18n.NewError("system.bootTimeout")
 		case err := <-exited:
 			if data, readErr := os.ReadFile(status); readErr == nil {
-				return errors.New(string(data))
+				return readStartupError(data)
 			}
 			if err != nil {
-				return fmt.Errorf("后台服务退出: %w", err)
+				return i18n.WrapError(err, "system.bootExit", "error", err)
 			}
 			// A duplicate can exit because another daemon is already starting.
 			exited = nil
 		case <-ticker.C:
 		}
 	}
+}
+
+func readStartupError(data []byte) error {
+	var reason i18n.ErrorVersions
+	if json.Unmarshal(data, &reason) == nil && reason.Original != "" {
+		return reason
+	}
+	return errors.New(string(data))
 }
 
 func reportDaemonStartupError(dir string, reason error) {
@@ -80,7 +89,7 @@ func reportDaemonStartupError(dir string, reason error) {
 		return
 	}
 	defer os.Remove(file.Name())
-	_, err = file.WriteString(reason.Error())
+	err = json.NewEncoder(file).Encode(i18n.Versions(reason))
 	if errors.Join(err, file.Close()) == nil {
 		_ = os.Link(file.Name(), filepath.Join(dir, daemonStartupError))
 	}

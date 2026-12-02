@@ -1,13 +1,14 @@
 package window
 
 import (
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
 )
 
-var remoteFilesEntry = ui.MenuItem{Key: "openRemoteFiles", Label: "打开远程文件", Icon: lucide.FolderOpen}
+var remoteFilesEntry = ui.MenuItem{Key: "openRemoteFiles", Icon: lucide.FolderOpen}
 
 func sshSessionTab(session model.Session) *model.Tab {
 	if tab := session.Tab(session.ActiveTab); tab != nil && tab.Kind == model.SSHTab {
@@ -24,11 +25,11 @@ func sshSessionTab(session model.Session) *model.Tab {
 func (w *Window) fileTransferEnabled(id string) bool {
 	host := w.state.SSHHost(id)
 	if host == nil {
-		w.reportProblem("主机不存在")
+		w.reportProblem(i18n.Text("remote.hostNotFound"))
 		return false
 	}
 	if !host.TransferConfig().Enabled {
-		w.reportProblem("文件传输未启用，请先编辑主机连接配置")
+		w.reportProblem(i18n.Text("remote.enableTransferFirst"))
 		return false
 	}
 	return true
@@ -63,11 +64,13 @@ func (w *Window) openSSHTabFiles(session model.Session, tab model.Tab, pane stri
 }
 
 func (w *Window) sshFileMenu(c *ui.Context, s model.Session, tab model.Tab, title string, shape bool) bool {
-	action := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{remoteFilesEntry}).Trigger(ui.TriggerClick), func() {
+	action := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{localizedRemoteFilesEntry()}).Trigger(ui.TriggerClick), func() {
 		if shape {
-			shapeMenuTrigger(c, "终端", title+" · 终端形态菜单", lucide.ChevronDown, w.tabs.active == tab.ID)
+			terminal := i18n.Text("sidebar.terminal")
+			label := i18n.Text("sidebar.conversationViewMenu", "name", title, "view", terminal)
+			shapeMenuTrigger(c, terminal, label, lucide.ChevronDown, w.tabs.active == tab.ID)
 		} else {
-			ui.IconButton(c, lucide.Ellipsis, "标签页操作 "+title).Size(20, 14)
+			ui.IconButton(c, lucide.Ellipsis, i18n.Text("remote.tabActions", "name", title)).Size(20, 14)
 		}
 	}).Clicked()
 	if action == remoteFilesEntry.Key {

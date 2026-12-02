@@ -1,13 +1,11 @@
 package e2e
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -23,7 +21,7 @@ func TestE2EAgentEnvironmentScrub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	profile, err := ipc.NewProfile(root)
 	if err != nil {
 		t.Fatal(err)
@@ -59,14 +57,9 @@ fi
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = daemon.Process.Kill(); _ = daemon.Wait() }()
+	reapFixtureDaemon(t, daemon, profile)
 	remote := waitRenameIPC(t, profile)
 	defer remote.Close()
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		_ = remote.Call(ctx, ipc.Control{Op: "shutdownAll"}, nil)
-	}()
 	for _, kind := range []model.CommandKind{model.Claude, model.Shell} {
 		var pane ipc.Result
 		if err := remote.Call(t.Context(), ipc.Control{Op: "create", Dir: root, Command: model.Command{Kind: kind}}, &pane); err != nil {

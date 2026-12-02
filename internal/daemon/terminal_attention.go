@@ -226,7 +226,7 @@ func (d *Daemon) scanApproval(t *terminal) {
 	t.lastApproval = key
 	_ = d.publishAttentionLocked(model.AttentionEvent{
 		SessionID: owner.ID, PaneID: t.paneID, Reason: reason, Source: string(agent),
-		Summary: reason.Label(), Guessed: true,
+		Guessed: true,
 	})
 }
 
@@ -258,10 +258,10 @@ func claudeScreenReason(screen string) model.Reason {
 	return ""
 }
 
-func (d *Daemon) acknowledgeTerminalInput(t *terminal) {
+func (d *Daemon) acknowledgeTerminalInput(key streamKey, t *terminal) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.terminals[t.paneID] != t {
+	if d.terminals[t.paneID] != t || d.attentionFocus[key] != t.paneID {
 		return
 	}
 	current := d.state.Attention.Latest[t.paneID]

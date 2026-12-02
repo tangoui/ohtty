@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -23,7 +23,7 @@ func searchInspectionFiles(ctx context.Context, root *os.Root, req ipc.Inspectio
 	}
 	name := strings.TrimSpace(req.Query)
 	if name == "" || len(name) > 1024 || req.Root == "" {
-		return result, errors.New("请输入要查找的文字")
+		return result, i18n.NewError("backend.searchTextRequired")
 	}
 	query := strings.ToLower(name)
 	const maxBytes = 32 << 20

@@ -26,7 +26,7 @@ func TestHostSettingsCardsAndDrawer(t *testing.T) {
 				th = theme.Shadcn(theme.Dark())
 			}
 			tuneWindowTheme(th)
-			w := &Window{settingsOpen: true, settingsSection: "主机", client: &client.Client{}}
+			w := &Window{settingsOpen: true, settingsSection: hostsSection, client: &client.Client{}}
 			w.client.Welcome.Capabilities = ipc.TerminalSSHV1
 			w.state.SSHHosts = []model.SSHHost{
 				{ID: "prod", Name: "prod-01", Host: "192.0.2.21", User: "deploy", Port: 65535, Auth: "agent", JumpID: "bastion", DefaultDir: "/srv/app"},
@@ -97,7 +97,7 @@ func TestHostSettingsCardsAndDrawer(t *testing.T) {
 			}
 			click("取消")
 			click("设置 已知主机")
-			if w.settingsSection != "已知主机" {
+			if w.settingsSection != knownHostsSection {
 				t.Fatal("known hosts did not open from navigation")
 			}
 			if _, ok := d.FindText("首次连接并确认指纹后会出现在这里"); !ok {
@@ -118,7 +118,7 @@ func TestHostSettingsCardsAndDrawer(t *testing.T) {
 			w.state.SSHHosts = nil
 			d.Settle()
 			click("添加主机")
-			if w.sshForm.host.Port != 22 || w.sshForm.page != "连接" {
+			if w.sshForm.host.Port != 22 || w.sshForm.page != "connection" {
 				t.Fatal("new host did not initialize default connection fields")
 			}
 		})

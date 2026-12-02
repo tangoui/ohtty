@@ -159,8 +159,8 @@ func (w *Window) sessionBranch(s model.Session) string {
 		return branch
 	}
 	for _, tab := range s.Tabs {
-		if summary := w.gitSummaries[tab.ID]; tab.Kind == model.GitTab && summary.branch != "" {
-			return summary.branch
+		if branch := w.gitSummaries[tab.ID].branchLabel(); tab.Kind == model.GitTab && branch != "" {
+			return branch
 		}
 	}
 	return ""

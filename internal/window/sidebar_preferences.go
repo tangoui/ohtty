@@ -1,6 +1,7 @@
 package window
 
 import (
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
 )
@@ -72,13 +73,13 @@ func (w *Window) sidebarMenuItems() []ui.MenuItem {
 	list, cards := prefs.Mode == sidebarList, prefs.Mode == sidebarCards
 	standard, compact := !prefs.Compact, prefs.Compact
 	items := []ui.MenuItem{
-		{Key: "sidebar-mode", Label: "显示方式", Children: []ui.MenuItem{
-			{Key: "sidebar-list", Label: "紧凑列表", Radio: &list},
-			{Key: "sidebar-cards", Label: "卡片", Radio: &cards},
+		{Key: "sidebar-mode", Label: i18n.Text("sidebar.viewMode"), Children: []ui.MenuItem{
+			{Key: "sidebar-list", Label: i18n.Text("sidebar.compactList"), Radio: &list},
+			{Key: "sidebar-cards", Label: i18n.Text("sidebar.cards"), Radio: &cards},
 		}},
-		{Key: "sidebar-density", Label: "会话密度", Children: []ui.MenuItem{
-			{Key: "sidebar-standard", Label: "标准", Radio: &standard},
-			{Key: "sidebar-compact", Label: "紧凑", Radio: &compact},
+		{Key: "sidebar-density", Label: i18n.Text("sidebar.sessionDensity"), Children: []ui.MenuItem{
+			{Key: "sidebar-standard", Label: i18n.Text("sidebar.standard"), Radio: &standard},
+			{Key: "sidebar-compact", Label: i18n.Text("sidebar.compact"), Radio: &compact},
 		}},
 		{Divider: true},
 	}
@@ -104,8 +105,8 @@ func (w *Window) sidebarMenuChoice(key string) bool {
 func (w *Window) sidebarCreateMenu(c *ui.Context, size float32) {
 	var tip *ui.TooltipW
 	menu := dismissibleDropdown(c, ui.Dropdown(c, w.sidebarMenuItems()).Trigger(ui.TriggerClick), func() {
-		tip = ui.Tooltip(c, "侧栏更多操作", func() {
-			ui.IconButton(c, lucide.Ellipsis, "侧栏更多操作").Size(size, 14)
+		tip = ui.Tooltip(c, i18n.Text("sidebar.moreSidebarActions"), func() {
+			ui.IconButton(c, lucide.Ellipsis, i18n.Text("sidebar.moreSidebarActions")).Size(size, 14)
 		})
 	})
 	tip.Disabled(menu.IsOpen())

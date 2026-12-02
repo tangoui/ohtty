@@ -13,6 +13,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/claude"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -20,6 +21,14 @@ import (
 type terminalChatCandidate struct {
 	ipc.ChatCandidate
 	started time.Time
+}
+
+func (c terminalChatCandidate) forLanguage(language i18n.Language) ipc.ChatCandidate {
+	candidate := c.ChatCandidate
+	if candidate.Title == "" {
+		candidate.Title = i18n.T(language, "backend.unnamedChat")
+	}
+	return candidate
 }
 
 func canonicalChatDirectory(dir string) string {
@@ -129,9 +138,6 @@ func readTerminalChatCandidate(path string, provider agent.ID, cwd string) (term
 			candidate.Title = model.ChatTitle(payload.Message)
 			break
 		}
-	}
-	if candidate.Title == "" {
-		candidate.Title = "未命名对话"
 	}
 	return candidate, validAgentID(candidate.ID)
 }

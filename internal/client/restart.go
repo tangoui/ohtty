@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 	"errors"
-	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"io"
 	"time"
 
@@ -49,5 +49,6 @@ func RestartDaemon(ctx context.Context, profile ipc.Profile, previous *Client, l
 		}
 		timer.Stop()
 	}
-	return fmt.Errorf("等待后台服务启动: %w", errors.Join(ctx.Err(), launchErr))
+	cause := errors.Join(ctx.Err(), launchErr)
+	return i18n.WrapError(cause, "system.restartTimeout", "error", cause)
 }

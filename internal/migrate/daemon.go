@@ -3,7 +3,7 @@ package migrate
 import (
 	"context"
 	"errors"
-	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"io"
 	"os"
 	"syscall"
@@ -21,16 +21,16 @@ func StopLegacyDaemon(profile ipc.Profile) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("连接旧后台服务: %w", err)
+		return i18n.WrapError(err, "system.connectLegacy", "error", err)
 	}
 	defer remote.Close()
 	if err := remote.Call(ctx, ipc.Control{Op: "shutdown"}, nil); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-		return fmt.Errorf("退出旧后台服务: %w", err)
+		return i18n.WrapError(err, "system.quitLegacy", "error", err)
 	}
 	select {
 	case <-remote.Done():
 	case <-ctx.Done():
-		return fmt.Errorf("等待旧后台服务退出: %w", ctx.Err())
+		return i18n.WrapError(ctx.Err(), "system.waitLegacy", "error", ctx.Err())
 	}
 	for ctx.Err() == nil {
 		conn, err := ipc.Dial(ctx, profile)
@@ -38,12 +38,12 @@ func StopLegacyDaemon(profile ipc.Profile) error {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("等待旧后台服务释放监听: %w", err)
+			return i18n.WrapError(err, "system.waitLegacyListener", "error", err)
 		}
 		conn.Close()
 		time.Sleep(40 * time.Millisecond)
 	}
-	return fmt.Errorf("等待旧后台服务释放监听: %w", ctx.Err())
+	return i18n.WrapError(ctx.Err(), "system.waitLegacyListener", "error", ctx.Err())
 }
 
 func WaitDaemon(profile ipc.Profile) error {
@@ -62,5 +62,5 @@ func WaitDaemon(profile ipc.Profile) error {
 		}
 		time.Sleep(75 * time.Millisecond)
 	}
-	return fmt.Errorf("等待 ohtty 后台启动: %w", ctx.Err())
+	return i18n.WrapError(ctx.Err(), "system.waitCurrent", "error", ctx.Err())
 }

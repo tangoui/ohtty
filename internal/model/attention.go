@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 // CodexCompletionSummary turns a structured reply, such as a generated
@@ -35,21 +37,28 @@ const (
 )
 
 func (r Reason) Label() string {
+	return r.LabelFor(i18n.Current())
+}
+
+func (r Reason) LabelFor(language i18n.Language) string {
 	switch r {
-	case Approval:
-		return "等审批"
-	case Answer:
-		return "等回答"
-	case Inferred:
-		return "可能在等审批"
-	case Failure:
-		return "失败"
-	case Done:
-		return "跑完"
-	case TerminalNotice:
-		return "终端提醒"
+	case Approval, Answer, Inferred, Failure, Done, TerminalNotice:
+		return i18n.T(language, "attention.reason."+string(r))
 	}
 	return ""
+}
+
+func (e AttentionEvent) SummaryFor(language i18n.Language) string {
+	if e.Guessed {
+		return e.Reason.LabelFor(language)
+	}
+	if e.Source == "shell" && e.Reason == Failure && e.ExitCode != 0 {
+		suffix := i18n.T(i18n.Chinese, "backend.commandExitSuffix", "code", e.ExitCode)
+		if command, ok := strings.CutSuffix(e.Summary, suffix); ok {
+			return command + i18n.T(language, "backend.commandExitSuffix", "code", e.ExitCode)
+		}
+	}
+	return e.Summary
 }
 
 func (r Reason) Priority() int {
@@ -129,6 +138,7 @@ type AttentionEvent struct {
 	Unread                    bool
 	Attempted                 bool   `json:",omitempty"`
 	DeliveredID               string `json:",omitempty"`
+	NotificationFallback      bool   `json:",omitempty"`
 }
 
 type Attention struct {

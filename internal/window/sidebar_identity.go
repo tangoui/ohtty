@@ -1,13 +1,13 @@
 package window
 
 import (
-	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon"
@@ -37,20 +37,20 @@ func (w *Window) sidebarIdentity(s model.Session) sidebarIdentity {
 				dir = tab.Panes[0].CurrentDir
 			}
 			if tab.Kind == model.SFTPTab {
-				return sidebarIdentity{glyph: lucide.Folder, program: "远程文件", host: host, remoteDir: dir, tint: "#287477"}
+				return sidebarIdentity{glyph: lucide.Folder, program: i18n.Text("sidebar.remoteFiles"), host: host, remoteDir: dir, tint: "#287477"}
 			}
 			return sidebarIdentity{glyph: lucide.Server, program: host, host: host, remoteDir: dir, tint: "#287477"}
 		case model.FilesTab, model.GitTab, "chat":
 			if len(s.Tabs) > 1 && tab.Kind != "chat" {
-				return sidebarIdentity{glyph: lucide.Layers, program: "混合", tint: "#77588e"}
+				return sidebarIdentity{glyph: lucide.Layers, program: i18n.Text("sidebar.mixed"), tint: "#77588e"}
 			}
 			switch tab.Kind {
 			case model.FilesTab:
-				return sidebarIdentity{glyph: lucide.Folder, program: "文件"}
+				return sidebarIdentity{glyph: lucide.Folder, program: i18n.Text("sidebar.files")}
 			case model.GitTab:
 				return sidebarIdentity{glyph: lucide.GitBranch, program: "Git"}
 			default:
-				return sidebarIdentity{glyph: lucide.MessageSquare, program: "聊天", topic: model.SafeSummary(tab.Name), tint: "#77588e", brand: w.tabBrandAgent(s, tab)}
+				return sidebarIdentity{glyph: lucide.MessageSquare, program: i18n.Text("sidebar.chat"), topic: model.SafeSummary(tab.Name), tint: "#77588e", brand: w.tabBrandAgent(s, tab)}
 			}
 		}
 	}
@@ -135,7 +135,7 @@ func (w *Window) automaticSidebarTitle(s model.Session) (title, directory string
 		dir = identity.remoteDir
 		base = path.Base(dir)
 	} else if homePath(w.home, dir) == "~" {
-		base = "主目录"
+		base = i18n.Text("sidebar.home")
 	} else if project := w.sidebarProject(s); project != "" && identity.glyph != lucide.CirclePlay {
 		base = filepath.Base(project)
 	}
@@ -143,7 +143,7 @@ func (w *Window) automaticSidebarTitle(s model.Session) (title, directory string
 		base = identity.topic
 	}
 	if base == "." || base == "" || base == "/" {
-		base = "会话"
+		base = i18n.Text("sidebar.session")
 	}
 	program := identity.program
 	if identity.host != "" {
@@ -181,7 +181,7 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 		meta = sidebarActivityTime(now.Sub(activity))
 		location += " · " + meta
 	}
-	summary := model.SafeSummary(latest.Summary)
+	summary := model.SafeSummary(latest.SummaryFor(i18n.Current()))
 	if latest.Source == "codex" && latest.Reason == model.Done {
 		summary = model.CodexCompletionSummary(latest.Summary)
 	}
@@ -224,7 +224,7 @@ func (w *Window) sidebarTabTitle(session model.Session, tab model.Tab) string {
 	if !w.sameSidebarDirectory(dir, session.Dir) {
 		return title
 	}
-	if tab.Kind == model.GitTab && w.gitSummaries[tab.ID].branch != "" {
+	if tab.Kind == model.GitTab && w.gitSummaries[tab.ID].branchLabel() != "" {
 		return title
 	}
 	suffix := homePathForPane(dir)
@@ -269,12 +269,12 @@ func (w *Window) sameSidebarDirectory(dir, root string) bool {
 func sidebarActivityTime(age time.Duration) string {
 	switch {
 	case age < time.Minute:
-		return "刚刚"
+		return i18n.Text("sidebar.justNow")
 	case age < time.Hour:
-		return fmt.Sprintf("%d 分钟前", age/time.Minute)
+		return i18n.Count("sidebar.minutesAgo", int(age/time.Minute))
 	case age < 24*time.Hour:
-		return fmt.Sprintf("%d 小时前", age/time.Hour)
+		return i18n.Count("sidebar.hoursAgo", int(age/time.Hour))
 	default:
-		return fmt.Sprintf("%d 天前", age/(24*time.Hour))
+		return i18n.Count("sidebar.daysAgo", int(age/(24*time.Hour)))
 	}
 }

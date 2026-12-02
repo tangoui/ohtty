@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type Direction string
@@ -142,6 +143,7 @@ const (
 )
 
 type Settings struct {
+	Language         i18n.Language                      `json:"language,omitempty"`
 	NewTabAction     NewTabAction                       `json:"newTabAction,omitempty"`
 	ChatComposers    map[string]agent.ComposerSelection `json:"chatComposers,omitempty"`
 	AgentHookMode    AgentHookMode                      `json:"agentHookMode,omitempty"`

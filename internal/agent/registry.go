@@ -24,7 +24,7 @@ var catalog = []Descriptor{
 	{ID: "cursor", Name: "Cursor Agent", Program: "cursor-agent", Docs: "https://cursor.com/cli", HasHooks: true},
 	{ID: "hermes", Name: "Hermes Agent", Program: "hermes", Docs: "https://hermes-agent.nousresearch.com/docs/", HasHooks: true},
 	{ID: "kiro", Name: "Kiro", Program: "kiro-cli", Docs: "https://kiro.dev/docs/cli/", HasHooks: true},
-	{ID: "goose", Name: "Goose", Program: "goose", Docs: "https://goose-docs.ai/docs/quickstart/"},
+	{ID: "goose", Name: "Goose", Program: "goose", Docs: "https://goose-docs.ai/docs/quickstart/", HasHooks: true},
 	{ID: "aug", Name: "Auggie", Program: "auggie", Docs: "https://docs.augmentcode.com/cli/overview"},
 	{ID: "kilo", Name: "Kilo CLI", Program: "kilo", Docs: "https://kilo.ai/docs/cli"},
 	{ID: "mimo-code", Name: "MiMo Code", Program: "mimo", Docs: "https://mimo.xiaomi.com/coder", HasHooks: true},

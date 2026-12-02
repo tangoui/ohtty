@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 func renameInspectionFile(root *os.Root, from, to string) error {
@@ -85,7 +86,7 @@ func trashInspectionPath(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	if aborted != 0 {
-		return "", errors.New("移到回收站的操作已取消")
+		return "", i18n.NewError("backend.trashCancelled")
 	}
 	return "", nil
 }
@@ -93,7 +94,7 @@ func trashInspectionPath(ctx context.Context, path string) (string, error) {
 func trashHRESULT(result uintptr) error {
 	code := uint32(result)
 	if int32(code) < 0 {
-		return fmt.Errorf("回收站操作失败 (0x%08x)", code)
+		return i18n.NewError("backend.trashWindowsFailed", "code", fmt.Sprintf("0x%08x", code))
 	}
 	return nil
 }

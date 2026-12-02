@@ -77,7 +77,7 @@ func TestTabOverflowScrollsToLastTab(t *testing.T) {
 }
 
 func TestSmallSettingsWindowCanReachTheLastSessionMuteSwitch(t *testing.T) {
-	w := Window{settingsSection: "提醒"}
+	w := Window{settingsSection: alertsSection}
 	for i := 1; i <= 16; i++ {
 		name := fmt.Sprintf("会话 %02d", i)
 		w.state.Sessions = append(w.state.Sessions, model.Session{ID: name, Name: name})
@@ -147,7 +147,7 @@ func TestAttentionUsesDistinctStatusIcons(t *testing.T) {
 }
 
 func TestAttentionPreview(t *testing.T) {
-	w := &Window{home: "/Users/demo", connection: "运行中", client: &client.Client{}}
+	w := &Window{home: "/Users/demo", connection: connectionRunning, client: &client.Client{}}
 	w.branches = map[string]string{"work": "main"}
 	w.view = selection{session: "work", pane: "agent"}
 	w.activities = map[string]activityState{"agent": activityAnswer, "remote-agent": activityApproval}

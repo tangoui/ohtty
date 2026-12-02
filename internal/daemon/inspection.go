@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -44,7 +45,7 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 			return d.remoteInspection(ctx, req, remote, hostID, directory)
 		}
 		if capability := ipc.InspectionCapability(req.Op); capability == ipc.RemoteToolsV1 || capability == ipc.SFTPPolishV1 {
-			return fail(errors.New("找不到用于打开远程标签页的 SSH 主机"))
+			return fail(i18n.NewError("backend.remoteTabHostMissing"))
 		}
 	}
 	root, info, err := d.openInspectionRoot(req)
@@ -82,7 +83,7 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 			}
 			if !repo.exists {
 				if len(req.Inspect.Path) != 0 && string(req.Inspect.Path) != "." {
-					return fail(errors.New("该目录不在 Git 工作树内"))
+					return fail(i18n.NewError("backend.directoryOutsideGit"))
 				}
 				result.Root.Path = dir
 				return d.openInspectionTab(req, result)
@@ -98,7 +99,7 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 			if !target.Directory {
 				path, err := filepath.Rel(dir, string(target.Absolute))
 				if err != nil || !filepath.IsLocal(path) {
-					return fail(errors.New("文件位于仓库之外"))
+					return fail(i18n.NewError("backend.fileOutsideRepository"))
 				}
 				target.Relative = []byte(filepath.ToSlash(path))
 				result.Path = &target
@@ -118,7 +119,7 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 				return fail(err)
 			}
 			if !target.Directory {
-				return fail(errors.New("请选择仓库目录"))
+				return fail(i18n.NewError("backend.repositoryDirectoryRequired"))
 			}
 			directory, scope = string(target.Absolute), root
 		}
@@ -133,11 +134,11 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 		if req.Op == "openGitWorktree" {
 			target := string(req.Inspect.Path)
 			if !slices.ContainsFunc(worktrees, func(entry ipc.GitRepositoryEntry) bool { return string(entry.Path) == target }) {
-				return fail(errors.New("找不到该工作树"))
+				return fail(i18n.NewError("backend.worktreeMissing"))
 			}
 			real, err := filepath.EvalSymlinks(target)
 			if err != nil || real != target {
-				return fail(errors.New("工作树路径已变化"))
+				return fail(i18n.NewError("backend.worktreePathChanged"))
 			}
 			req.TabKind = model.GitTab
 			result.Root.Path = real
@@ -327,7 +328,7 @@ func (d *Daemon) openInspectionRoot(req ipc.Control) (*os.Root, ipc.InspectionRo
 	if tab := session.Tab(req.TabID); tab != nil && !tab.IsTerminal() && !(req.Op == "openInspectionTab" && req.Inspect.UseSessionDir) {
 		if tab.HostID != "" {
 			d.mu.Unlock()
-			return nil, ipc.InspectionRoot{}, errors.New("此操作仅适用于本机目录")
+			return nil, ipc.InspectionRoot{}, i18n.NewError("backend.localDirectoryOnly")
 		}
 		fixed = tab.Directory
 	}

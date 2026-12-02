@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -166,7 +167,7 @@ func (w *Window) previewAgentToolRetry(session, tab, pane string) {
 	request := ipc.Control{Op: "toolRetryPreview", SessionID: session, TabID: tab, PaneID: pane}
 	w.runAgentToolsCall(request, func(result ipc.Result) {
 		if result.ToolPlan == nil {
-			w.reportProblem("未能生成工具预览，请重试")
+			w.reportProblem(i18n.Text("agentTools.previewFailed"))
 			return
 		}
 		w.confirmAgentTool(*result.ToolPlan, true)
@@ -192,14 +193,14 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 	if view.confirm {
 		plan := view.plan
 		var cleanup []string
-		confirmText := "确认并打开终端"
+		confirmText := i18n.Text("agentTools.confirmOpen")
 		if view.retryPreview {
-			confirmText = "确认并在此标签重试"
+			confirmText = i18n.Text("agentTools.confirmRetry")
 		}
-		modal := adaptiveModal(c, &view.confirm, plan.Title, detailWidth).OkText(confirmText).CancelText("取消")
+		modal := adaptiveModal(c, &view.confirm, agentToolTitle(plan.Request, plan.Title), detailWidth).OkText(confirmText).CancelText(i18n.Text("hooks.cancel"))
 		scrollModalBody(c, modal, true, func() {
 			ui.Column(c, func() {
-				target := "本机"
+				target := i18n.Text("picker.local")
 				if host := w.state.SSHHost(plan.HostID); host != nil {
 					target = "SSH · " + host.Name
 				}
@@ -209,11 +210,11 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 					ui.RichText(c, ui.Span{Text: plan.Preview(), Mono: true}).Size(12).Pre()
 				}, layout.MaxH(panelBodyHeight(c.Size().H, modalChrome(c, true)+120)), layout.MinW(0))
 				if plan.Request.Action == "uninstall" {
-					ui.Text(c, "默认保留工具配置与对话历史。").Secondary()
+					ui.Text(c, i18n.Text("agentTools.retainData")).Secondary()
 					for _, item := range plan.Data {
 						ui.Key(c, item.Key, func() {
 							if choice := view.cleanup[item.Key]; choice != nil {
-								if ui.Checkbox(c, item.Label+" · "+item.Path, choice).Changed() {
+								if ui.Checkbox(c, agentToolDataLabel(item)+" · "+item.Path, choice).Changed() {
 									view.cleanupConfirmed = false
 								}
 								if *choice {
@@ -223,7 +224,7 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 						})
 					}
 					if len(cleanup) > 0 {
-						ui.Checkbox(c, "确认清理所选用户数据", &view.cleanupConfirmed)
+						ui.Checkbox(c, i18n.Text("agentTools.confirmCleanup"), &view.cleanupConfirmed)
 					}
 				}
 			}, layout.Gap(8))
@@ -243,17 +244,17 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 	}
 	if view.diagnose {
 		finding := view.finding
-		modal := adaptiveModal(c, &view.diagnose, finding.Tool.Name+" · PATH 诊断", detailWidth).NoFooter()
+		modal := adaptiveModal(c, &view.diagnose, i18n.Text("agentTools.pathDiagnosticFor", "tool", finding.Tool.Name), detailWidth).NoFooter()
 		scrollModalBody(c, modal, false, func() {
 			ui.Column(c, func() {
 				if view.remoteHost != "" {
 					p := finding.Login
 					if p.Path == "" {
-						ui.Text(c, "SSH 登录 Shell · 未找到")
+						ui.Text(c, i18n.Text("agentTools.sshLoginShell", "path", i18n.Text("agentTools.notFound")))
 					} else {
-						ui.Text(c, "SSH 登录 Shell · "+p.Path)
+						ui.Text(c, i18n.Text("agentTools.sshLoginShell", "path", p.Path))
 					}
-					if ui.Button(c, "关闭").Small().Clicked() {
+					if ui.Button(c, i18n.Text("update.close")).Small().Clicked() {
 						view.diagnose = false
 					}
 					return
@@ -261,26 +262,58 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 				for _, entry := range []struct {
 					label    string
 					instance agent.Instance
-				}{{"窗口启动环境", finding.GUI}, {"登录 Shell", finding.Login}} {
+				}{{i18n.Text("agentTools.windowEnvironment"), finding.GUI}, {i18n.Text("agentTools.loginShell"), finding.Login}} {
 					path := entry.instance.Path
 					if path == "" {
-						path = "未找到"
+						path = i18n.Text("agentTools.notFound")
 					}
 					ui.Text(c, entry.label+" · "+path)
-					if entry.instance.Path != "" && ui.Button(c, "使用"+entry.label+"路径").Small().Clicked() {
+					if entry.instance.Path != "" && ui.Button(c, i18n.Text("agentTools.usePath", "environment", entry.label)).Small().Clicked() {
 						w.agentToolsCall(ipc.Control{Op: "toolPath", ToolRequest: agent.ToolRequest{AgentID: finding.Tool.ID, Path: path}}, func(ipc.Result) {
 							view.diagnose = false
 							w.refreshAgentTools(false)
 						})
 					}
 				}
-				if ui.Button(c, "关闭").Small().Clicked() {
+				if ui.Button(c, i18n.Text("update.close")).Small().Clicked() {
 					view.diagnose = false
 				}
 			}, layout.Gap(8))
 		})
 	}
 }
+func agentToolTitle(request agent.ToolRequest, fallback string) string {
+	tool, ok := agent.Lookup(request.AgentID)
+	if !ok {
+		return fallback
+	}
+	switch request.Action {
+	case "install":
+		return i18n.Text("agentTools.installTool", "tool", tool.Name)
+	case "update":
+		return i18n.Text("agentTools.updateTool", "tool", tool.Name)
+	case "uninstall":
+		return i18n.Text("agentTools.uninstallTool", "tool", tool.Name)
+	default:
+		return fallback
+	}
+}
+
+func agentToolDataLabel(item agent.ToolDataPath) string {
+	switch item.Key {
+	case "config":
+		return i18n.Text("agentTools.cleanupConfig")
+	case "sessions":
+		return i18n.Text("agentTools.cleanupSessions")
+	case "archive":
+		return i18n.Text("agentTools.cleanupArchive")
+	case "history":
+		return i18n.Text("agentTools.cleanupHistory")
+	default:
+		return item.Label
+	}
+}
+
 func (w *Window) startAgentTool(plan agent.ToolPlan, cleanup []string, picker bool, failed func(error)) {
 	view := &w.agentTools
 	var previous *agentPicker
@@ -292,7 +325,7 @@ func (w *Window) startAgentTool(plan agent.ToolPlan, cleanup []string, picker bo
 			view.queued = append(view.queued, queuedAgentTool{plan, cleanup, previous})
 			if picker {
 				w.agentPicker.open = false
-				w.openSettingsSection("AI 工具")
+				w.openSettingsSection(agentToolsSection)
 				view.returnPicker = previous
 			}
 			return

@@ -2,6 +2,7 @@ package window
 
 import (
 	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"strconv"
 
 	"github.com/tangoui/tango/ui"
@@ -67,7 +68,7 @@ func (w *Window) drawAppearanceSettings(c *ui.Context) {
 			options = append(options, layout.W(250), layout.Shrink(0))
 		}
 		ui.Column(c, func() {
-			ui.Text(c, "预览").Size(16).Weight(text.Medium)
+			ui.Text(c, i18n.Text("appearance.preview")).Size(16).Weight(text.Medium)
 			terminalSchemePreview(c, prefs.scheme(dark), prefs.contrast(), prefs.Cursor)
 			w.terminalAppearanceControls(c)
 		}, options...)
@@ -77,27 +78,27 @@ func (w *Window) drawAppearanceSettings(c *ui.Context) {
 }
 
 func (w *Window) windowAppearanceControls(c *ui.Context) {
-	settingsGroup(c, "窗口",
+	settingsGroup(c, i18n.Text("appearance.window"),
 		func() {
 			mode := w.appearanceSetting
-			settingsRow(c, "外观", "跟随系统时可分别指定浅色和深色终端配色", func() {
+			settingsRow(c, i18n.Text("appearance.theme"), i18n.Text("appearance.themeHelp"), func() {
 				if dismissibleSelect(c, func() *ui.SelectW {
-					return ui.Select(c, &mode, []ui.Option{{Label: "跟随系统"}, {Label: "浅色", Value: "light"}, {Label: "深色", Value: "dark"}}).
-						A11yLabel("颜色主题")
+					return ui.Select(c, &mode, []ui.Option{{Label: i18n.Text("appearance.followSystem")}, {Label: i18n.Text("appearance.light"), Value: "light"}, {Label: i18n.Text("appearance.dark"), Value: "dark"}}).
+						A11yLabel(i18n.Text("appearance.colorTheme"))
 				}) {
 					w.setAppearance(mode)
 				}
 			})
 		},
 		func() {
-			settingsRow(c, "强调色", "应用到焦点、选中标签和窗口按钮", func() {
+			settingsRow(c, i18n.Text("appearance.accent"), i18n.Text("appearance.accentHelp"), func() {
 				ui.Row(c, func() {
 					for _, option := range windowAccents {
 						ui.Key(c, option.color, func() {
 							prefs := w.terminalAppearance()
 							selected := prefs.Accent == option.color || prefs.Accent == "" && option.color == windowAccents[0].color
 							sw := ui.Div(c, layout.Size(18, 18), layout.Shrink(0)).Bg(theme.Hex(option.color)).Radius(9).
-								Semantics(a11y.RoleButton, option.name)
+								Semantics(a11y.RoleButton, option.label())
 							if selected {
 								sw.Border(2, c.Theme.TextSecondary).A11yState(a11y.Selected)
 							}
@@ -116,8 +117,8 @@ func (w *Window) windowAppearanceControls(c *ui.Context) {
 		},
 		func() {
 			prefs := w.terminalAppearance()
-			settingsRow(c, "窗口跟随终端配色", "从终端背景取色，调整侧栏和标签栏的色调", func() {
-				if ui.Switch(c, &prefs.WindowFollows).A11yLabel("窗口跟随终端配色").Changed() {
+			settingsRow(c, i18n.Text("appearance.followTerminal"), i18n.Text("appearance.followTerminalHelp"), func() {
+				if ui.Switch(c, &prefs.WindowFollows).A11yLabel(i18n.Text("appearance.followTerminal")).Changed() {
 					w.setTerminalAppearance(prefs, true)
 				}
 			})
@@ -130,11 +131,11 @@ func (w *Window) terminalSchemeGallery(c *ui.Context, dark bool) {
 	active := prefs.scheme(dark)
 	schemes := prefs.schemes()
 	ui.Row(c, func() {
-		ui.Text(c, "终端配色").Size(16).Weight(text.Medium).Layout(layout.Grow(1))
-		if ui.Button(c, "导入…").Small().Disabled(w.manager == nil).Clicked() {
+		ui.Text(c, i18n.Text("appearance.schemes")).Size(16).Weight(text.Medium).Layout(layout.Grow(1))
+		if ui.Button(c, i18n.Text("appearance.import")).Small().Disabled(w.manager == nil).Clicked() {
 			w.pickTerminalScheme()
 		}
-		if ui.Button(c, "＋ 新建").Small().Clicked() {
+		if ui.Button(c, i18n.Text("appearance.new")).Small().Clicked() {
 			w.openSchemeEditor(active, true)
 		}
 	}, layout.Middle(), layout.Gap(8))
@@ -142,9 +143,9 @@ func (w *Window) terminalSchemeGallery(c *ui.Context, dark bool) {
 		ui.Text(c, w.appearanceView.importError).Color(c.Theme.Error.Base).Size(12)
 	}
 	w.schemeSlots(c, schemes, prefs, dark)
-	ui.Text(c, "已运行的 Claude、Codex 等程序需重开标签后适配新配色。").Size(11).Secondary()
+	ui.Text(c, i18n.Text("appearance.restartTabs")).Size(11).Secondary()
 	filter := w.appearanceView.filter
-	if ui.RadioGroup(c, &filter, []ui.Option{{Label: "全部"}, {Label: "浅色", Value: "light"}, {Label: "深色", Value: "dark"}}).
+	if ui.RadioGroup(c, &filter, []ui.Option{{Label: i18n.Text("appearance.all")}, {Label: i18n.Text("appearance.light"), Value: "light"}, {Label: i18n.Text("appearance.dark"), Value: "dark"}}).
 		Buttons().Size(ui.Small).Changed() {
 		w.appearanceView.filter = filter
 	}
@@ -190,10 +191,10 @@ func (w *Window) schemeSlots(c *ui.Context, schemes []terminalScheme, prefs term
 	}
 	ui.Column(c, func() {
 		if w.appearanceSetting != "dark" {
-			slotRow("light", "浅色时", !dark, false)()
+			slotRow("light", i18n.Text("appearance.lightSlot"), !dark, false)()
 		}
 		if w.appearanceSetting != "light" {
-			slotRow("dark", "深色时", dark, true)()
+			slotRow("dark", i18n.Text("appearance.darkSlot"), dark, true)()
 		}
 	}, layout.Gap(4))
 }
@@ -221,10 +222,10 @@ func (w *Window) terminalSchemeCard(c *ui.Context, scheme terminalScheme, select
 		ui.Text(c, scheme.Name).Size(12).NoWrap().Ellipsis()
 	})
 	if point, ok := c.ContextMenuFor(box.ID()); ok {
-		items := []ui.MenuItem{{Key: "copy", Label: "复制并编辑"}}
+		items := []ui.MenuItem{{Key: "copy", Label: i18n.Text("appearance.duplicate")}}
 		for _, item := range w.terminalAppearance().Custom {
 			if item.ID == scheme.ID {
-				items = append(items, ui.MenuItem{Key: "edit", Label: "编辑"})
+				items = append(items, ui.MenuItem{Key: "edit", Label: i18n.Text("appearance.edit")})
 				break
 			}
 		}
@@ -264,7 +265,7 @@ func terminalSchemePreview(c *ui.Context, scheme terminalScheme, threshold float
 		}, layout.Gap(3))
 	}
 	ratio := theme.ContrastRatio(colors.Foreground, colors.Background)
-	ui.Text(c, fmt.Sprintf("%s · 对比度 %.1f∶1", scheme.Name, ratio)).Size(11).Secondary().NoWrap().Ellipsis()
+	ui.Text(c, i18n.Text("appearance.contrastRatio", "scheme", scheme.Name, "ratio", fmt.Sprintf("%.1f", ratio))).Size(11).Secondary().NoWrap().Ellipsis()
 }
 
 func (w *Window) terminalAppearanceControls(c *ui.Context) {
@@ -275,13 +276,13 @@ func (w *Window) terminalAppearanceControls(c *ui.Context) {
 	}
 	size := strconv.Itoa(w.terminalFontSize())
 	contrast := strconv.FormatFloat(prefs.contrast(), 'f', -1, 64)
-	ui.Text(c, "终端细节").Size(16).Weight(text.Medium)
+	ui.Text(c, i18n.Text("appearance.terminalDetails")).Size(16).Weight(text.Medium)
 	ui.Column(c, func() {
-		ui.Text(c, "字体").Weight(text.Medium)
-		fonts := []ui.Option{{Label: "系统等宽"}, {Label: "SF Mono", Value: "SF Mono"}, {Label: "Menlo", Value: "Menlo"},
+		ui.Text(c, i18n.Text("appearance.font")).Weight(text.Medium)
+		fonts := []ui.Option{{Label: i18n.Text("appearance.systemMonospace")}, {Label: "SF Mono", Value: "SF Mono"}, {Label: "Menlo", Value: "Menlo"},
 			{Label: "Consolas", Value: "Consolas"}, {Label: "DejaVu Sans Mono", Value: "DejaVu Sans Mono"}}
 		if dismissibleSelect(c, func() *ui.SelectW {
-			return ui.Select(c, &family, fonts).A11yLabel("终端字体")
+			return ui.Select(c, &family, fonts).A11yLabel(i18n.Text("appearance.terminalFont"))
 		}) {
 			prefs.FontFamily = family
 			w.setTerminalAppearance(prefs, false)
@@ -292,27 +293,27 @@ func (w *Window) terminalAppearanceControls(c *ui.Context) {
 			sizes = append(sizes, ui.Option{Label: value + " px", Value: value})
 		}
 		if dismissibleSelect(c, func() *ui.SelectW {
-			return ui.Select(c, &size, sizes).A11yLabel("终端字号")
+			return ui.Select(c, &size, sizes).A11yLabel(i18n.Text("appearance.terminalFontSize"))
 		}) && w.manager != nil {
 			w.manager.sidebar.TerminalFontSize, _ = strconv.Atoi(size)
 			w.manager.scheduleSidebarWrite()
 			w.manager.refreshAppearance(false)
 		}
-		ui.Text(c, "光标").Weight(text.Medium)
-		if ui.RadioGroup(c, &cursor, []ui.Option{{Label: "方块", Value: "block"}, {Label: "竖线", Value: "bar"}, {Label: "下划线", Value: "underline"}}).
+		ui.Text(c, i18n.Text("appearance.cursor")).Weight(text.Medium)
+		if ui.RadioGroup(c, &cursor, []ui.Option{{Label: i18n.Text("appearance.block"), Value: "block"}, {Label: i18n.Text("appearance.bar"), Value: "bar"}, {Label: i18n.Text("appearance.underline"), Value: "underline"}}).
 			Buttons().Size(ui.Small).Changed() {
 			prefs.Cursor = terminal.CursorShape(cursor)
 			w.setTerminalAppearance(prefs, false)
 		}
-		ui.Text(c, "最低对比度").Weight(text.Medium)
+		ui.Text(c, i18n.Text("appearance.minContrast")).Weight(text.Medium)
 		if dismissibleSelect(c, func() *ui.SelectW {
-			return ui.Select(c, &contrast, []ui.Option{{Label: "关", Value: "1"}, {Label: "3", Value: "3"}, {Label: "4.5", Value: "4.5"}, {Label: "7", Value: "7"}}).
-				A11yLabel("最低对比度")
+			return ui.Select(c, &contrast, []ui.Option{{Label: i18n.Text("appearance.off"), Value: "1"}, {Label: "3", Value: "3"}, {Label: "4.5", Value: "4.5"}, {Label: "7", Value: "7"}}).
+				A11yLabel(i18n.Text("appearance.minContrast"))
 		}) {
 			prefs.MinimumContrast, _ = strconv.ParseFloat(contrast, 64)
 			w.setTerminalAppearance(prefs, false)
 		}
-		ui.Text(c, "适用于默认前景和 16 色 ANSI 配色").Secondary().Size(11)
+		ui.Text(c, i18n.Text("appearance.minContrastHelp")).Secondary().Size(11)
 	}, layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer).Border(1, c.Theme.BorderSecondary).Radius(8)
 }
 func (w *Window) appearanceSidebarSettings(c *ui.Context) {
@@ -321,30 +322,30 @@ func (w *Window) appearanceSidebarSettings(c *ui.Context) {
 	if prefs.Compact {
 		density = "compact"
 	}
-	settingsGroup(c, "侧栏",
+	settingsGroup(c, i18n.Text("appearance.sidebar"),
 		func() {
-			settingsRow(c, "显示方式", "切换侧栏的紧凑列表或任务卡", func() {
-				options := []ui.Option{{Label: "紧凑列表", Value: string(sidebarList)}, {Label: "卡片", Value: string(sidebarCards)}}
+			settingsRow(c, i18n.Text("appearance.sidebarLayout"), i18n.Text("appearance.sidebarLayoutHelp"), func() {
+				options := []ui.Option{{Label: i18n.Text("appearance.sidebarCompactList"), Value: string(sidebarList)}, {Label: i18n.Text("appearance.sidebarCards"), Value: string(sidebarCards)}}
 				if dismissibleSelect(c, func() *ui.SelectW {
-					return ui.Select(c, &mode, options).A11yLabel("侧栏显示方式")
+					return ui.Select(c, &mode, options).A11yLabel(i18n.Text("appearance.sidebarLayoutLabel"))
 				}) {
 					w.setSidebarMode(sidebarMode(mode))
 				}
 			})
 		},
 		func() {
-			settingsRow(c, "会话密度", "调整会话与标签行高", func() {
-				options := []ui.Option{{Label: "标准", Value: "standard"}, {Label: "紧凑", Value: "compact"}}
+			settingsRow(c, i18n.Text("appearance.sessionDensity"), i18n.Text("appearance.sessionDensityHelp"), func() {
+				options := []ui.Option{{Label: i18n.Text("appearance.standard"), Value: "standard"}, {Label: i18n.Text("appearance.compact"), Value: "compact"}}
 				if dismissibleSelect(c, func() *ui.SelectW {
-					return ui.Select(c, &density, options).A11yLabel("侧栏会话密度")
+					return ui.Select(c, &density, options).A11yLabel(i18n.Text("appearance.sessionDensityLabel"))
 				}) {
 					w.setSidebarDensity(density == "compact")
 				}
 			})
 		},
 		func() {
-			settingsRow(c, "待处理会话使用卡片", "在紧凑列表顶部显示提醒摘要", func() {
-				if ui.Switch(c, &attentionCards).A11yLabel("待处理会话使用卡片").Changed() {
+			settingsRow(c, i18n.Text("appearance.attentionCards"), i18n.Text("appearance.attentionCardsHelp"), func() {
+				if ui.Switch(c, &attentionCards).A11yLabel(i18n.Text("appearance.attentionCards")).Changed() {
 					w.setSidebarAttentionCards(attentionCards)
 				}
 			})

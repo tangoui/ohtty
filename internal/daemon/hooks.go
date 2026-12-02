@@ -81,7 +81,8 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		terminal.lastApproval = string(model.Answer)
 	} else if report.ClearApproval {
 		current := next.Attention.Latest[paneID]
-		if current.Source == "codex" && (current.Reason == model.Approval || current.Reason == model.Inferred) {
+		if current.Source == string(report.Agent) && (current.Reason == model.Approval || current.Reason == model.Inferred) &&
+			(current.ToolUseID == "" || report.ToolUseID == "" || current.ToolUseID == report.ToolUseID) {
 			next.Attention.Forget(paneID)
 		} else {
 			return nil

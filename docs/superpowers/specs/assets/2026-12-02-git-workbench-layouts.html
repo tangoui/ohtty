@@ -1,0 +1,181 @@
+<style>
+.g{--bg:#f4f4f5;--card:#fff;--bd:#e4e4e7;--fg:#18181b;--mu:#71717a;--sel:#eef0f3;--grn:#16a34a;--red:#dc2626;--amb:#d97706;--blu:#2563eb;--addbg:#ecfdf3;--delbg:#fef2f2;
+ font:12.5px/1.45 -apple-system,"PingFang SC",sans-serif;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;height:520px}
+.g *{box-sizing:border-box}
+.tb{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--bd);white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border:1px solid var(--bd);border-radius:7px;background:var(--card);font-size:12px}
+.pill.pri{background:var(--fg);color:#fff;border-color:var(--fg)}
+.seg{display:inline-flex;background:var(--sel);border-radius:8px;padding:2px}
+.seg span{padding:3px 10px;border-radius:6px;color:var(--mu)}
+.seg .on{background:var(--card);color:var(--fg);box-shadow:0 1px 2px #0001;font-weight:500}
+.mu{color:var(--mu)}.sm{font-size:11px}.b{font-weight:600}
+.add{color:var(--grn)}.del{color:var(--red)}
+.grow{flex:1}
+.body{display:flex;flex:1;min-height:0}
+.col{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--bd);background:var(--card)}
+.sec{padding:8px 10px 4px;font-size:11px;color:var(--mu);font-weight:600;display:flex;align-items:center;gap:6px}
+.row{display:flex;align-items:center;gap:7px;padding:4px 10px;white-space:nowrap;overflow:hidden}
+.row.on{background:var(--sel);border-radius:6px;margin:0 4px;padding:4px 6px}
+.st{width:14px;text-align:center;font:600 10.5px ui-monospace,monospace}
+.M{color:var(--amb)}.A{color:var(--grn)}.D{color:var(--red)}.U{color:var(--blu)}
+.ell{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chk{width:13px;height:13px;border:1.5px solid #a1a1aa;border-radius:3px;flex:none}
+.chk.y{background:var(--fg);border-color:var(--fg)}
+.diff{flex:1;min-width:0;background:var(--card);display:flex;flex-direction:column;font:11.5px/1.55 ui-monospace,Menlo,monospace}
+.hunk{display:flex;align-items:center;gap:8px;padding:4px 12px;background:#f7f7f8;border-top:1px solid var(--bd);border-bottom:1px solid var(--bd);color:var(--mu);font:11px -apple-system,sans-serif}
+.ln{display:flex;white-space:pre}.ln i{font-style:normal;width:34px;text-align:right;color:#a1a1aa;padding-right:8px;flex:none}
+.ln.a{background:var(--addbg)}.ln.d{background:var(--delbg)}
+.ln .gut{width:16px;flex:none;text-align:center;color:var(--mu)}
+.commit{border-top:1px solid var(--bd);padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--card)}
+.inp{border:1px solid var(--bd);border-radius:7px;padding:6px 8px;color:var(--mu);font-size:12px}
+.graph{font:12px ui-monospace,monospace;color:var(--blu);width:38px;flex:none}
+.tag{font-size:10.5px;padding:0 6px;border-radius:5px;border:1px solid var(--bd);color:var(--mu)}
+.tag.br{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}
+.tag.rm{background:#f5f3ff;border-color:#ddd6fe;color:#6d28d9}
+.nav{width:150px;flex:none;background:var(--bg);border-right:1px solid var(--bd);padding:6px 0}
+.nav .row{padding:5px 12px}
+.badge{margin-left:auto;font-size:10.5px;color:var(--mu)}
+.drawer{width:280px;flex:none;border-left:1px solid var(--bd);background:var(--card);display:flex;flex-direction:column}
+.wip{background:#fffbeb;border:1px dashed #f59e0b;border-radius:7px;margin:6px 8px;padding:6px 8px}
+.note{font-size:12.5px;color:var(--mu);margin:6px 0 18px;line-height:1.6}
+</style>
+
+<h2>Git 标签页：三种整体布局</h2>
+<p class="subtitle">三种都包含审改动、提交/分支/推拉、查历史。差别在于打开时先看到什么、各功能怎么摆。点选你更喜欢的（可以多选再说哪里混搭）。</p>
+
+<div class="options" data-multiselect>
+
+<!-- A -->
+<div class="option" data-choice="a" onclick="toggleSelect(this)">
+<div class="letter">A</div>
+<div class="content" style="width:100%">
+<h3>改动优先 · 三栏工作台（推荐）</h3>
+<div class="g">
+ <div class="tb">
+  <span class="b">ohtty</span><span class="pill">⑂ feat/all-agents-chat ⌄</span>
+  <span class="pill">↓ 2  ↑ 3</span>
+  <div class="seg"><span class="on">改动 7</span><span>历史</span><span>分支</span><span>储藏 1</span></div>
+  <span class="grow"></span>
+  <span class="pill">⟳ 拉取</span><span class="pill pri">↑ 推送 3</span>
+ </div>
+ <div class="body">
+  <div class="col" style="width:250px">
+   <div class="sec">已暂存 · 2 <span class="grow"></span><span>全部取消</span></div>
+   <div class="row"><span class="chk y"></span><span class="st M">M</span><span class="ell">chat_handoff.go</span><span class="grow"></span><span class="sm add">+19</span><span class="sm del">−3</span></div>
+   <div class="row"><span class="chk y"></span><span class="st A">A</span><span class="ell">codex_identity.go</span><span class="grow"></span><span class="sm add">+102</span></div>
+   <div class="sec">未暂存 · 4 <span class="grow"></span><span>全部暂存</span></div>
+   <div class="row on"><span class="chk"></span><span class="st M">M</span><span class="ell">sidebar.go</span><span class="grow"></span><span class="sm add">+29</span><span class="sm del">−21</span></div>
+   <div class="row"><span class="chk"></span><span class="st M">M</span><span class="ell">tabbar.go</span><span class="grow"></span><span class="sm add">+2</span><span class="sm del">−1</span></div>
+   <div class="row"><span class="chk"></span><span class="st D">D</span><span class="ell">legacy_menu.go</span><span class="grow"></span><span class="sm del">−88</span></div>
+   <div class="row"><span class="chk"></span><span class="st U">U</span><span class="ell">sidebar_context.go</span><span class="grow"></span><span class="sm mu">新文件</span></div>
+   <div class="sec" style="color:var(--red)">冲突 · 1</div>
+   <div class="row"><span class="st D">!</span><span class="ell">window.go</span><span class="grow"></span><span class="pill" style="padding:0 6px">解决</span></div>
+   <span class="grow"></span>
+   <div class="commit">
+    <div class="inp">提交说明（⌘↵ 提交）</div>
+    <div style="display:flex;gap:6px"><span class="pill">✦ AI 生成</span><span class="grow"></span><span class="pill">修改上次</span><span class="pill pri">提交 2 个文件</span></div>
+   </div>
+  </div>
+  <div class="diff">
+   <div class="tb" style="font-family:-apple-system,sans-serif"><span class="b">internal/window/sidebar.go</span><span class="sm add">+29</span><span class="sm del">−21</span><span class="grow"></span><div class="seg"><span>统一</span><span class="on">并排</span></div><span class="pill">编辑</span><span class="pill">撤销文件</span></div>
+   <div class="hunk"><span class="ell">@@ -96,7 +96,9 @@ func (w *Window) sidebar(c *ui.Context)</span><span class="grow"></span><span class="pill" style="padding:0 7px">暂存此段</span><span class="pill" style="padding:0 7px">撤销此段</span></div>
+   <div class="ln"><i>96</i><span class="gut"> </span>  if point, ok := c.ContextMenuFor(scroll.ID()); ok {</div>
+   <div class="ln d"><i>97</i><span class="gut">−</span>    if !slices.ContainsFunc(w.sidebarTargets, hit) {</div>
+   <div class="ln a"><i>97</i><span class="gut">+</span>    target := w.sidebarTargetAt(point)</div>
+   <div class="ln a"><i>98</i><span class="gut">+</span>    if target == nil {</div>
+   <div class="ln"><i>99</i><span class="gut"> </span>      contextMenuAt(c, scroll.ID(), point, emptyMenu)</div>
+   <div class="hunk"><span>⋯ 已隐藏 42 行</span><span class="grow"></span><span>展开</span></div>
+   <div class="hunk"><span class="ell">@@ -140,4 +144,6 @@</span><span class="grow"></span><span class="pill" style="padding:0 7px">暂存此段</span></div>
+   <div class="ln a"><i>144</i><span class="gut">+</span>  w.sidebarContext = nil</div>
+   <div class="ln a" style="outline:2px solid #2563eb55"><i>145</i><span class="gut">☑</span>  w.invalidate()          <span class="mu" style="font-family:-apple-system">← 选中行可只暂存这几行</span></div>
+  </div>
+ </div>
+</div>
+<p class="note">打开就是「今天改了什么」：左边暂存/未暂存/冲突三组 + 底部提交框，右边差异可按段、按行暂存或撤销，直接编辑。顶部切到「历史」「分支」「储藏」时，左右两栏换成对应内容。最像 VS Code / Fork / Sublime Merge，适合审 AI 改动。</p>
+</div></div>
+
+<!-- B -->
+<div class="option" data-choice="b" onclick="toggleSelect(this)">
+<div class="letter">B</div>
+<div class="content" style="width:100%">
+<h3>左侧导航 · 四栏（Tower / GitHub Desktop 式）</h3>
+<div class="g">
+ <div class="tb"><span class="b">ohtty</span><span class="pill">⑂ feat/all-agents-chat ⌄</span><span class="grow"></span><span class="pill">⟳ 拉取 2</span><span class="pill pri">↑ 推送 3</span></div>
+ <div class="body">
+  <div class="nav">
+   <div class="sec">工作区</div>
+   <div class="row on">● 改动<span class="badge">7</span></div>
+   <div class="row">◷ 历史</div>
+   <div class="row">⊟ 储藏<span class="badge">1</span></div>
+   <div class="sec">分支</div>
+   <div class="row">⑂ main</div>
+   <div class="row b">⑂ feat/all-agents…</div>
+   <div class="row">⑂ fix/git-view</div>
+   <div class="sec">远端</div>
+   <div class="row">☁ origin<span class="badge">12</span></div>
+   <div class="sec">标签</div>
+   <div class="row">⌂ v0.2.0</div>
+   <div class="sec">工作树</div>
+   <div class="row">▤ ohtty-gitstyle</div>
+  </div>
+  <div class="col" style="width:220px">
+   <div class="sec">改动 · 7</div>
+   <div class="row"><span class="chk y"></span><span class="st M">M</span><span class="ell">chat_handoff.go</span></div>
+   <div class="row on"><span class="chk"></span><span class="st M">M</span><span class="ell">sidebar.go</span></div>
+   <div class="row"><span class="chk"></span><span class="st M">M</span><span class="ell">tabbar.go</span></div>
+   <div class="row"><span class="chk"></span><span class="st D">D</span><span class="ell">legacy_menu.go</span></div>
+   <span class="grow"></span>
+   <div class="commit"><div class="inp">提交说明</div><span class="pill pri" style="justify-content:center">提交到 feat/all-agents-chat</span></div>
+  </div>
+  <div class="diff">
+   <div class="hunk"><span>@@ -96,7 +96,9 @@ func (w *Window) sidebar</span><span class="grow"></span><span class="pill" style="padding:0 7px">暂存此段</span></div>
+   <div class="ln d"><i>97</i><span class="gut">−</span>    if !slices.ContainsFunc(...) {</div>
+   <div class="ln a"><i>97</i><span class="gut">+</span>    target := w.sidebarTargetAt(point)</div>
+   <div class="ln a"><i>98</i><span class="gut">+</span>    if target == nil {</div>
+  </div>
+ </div>
+</div>
+<p class="note">分支、远端、标签、工作树、储藏常驻左侧，一眼看全仓库结构，切分支、比较分支很顺手。代价是多一栏，窄窗口（13 寸 + 侧栏）会挤，差异区最窄。</p>
+</div></div>
+
+<!-- C -->
+<div class="option" data-choice="c" onclick="toggleSelect(this)">
+<div class="letter">C</div>
+<div class="content" style="width:100%">
+<h3>提交图为中心（GitKraken / Fork 历史式）</h3>
+<div class="g">
+ <div class="tb"><span class="b">ohtty</span><span class="pill">⑂ feat/all-agents-chat ⌄</span><div class="seg"><span class="on">图</span><span>改动 7</span></div><span class="inp" style="padding:2px 8px">搜索提交、作者、文件…</span><span class="grow"></span><span class="pill">⟳</span><span class="pill pri">↑ 3</span></div>
+ <div class="body">
+  <div class="col grow" style="border-right:0">
+   <div class="wip"><span class="b">未提交的改动</span> <span class="mu">· 7 个文件 · 点开暂存并提交</span></div>
+   <div class="row"><span class="graph">●─┐</span><span class="ell b">Support exact terminal chat handoff for Goose</span><span class="tag br">feat/all-agents-chat</span><span class="grow"></span><span class="mu sm">tango · 16:03</span></div>
+   <div class="row"><span class="graph">●&nbsp;│</span><span class="ell">Recognize the Qwen OpenTUI composer</span><span class="grow"></span><span class="mu sm">16:01</span></div>
+   <div class="row on"><span class="graph">│&nbsp;●</span><span class="ell">Verify Codex rollouts before reusing IDs</span><span class="tag br">main</span><span class="tag rm">origin/main</span><span class="grow"></span><span class="mu sm">16:25</span></div>
+   <div class="row"><span class="graph">●─┘</span><span class="ell">Fix sidebar context menus and add row actions</span><span class="grow"></span><span class="mu sm">15:51</span></div>
+   <div class="row"><span class="graph">●</span><span class="ell">Add terminal chat handoff for ACP agents</span><span class="tag">v0.2.0</span><span class="grow"></span><span class="mu sm">15:48</span></div>
+   <div class="row"><span class="graph">●</span><span class="ell">fix: recover daemon startup from stray legacy profiles</span><span class="grow"></span><span class="mu sm">15:30</span></div>
+  </div>
+  <div class="drawer">
+   <div class="sec" style="font-size:12.5px;color:var(--fg)">Verify Codex rollouts…</div>
+   <div class="row mu sm">tango · 12-02 16:25 · 7c5a9c7</div>
+   <div class="row sm"><span class="pill">检出</span><span class="pill">建分支</span><span class="pill">遴选</span><span class="pill">还原</span></div>
+   <div class="sec">22 个文件 <span class="add">+650</span> <span class="del">−41</span></div>
+   <div class="row"><span class="st M">M</span><span class="ell">agent_fork.go</span><span class="grow"></span><span class="sm add">+66</span></div>
+   <div class="row"><span class="st A">A</span><span class="ell">codex_terminal_identity.go</span><span class="grow"></span><span class="sm add">+102</span></div>
+   <div class="row"><span class="st M">M</span><span class="ell">daemon.go</span><span class="grow"></span><span class="sm add">+32</span></div>
+  </div>
+ </div>
+</div>
+<p class="note">打开先看到分支图和历史，未提交的改动是图顶上的一个节点。理解分支关系、遴选、还原最直观；但审改动要多点一下，日常提交没 A 顺手。</p>
+</div></div>
+
+</div>
+
+<h3 style="margin-top:26px">三种都会有的细节（不影响你选布局）</h3>
+<ul class="note" style="margin-top:4px">
+ <li>差异：统一/并排、按段/按行暂存与撤销、直接编辑、忽略空白、折叠未改动行、语法高亮、图片对比</li>
+ <li>提交：AI 生成提交说明、修改上次提交、提交并推送、签名状态</li>
+ <li>分支：新建/切换/重命名/删除、比较两个分支、合并/变基、冲突三方合并编辑器</li>
+ <li>同步：拉取/推送/获取，显示领先落后数，推送被拒时给出处理选项</li>
+ <li>历史：文件历史、行级 blame、按作者/信息/文件搜索、储藏列表</li>
+</ul>

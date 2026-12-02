@@ -3,12 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/acp"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
@@ -252,7 +252,7 @@ func qwenOpenTUIComposer(lines []string, command string) bool {
 
 func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, conversation model.Conversation) error {
 	if !agent.TerminalChatTakeover(conversation.Key.AgentID) {
-		return errors.New("请先正常退出终端里的 Agent，再重试切换")
+		return i18n.NewError("backend.exitAgentBeforeSwitch")
 	}
 	provider := model.CommandKind(conversation.Key.AgentID)
 	descriptor, _ := agent.Lookup(conversation.Key.AgentID)
@@ -260,7 +260,7 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 	if provider == model.Codex || provider == "qwen-code" {
 		slash = "/quit"
 	}
-	busy := errors.New("终端里的 " + name + " 正在工作或等待输入，等这一轮结束后再接管")
+	busy := i18n.NewError("backend.terminalAgentBusy", "name", name)
 	if transcriptComposerState(conversation) == terminalComposerBusy {
 		return busy
 	}
@@ -271,7 +271,7 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 		d.state.Conversations[conversation.ID].Owner != conversation.Owner ||
 		pane.Command.Kind == model.Shell && agent.SessionProvider(agent.ID(commandAgent(pane.Foreground))) != conversation.Key.AgentID {
 		d.mu.Unlock()
-		return errors.New("源终端进程已变化，请重试")
+		return i18n.NewError("backend.sourceProcessChanged")
 	}
 	term.mu.Lock()
 	if term.authenticationScreenLocked(conversation.Key.AgentID) {
@@ -306,7 +306,7 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 		if current == nil || d.terminals[pane.ID] != term || current.AgentStartedAt != pane.AgentStartedAt ||
 			current.ConversationID != pane.ConversationID || d.state.Conversations[conversation.ID].Owner != conversation.Owner {
 			d.mu.Unlock()
-			return errors.New("源终端进程已变化，请重试")
+			return i18n.NewError("backend.sourceProcessChanged")
 		}
 		if terminalWriterReleased(*current) {
 			d.mu.Unlock()
@@ -323,7 +323,7 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 		d.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return errors.New("还未确认 " + name + " 正常退出，请查看终端后重试")
+			return i18n.NewError("backend.agentExitUnconfirmed", "name", name)
 		case <-ticker.C:
 		}
 	}

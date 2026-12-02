@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/pkg/sftp"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -71,7 +72,7 @@ func validRemoteName(name string) bool {
 
 func changeRemoteFile(client fileClient, op, name string, req ipc.RemoteTool) error {
 	if !validRemoteName(string(req.Path)) {
-		return errors.New("请输入有效的远程文件名")
+		return i18n.NewError("backend.remoteFileNameInvalid")
 	}
 	switch op {
 	case "mkdir":
@@ -81,7 +82,7 @@ func changeRemoteFile(client fileClient, op, name string, req ipc.RemoteTool) er
 		return client.Mkdir(name)
 	case "rename":
 		if !validRemoteName(req.NewName) {
-			return errors.New("请输入有效的远程文件名")
+			return i18n.NewError("backend.remoteFileNameInvalid")
 		}
 		target := path.Join(path.Dir(name), req.NewName)
 		if err := requireMissing(client, target); err != nil {
@@ -92,14 +93,14 @@ func changeRemoteFile(client fileClient, op, name string, req ipc.RemoteTool) er
 		return removeSFTPStaging(client, name)
 	case "chmod":
 		if !client.CanChmod() || req.Permissions > 0o777 {
-			return errors.New("无法设置该权限")
+			return i18n.NewError("backend.remotePermissionSetFailed")
 		}
 		info, err := client.Lstat(name)
 		if err != nil {
 			return err
 		}
 		if !info.Mode().IsRegular() && !info.IsDir() {
-			return errors.New("仅支持设置常规文件和文件夹的权限")
+			return i18n.NewError("backend.remotePermissionSetUnsupported")
 		}
 		return client.Chmod(name, os.FileMode(req.Permissions))
 	}
@@ -114,5 +115,5 @@ func requireMissing(client fileClient, name string) error {
 	if err != nil {
 		return err
 	}
-	return errors.New("该位置已有同名项")
+	return i18n.NewError("backend.destinationExists")
 }

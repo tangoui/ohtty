@@ -14,8 +14,10 @@ import (
 
 	"github.com/tangoui/ohtty/internal/client"
 	"github.com/tangoui/ohtty/internal/hookconfig"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/update"
 	"github.com/tangoui/tango"
 	"github.com/tangoui/tango/sys/appctl"
 	"github.com/tangoui/tango/ui"
@@ -26,12 +28,22 @@ import (
 
 const minWindowWidth, minWindowHeight = 900, 510
 
+const (
+	connectionRunning       = "running"
+	connectionConnecting    = "connecting"
+	connectionReconnecting  = "reconnecting"
+	connectionFailed        = "failed"
+	connectionStartupFailed = "startup-failed"
+	connectionIncompatible  = "incompatible"
+)
+
 type Manager struct {
 	app                      *tango.App
 	profile                  ipc.Profile
 	launch                   func(context.Context) error
 	windows                  []*Window
 	active                   *Window
+	attentionBadge           string
 	sidebar                  windowSettings
 	requestPermission        func()
 	launchForRestart         func() error
@@ -39,6 +51,10 @@ type Manager struct {
 	saveSidebarTimer         *time.Timer
 	sidebarWriteID           uint64
 	copiedFile               fileClipboard
+	updater                  *update.Controller
+	version                  string
+	connected                func()
+	language                 languagePreference
 }
 
 func (m *Manager) OnRequestPermission(fn func()) { m.requestPermission = fn }
@@ -49,9 +65,15 @@ func NewManager(app *tango.App, profile ipc.Profile, launch func(context.Context
 	settings := readWindowSettings(profile)
 	manager := &Manager{app: app, profile: profile, launch: launch, sidebar: settings}
 	if app != nil {
+		i18n.SetCurrent(i18n.System)
 		app.OnLifecycle(func(state tango.Lifecycle) {
-			if state == tango.Terminating {
+			switch state {
+			case tango.Terminating:
 				manager.flushSidebar()
+			case tango.Foreground, tango.Background:
+				for _, win := range manager.windows {
+					win.attentionWindowChanged(state == tango.Foreground)
+				}
 			}
 		})
 	}
@@ -94,7 +116,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &Window{
 		manager: m, ctx: ctx, cancel: cancel, target: session, terms: make(map[string]*paneView),
-		connection: "连接中", reconnect: make(chan struct{}, 1),
+		connection: connectionConnecting, reconnect: make(chan struct{}, 1),
 	}
 	w.home, _ = os.UserHomeDir()
 	w.sidebarCollapsed = m.sidebar.SidebarCollapsed
@@ -118,7 +140,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 		appearance = m.sidebar.Appearance
 	}
 	w.appearanceSetting = appearance
-	w.settingsSection = "通用"
+	w.settingsSection = generalSection
 	runner, surface, err := uihost.Open(m.app, uihost.Options{Surface: tango.SurfaceOptions{
 		Title: "ohtty", Width: 1140, Height: 720, MinWidth: minWindowWidth, MinHeight: minWindowHeight, Resizable: true, Centered: true,
 		Appearance: windowAppearance(), AcceptFiles: true,
@@ -127,7 +149,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	}}, w.page, ui.RunnerOptions{})
 	if err != nil {
 		cancel()
-		log.Printf("打开窗口 %v", err)
+		log.Printf("open window: %v", err)
 		return
 	}
 	w.runner, w.surface = runner, surface
@@ -141,21 +163,24 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	m.active = w
 	surface.OnFocused(func() {
 		m.active = w
+		m.refreshLanguage()
 		w.paletteSync.client, w.paletteSync.panes = nil, nil
-		w.inputFocused = true
+		w.attentionWindowChanged(true)
 		w.focusPending = true
 		w.refreshPermissionStatus()
 		w.invalidate()
 	})
 	surface.OnBlurred(func() {
-		w.inputFocused = false
 		w.notificationFocus = ""
-		for _, pane := range w.terms {
-			pane.source.setFocused(false, false)
-		}
-		w.invalidate()
+		w.attentionWindowChanged(false)
 	})
+	surface.OnStateChanged(func(state tango.WindowState) {
+		w.attentionWindowChanged(state != tango.StateMinimized)
+	})
+	stopWatching := watchAttentionVisibility(surface, func() { w.attentionWindowChanged(true) })
+	w.attentionWindowChanged(true)
 	surface.OnClosed(func() {
+		stopWatching()
 		w.cancel()
 		m.flushSidebar()
 		w.inspection.reset()
@@ -172,6 +197,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 				m.active = m.windows[len(m.windows)-1]
 			}
 		}
+		m.updateAttentionBadge()
 	})
 	w.shortcuts()
 	if notification && os.Getenv("TANGO_LAUNCH_BACKGROUND") != "1" {
@@ -230,6 +256,7 @@ func workspaceTheme(dark bool, _ *theme.Color) *theme.Theme {
 }
 
 type Window struct {
+	updateOpen                         bool
 	permissions                        permissionsView
 	legacyEntry                        legacyEntrySettings
 	forward                            forwardView
@@ -252,6 +279,8 @@ type Window struct {
 	view                               selection
 	focusPending                       bool
 	inputFocused                       bool
+	attentionPane                      string
+	renderedAttentionPane              string
 	terms                              map[string]*paneView
 	terminalFocus, terminalMenuRequest string
 	closePaneID                        string
@@ -275,6 +304,8 @@ type Window struct {
 	collapsedGroups                    map[string]bool
 	activities                         map[string]activityState
 	attention                          model.Attention
+	attentionLoaded                    bool
+	attentionToast                     model.AttentionEvent
 	targetTab, targetPane              string
 	targetNotification                 bool
 	notificationFocus                  string
@@ -452,7 +483,7 @@ func (w *Window) connect() {
 	defer func() { stopStartup() }()
 	for w.ctx.Err() == nil {
 		ctx, cancel := context.WithTimeout(w.ctx, 700*time.Millisecond)
-		remote, err := client.Dial(ctx, w.manager.profile)
+		remote, err := client.DialWindow(ctx, w.manager.profile)
 		cancel()
 		if err == nil {
 			ctx, cancel = context.WithTimeout(w.ctx, 3*time.Second)
@@ -474,12 +505,17 @@ func (w *Window) connect() {
 					if w.client != remote {
 						w.known = false
 						w.attention = model.Attention{}
+						w.attentionLoaded = false
 						w.agentPickerInventory = nil
 						w.agentTools.requestedAt = time.Time{}
 					}
 					w.client = remote
-					w.connection, w.connectionProblem = "运行中", ""
+					w.connection, w.connectionProblem = connectionRunning, ""
 					w.update(*result.State)
+					if w.manager.connected != nil {
+						w.manager.connected()
+						w.manager.connected = nil
+					}
 					w.sendTerminalSplitResize()
 					if inventory.Inventory != nil {
 						w.updateAgentInventory(ipc.AgentInventoryUpdate{AgentInventoryStatus: *inventory.Inventory, Agents: inventory.Agents})
@@ -550,14 +586,14 @@ func (w *Window) connect() {
 				w.post(func() {
 					if w.client == remote {
 						w.client = nil
-						w.connection = "重连中"
+						w.connection = connectionReconnecting
 						w.syncPanes()
 					}
 				})
 			} else {
 				remote.Close()
 				if err != nil && startup == nil {
-					w.post(func() { w.connection, w.connectionProblem = "连接失败", err.Error() })
+					w.post(func() { w.connection, w.connectionProblem = connectionFailed, err.Error() })
 				}
 			}
 		} else {
@@ -565,7 +601,7 @@ func (w *Window) connect() {
 				autoLaunch = false
 				stopStartup()
 				startup = nil
-				w.post(func() { w.connection, w.connectionProblem = "版本不兼容", "" })
+				w.post(func() { w.connection, w.connectionProblem = connectionIncompatible, "" })
 			} else if autoLaunch && missingDaemon(err) {
 				autoLaunch = false
 				ctx, stop := context.WithCancel(w.ctx)
@@ -575,8 +611,8 @@ func (w *Window) connect() {
 				go func() { result <- w.manager.launch(ctx) }()
 			} else if !missingDaemon(err) && startup == nil {
 				w.post(func() {
-					if w.connection != "启动失败" {
-						w.connection, w.connectionProblem = "连接失败", err.Error()
+					if w.connection != connectionStartupFailed {
+						w.connection, w.connectionProblem = connectionFailed, err.Error()
 					}
 				})
 			}
@@ -589,14 +625,16 @@ func (w *Window) connect() {
 			stopStartup()
 			startup = nil
 			if err != nil {
-				w.post(func() { w.connection, w.connectionProblem = "启动失败", err.Error() })
+				w.post(func() {
+					w.connection, w.connectionProblem = connectionStartupFailed, i18n.ErrorText(i18n.Current(), err)
+				})
 			}
 		case <-w.reconnect:
 			stopStartup()
 			startup = nil
 			autoLaunch = true
 			backoff = 100 * time.Millisecond
-			w.post(func() { w.connection, w.connectionProblem = "连接中", "" })
+			w.post(func() { w.connection, w.connectionProblem = connectionConnecting, "" })
 		case <-w.ctx.Done():
 		}
 		timer.Stop()
@@ -614,9 +652,11 @@ func (w *Window) update(state model.State) {
 	}
 	previous := w.view.pane
 	w.state, w.known = state, true
+	if w.manager != nil && w.manager.app != nil {
+		w.manager.observeLanguage(state)
+	}
 	w.checkToolOperation()
 	w.sessionTitles = nil
-	w.updateAttention(state.Attention)
 	previousSession, previousTab := w.view.session, w.view.tab
 	initialize := !w.tabsInitialized && len(state.Sessions) > 0
 	if initialize {
@@ -647,12 +687,30 @@ func (w *Window) update(state model.State) {
 		w.persistSidebar()
 	}
 	w.syncPanes()
+	w.updateAttention(state.Attention)
 }
 
 func (w *Window) updateAttention(attention model.Attention) {
-	if attention.Revision >= w.attention.Revision {
-		w.attention = attention
+	if attention.Revision < w.attention.Revision {
+		return
 	}
+	previous := w.attention
+	w.attention = attention
+	if w.manager != nil && w.manager.active == w {
+		w.manager.updateAttentionBadge()
+		if w.attentionLoaded {
+			if event := w.newAttentionToast(previous, attention); event.Sequence != 0 {
+				w.attentionToast = event
+			}
+			for key, event := range attention.Latest {
+				if event.Unread && event.NotificationFallback && !sameAttentionFallback(previous.Latest[key], event) {
+					w.refreshPermissionStatus()
+					break
+				}
+			}
+		}
+	}
+	w.attentionLoaded = true
 }
 
 func (w *Window) showSession(id string) {
@@ -834,7 +892,7 @@ func (w *Window) shortcuts() {
 		w.paletteAttention = false
 		w.paletteOpen = !w.paletteOpen
 	})
-	bind("CmdOrCtrl+,", func() { w.openSettingsSection("通用") })
+	bind("CmdOrCtrl+,", func() { w.openSettingsSection(generalSection) })
 	bind("CmdOrCtrl+=", func() { w.zoomFileImage(1.25) })
 	bind("CmdOrCtrl+Shift+=", func() { w.zoomFileImage(1.25) })
 	bind("CmdOrCtrl+Minus", func() { w.zoomFileImage(.8) })

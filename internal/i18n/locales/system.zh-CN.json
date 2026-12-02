@@ -1,0 +1,17 @@
+{
+  "system.startMigration": "请先启动 ohtty 后台服务迁移 {path}",
+  "system.migrationTargetExists": "目标路径 {path} 已存在或无法读取",
+  "system.migrationBackupFailed": "备份旧数据目录: {error}",
+  "system.migrationFailed": "迁移数据目录（已备份到 {path}）: {error}",
+  "system.migrationUnknownContent": "包含未知内容，已保留旧目录",
+  "system.migrationUnknownEvents": "事件队列包含未知内容，已保留旧目录",
+  "system.bootTimeout": "等待后台服务启动超时",
+  "system.bootExit": "后台服务退出: {error}",
+  "system.restartTimeout": "等待后台服务启动: {error}",
+  "system.removeLegacy": "旧会话和钩子仍可能使用兼容入口，请刷新状态",
+  "system.connectLegacy": "连接旧后台服务: {error}",
+  "system.quitLegacy": "退出旧后台服务: {error}",
+  "system.waitLegacy": "等待旧后台服务退出: {error}",
+  "system.waitLegacyListener": "等待旧后台服务释放监听: {error}",
+  "system.waitCurrent": "等待 ohtty 后台启动: {error}"
+}

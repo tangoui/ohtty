@@ -1,0 +1,8 @@
+{
+  "common.cancel": "Cancel",
+  "settings.language": "Language",
+  "settings.languageSaveFailed": "Could not save the language setting · {error}",
+  "settings.languageSystem": "Follow System",
+  "settings.languageChinese": "简体中文",
+  "settings.languageEnglish": "English"
+}

@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,22 +58,7 @@ func TestE2EQwenChatAuthentication(t *testing.T) {
 			if err := service.Start(); err != nil {
 				t.Fatal(err)
 			}
-			stopped := make(chan struct{})
-			go func() { _ = service.Wait(); close(stopped) }()
-			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if remote, err := client.Dial(ctx, profile); err == nil {
-					_ = remote.Call(ctx, ipc.Control{Op: "shutdownAll"}, nil)
-					remote.Close()
-				}
-				select {
-				case <-stopped:
-				case <-ctx.Done():
-					_ = service.Process.Kill()
-					<-stopped
-				}
-			})
+			reapFixtureDaemon(t, service, profile)
 			var remote *client.Client
 			waitT34(t, "isolated daemon", func() bool {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -117,6 +104,8 @@ func TestE2EQwenChatAuthentication(t *testing.T) {
 			status.WaitGone()
 			waitTerminalText(t, win, "Connect a Provider")
 
+			testQwenChatRecovery(t, win, call, terminal.SessionID, work, appearance)
+
 			if appearance == "light" {
 				created := call(ipc.Control{Op: "chatCreate", SessionID: terminal.SessionID, Dir: work,
 					Chat: ipc.ChatRequest{AgentID: "qwen-code", Trusted: true}})
@@ -126,7 +115,7 @@ func TestE2EQwenChatAuthentication(t *testing.T) {
 				}
 				win.Find(a11y.RoleTab, "新对话").Last().Click()
 				status.Wait()
-				win.Find(a11y.RoleButton, "打开终端").Wait()
+				win.Find(a11y.RoleButton, "回到终端").Wait()
 
 				auth := filepath.Join(work, "fixture-authenticated")
 				if err := os.WriteFile(auth, nil, 0600); err != nil {
@@ -134,10 +123,12 @@ func TestE2EQwenChatAuthentication(t *testing.T) {
 				}
 				win.Find(a11y.RoleButton, "登录后重试").Click()
 				status.WaitGone()
-				woken := call(ipc.Control{Op: "list"}).State.Conversations[id]
-				if woken.ChatAuthRequired || woken.Key.NativeID != mockChatThread {
-					t.Fatalf("authenticated retry did not resume chat: %+v", woken)
-				}
+				var woken model.Conversation
+				waitT34(t, "authenticated chat identity", func() bool {
+					call(ipc.Control{Op: "chatHistory", Chat: ipc.ChatRequest{ConversationID: id}})
+					woken = call(ipc.Control{Op: "list"}).State.Conversations[id]
+					return !woken.ChatAuthRequired && woken.Key.NativeID == mockChatThread
+				})
 				resumed := call(ipc.Control{Op: "chatToTerminal", SessionID: created.SessionID, TabID: created.TabID,
 					Chat: ipc.ChatRequest{ConversationID: id, Generation: woken.Owner.Generation}})
 				stream, err := remote.Attach(t.Context(), resumed.PaneID, false)
@@ -159,6 +150,102 @@ func TestE2EQwenChatAuthentication(t *testing.T) {
 	}
 }
 
+func testQwenChatRecovery(t *testing.T, win *automation.Window, call func(ipc.Control) ipc.Result, sessionID, work, appearance string) {
+	t.Helper()
+	seed := filepath.Join(work, "fixture-recovery")
+	auth := filepath.Join(work, "fixture-authenticated")
+	if err := os.WriteFile(seed, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auth, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(work, "acp-starts")
+	starts := func() int {
+		t.Helper()
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(strings.Fields(string(data)))
+	}
+	created := call(ipc.Control{Op: "chatCreate", SessionID: sessionID, Dir: work,
+		Chat: ipc.ChatRequest{AgentID: "qwen-code", Trusted: true}})
+	if created.ChatHost == nil || created.ChatHost.PID <= 0 {
+		t.Fatalf("seed chat failed to start: %+v", created.ChatHost)
+	}
+	id := created.State.Session(sessionID).Tab(created.TabID).ConversationID
+	waitT34(t, "seed chat identity", func() bool {
+		call(ipc.Control{Op: "chatHistory", Chat: ipc.ChatRequest{ConversationID: id}})
+		return call(ipc.Control{Op: "list"}).State.Conversations[id].Key.NativeID != ""
+	})
+	initial := starts()
+	if err := os.Remove(auth); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(created.ChatHost.PID, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	win.Find(a11y.RoleTab, "新对话").Last().Click()
+	recover := win.Find(a11y.RoleButton, "恢复聊天")
+	recover.Wait()
+	stable := func(button *automation.Locator, launches int, generation uint64) {
+		t.Helper()
+		present, absent := 0, 0
+		for deadline := time.Now().Add(2100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if button.Exists() {
+				present++
+			} else {
+				absent++
+			}
+		}
+		current := call(ipc.Control{Op: "list"}).State.Conversations[id]
+		got := starts()
+		t.Logf("ACP starts=%d, owner generation=%d, button present=%d absent=%d", got, current.Owner.Generation, present, absent)
+		if got != launches || current.Owner.Generation != generation || absent != 0 {
+			t.Fatalf("chat recovery did not stay stable: starts=%d want %d, generation=%d want %d, button absent=%d times",
+				got, launches, current.Owner.Generation, generation, absent)
+		}
+	}
+	stable(recover, initial, 1)
+	if evidence := os.Getenv("OHTTY_T65_EVIDENCE"); evidence != "" {
+		win.SaveScreenshot(filepath.Join(evidence, "qwen-recovery-idle-"+appearance+".png"))
+	}
+	generation := uint64(1)
+	if appearance == "dark" {
+		unavailable := filepath.Join(work, "fixture-unavailable")
+		if err := os.WriteFile(unavailable, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		recover.Click()
+		win.FindContains(a11y.RoleText, "Fixture temporarily unavailable").Wait()
+		initial++
+		generation++
+		stable(recover, initial, generation)
+		if err := os.Remove(unavailable); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recover.Click()
+	status := win.Find(a11y.RoleText, "Qwen Code 需要登录")
+	status.Wait()
+	back := win.Find(a11y.RoleButton, "回到终端")
+	back.Wait()
+	stable(back, initial+1, generation+1)
+	if recover.Exists() {
+		t.Fatal("generic recovery is still showing after authentication failed")
+	}
+	if evidence := os.Getenv("OHTTY_T65_EVIDENCE"); evidence != "" {
+		win.SaveScreenshot(filepath.Join(evidence, "qwen-recovery-login-"+appearance+".png"))
+	}
+	back.Click()
+	waitTerminalText(t, win, "Connect a Provider")
+	call(ipc.Control{Op: "closeTabs", SessionID: sessionID, IDs: []string{created.TabID}})
+	if err := os.Remove(seed); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const qwenLoginFixture = `
 import json, os, sys, termios, tty
 if sys.argv[1:] == ["--version"]:
@@ -166,6 +253,8 @@ if sys.argv[1:] == ["--version"]:
 elif sys.argv[1:] == ["--help"]:
     print("--acp --session-id --resume")
 elif sys.argv[1:] == ["--acp"]:
+    with open("acp-starts", "a") as log:
+        print(os.getppid(), file=log)
     for line in sys.stdin:
         request = json.loads(line)
         response = {"jsonrpc": "2.0", "id": request["id"]}
@@ -173,8 +262,13 @@ elif sys.argv[1:] == ["--acp"]:
             response["result"] = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
         else:
             assert request["method"] in ("session/new", "session/load")
-            if os.path.exists("fixture-authenticated"):
-                response["result"] = {"sessionId": "12345678-1234-1234-1234-123456789012"}
+            if os.path.exists("fixture-unavailable"):
+                response["error"] = {"code": -32603, "message": "Fixture temporarily unavailable"}
+            elif os.path.exists("fixture-authenticated"):
+                native = "12345678-1234-1234-1234-123456789012"
+                if os.path.exists("fixture-recovery"):
+                    native = "12345678-1234-1234-1234-123456789013"
+                response["result"] = {"sessionId": request["params"].get("sessionId", native)}
             else:
                 response["error"] = {"code": -32000, "message": "Authentication required"}
         print(json.dumps(response), flush=True)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
@@ -58,7 +59,7 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 				ui.Row(c, func() {}, layout.W(32), layout.Shrink(0))
 			}
 			w.sidebarSearchButton(c, 24)
-			toolButton(c, icon.PanelLeft, "展开侧栏", false, w.toggleSidebar)
+			toolButton(c, icon.PanelLeft, i18n.Text("sidebar.expandSidebar"), false, w.toggleSidebar)
 		}
 		var tabs *ui.ScrollBox
 		var strip *ui.Box
@@ -76,7 +77,7 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 			}, layout.Fill(), layout.H(workspaceTitleHeight), layout.MinW(0),
 				layout.Self(layout.AlignStart), layout.Margin(geom.Insets{Bottom: -inset}))
 		})
-		tabs.Semantics(a11y.RoleTabList, "会话标签")
+		tabs.Semantics(a11y.RoleTabList, i18n.Text("sidebar.sessionTabs"))
 		w.wheelTabs(c, tabs)
 		w.alignTabScroll(c, tabs, bounds)
 		if strip != nil {
@@ -86,7 +87,7 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 		session = w.state.Session(w.view.session)
 		if session != nil {
 			if current := w.currentTab(session); current != nil && current.Kind == model.SSHTab && w.remoteToolsAvailable() {
-				toolButton(c, lucide.ArrowLeftRight, "SSH 端口转发", false, w.showForwards)
+				toolButton(c, lucide.ArrowLeftRight, i18n.Text("sidebar.sshPortForwarding"), false, w.showForwards)
 			}
 			w.tabOverflow(c)
 			w.tabCreationControls(c)
@@ -111,7 +112,7 @@ func (w *Window) tabTitle(s model.Session, tab model.Tab) string {
 		}
 		return name
 	case model.SFTPTab:
-		return "远程文件 · " + inspectLabel(tab.Directory)
+		return i18n.Text("sidebar.remoteFilesPath", "path", inspectLabel(tab.Directory))
 	case model.ChatTab:
 		conversation := w.state.Conversations[tab.ConversationID]
 		if conversation.Title != "" {
@@ -120,15 +121,15 @@ func (w *Window) tabTitle(s model.Session, tab model.Tab) string {
 		if chat := w.chats[tab.ConversationID]; chat != nil && chat.title != "" {
 			return chat.title
 		}
-		return "新对话"
+		return i18n.Text("sidebar.newConversation")
 	case model.FilesTab:
 		name := filepath.Base(tab.Directory)
 		if homePath(w.home, tab.Directory) == "~" {
 			name = "~"
 		}
-		return "文件 · " + inspectLabel(name)
+		return i18n.Text("sidebar.filesPath", "path", inspectLabel(name))
 	case model.GitTab:
-		if branch := w.gitSummaries[tab.ID].branch; branch != "" {
+		if branch := w.gitSummaries[tab.ID].branchLabel(); branch != "" {
 			return "Git · " + branch
 		}
 		return "Git · " + inspectLabel(filepath.Base(tab.Directory))
@@ -136,7 +137,7 @@ func (w *Window) tabTitle(s model.Session, tab model.Tab) string {
 	if pane := w.tabCaptionPane(s, tab); pane != nil {
 		return paneCaption(s, *pane)
 	}
-	return "终端"
+	return i18n.Text("sidebar.terminal")
 }
 
 func (w *Window) tabCaptionPane(session model.Session, tab model.Tab) *model.Pane {
@@ -180,7 +181,7 @@ func uniqueTabTitles(session model.Session, titleFor func(model.Session, model.T
 	next := make(map[string]int)
 	for _, tab := range session.Tabs {
 		base := titles[tab.ID]
-		if tab.Kind == model.ChatTab && tab.Name == "" && base == "新对话" {
+		if tab.Kind == model.ChatTab && tab.Name == "" && base == i18n.Text("sidebar.newConversation") {
 			continue
 		}
 		if next[base] == 0 {
@@ -229,13 +230,13 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 				}
 			}
 		} else if entry.Kind == model.GitTab {
-			node.Description = strconv.Itoa(w.gitSummaries[id].count) + " 项改动"
+			node.Description = i18n.Count("sidebar.gitChangeCount", w.gitSummaries[id].count)
 		} else if entry.IsTerminal() {
 			node.Description = state.label
 			if movedToChat {
-				node.Description += " · 已转到聊天"
+				node.Description += " · " + i18n.Text("sidebar.movedToChat")
 			} else if chatPane != "" {
-				node.Description += " · 可转聊天"
+				node.Description += " · " + i18n.Text("sidebar.canMoveToChat")
 			}
 		}
 	})
@@ -273,7 +274,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 			ui.Tag(c, strconv.Itoa(count)).Size(ui.Small).Color("secondary")
 		}
 		if w.tabs.active == id || interaction.Hovered || interaction.Focused {
-			close = ui.IconButton(c, icon.Close, "关闭标签 "+title).Size(14, 10).NoHoverBg().Clicked()
+			close = ui.IconButton(c, icon.Close, i18n.Text("sidebar.closeNamedTab", "name", title)).Size(14, 10).NoHoverBg().Clicked()
 		} else {
 			ui.Row(c, func() {}, layout.W(14), layout.Shrink(0))
 		}
@@ -309,16 +310,16 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 	if point, ok := c.ContextMenuFor(tab.ID()); ok {
 		directory := w.tabDirectory(s, entry)
 		items := []ui.MenuItem{
-			{Key: "rename", Label: "重命名"},
-			{Key: "duplicate", Label: "复制为新标签页", Disabled: entry.Kind == model.GitTab || entry.Kind == model.SSHTab || entry.Kind == model.ChatTab},
-			{Key: "close", Label: "关闭标签"},
-			{Key: "other", Label: "关闭其他标签", Disabled: len(w.tabs.ids) < 2},
-			{Key: "right", Label: "关闭右侧标签", Disabled: slices.Index(w.tabs.ids, id) == len(w.tabs.ids)-1},
-			{Key: "locate", Label: "在侧栏中定位会话"},
-			{Key: "copyDirectory", Label: "复制标签目录", Disabled: directory == "" || w.manager == nil},
+			{Key: "rename", Label: i18n.Text("sidebar.rename")},
+			{Key: "duplicate", Label: i18n.Text("sidebar.duplicateAsNewTab"), Disabled: entry.Kind == model.GitTab || entry.Kind == model.SSHTab || entry.Kind == model.ChatTab},
+			{Key: "close", Label: i18n.Text("sidebar.closeTab")},
+			{Key: "other", Label: i18n.Text("sidebar.closeOtherTabs"), Disabled: len(w.tabs.ids) < 2},
+			{Key: "right", Label: i18n.Text("sidebar.closeTabsToRight"), Disabled: slices.Index(w.tabs.ids, id) == len(w.tabs.ids)-1},
+			{Key: "locate", Label: i18n.Text("sidebar.showSessionInSidebar")},
+			{Key: "copyDirectory", Label: i18n.Text("sidebar.copyTabDirectory"), Disabled: directory == "" || w.manager == nil},
 		}
 		if entry.Kind == model.SSHTab && w.remoteToolsAvailable() {
-			items = append([]ui.MenuItem{remoteFilesEntry, {Divider: true}}, items...)
+			items = append([]ui.MenuItem{localizedRemoteFilesEntry(), {Divider: true}}, items...)
 		}
 		if projection.group != nil {
 			items = slices.DeleteFunc(items, func(item ui.MenuItem) bool { return item.Key == "close" })
@@ -328,18 +329,18 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 			if provider == "" {
 				provider = agent.ID(pane.Command.AgentKind())
 			}
-			items = append([]ui.MenuItem{{Key: "fork", Label: "分叉对话", Icon: lucide.GitFork,
+			items = append([]ui.MenuItem{{Key: "fork", Label: i18n.Text("sidebar.forkConversation"), Icon: lucide.GitFork,
 				Disabled: agent.SessionSupportFor(provider).Fork != agent.Supported}}, items...)
 		}
 		if projection.group == nil && chatPane != "" {
 			items = append([]ui.MenuItem{
-				w.terminalChatMenuItem(s, *s.Pane(chatPane), "chat", "在聊天中继续", "⌘⇧J"),
-				{Key: "quote", Label: "引用到新聊天…", Icon: lucide.Quote},
+				w.terminalChatMenuItem(s, *s.Pane(chatPane), "chat", i18n.Text("sidebar.continueInChat"), "⌘⇧J"),
+				{Key: "quote", Label: i18n.Text("sidebar.quoteInNewChat"), Icon: lucide.Quote},
 				{Divider: true},
 			}, items...)
 		} else if projection.group == nil && entry.Kind == model.TerminalTab && len(entry.Panes) == 1 &&
 			terminalChatRestriction(entry.Panes[0]) != "" {
-			items = append([]ui.MenuItem{w.terminalChatMenuItem(s, entry.Panes[0], "chat", "在聊天中继续", "")}, items...)
+			items = append([]ui.MenuItem{w.terminalChatMenuItem(s, entry.Panes[0], "chat", i18n.Text("sidebar.continueInChat"), "")}, items...)
 		}
 		contextMenuAt(c, tab.ID(), point, items, func(key string) {
 			if projection.group != nil && (key == "fork" || key == "chat" || key == "terminal") {
@@ -597,7 +598,7 @@ func (w *Window) tabRenameInput(c *ui.Context, s model.Session, tab model.Tab, t
 }
 
 func (w *Window) drawTabRenameInput(c *ui.Context, s model.Session, tab model.Tab, title string) {
-	field := ui.Input(c, &w.renameTabName).Size(ui.Small).Prefix(tabKindIcon(tab.Kind)).A11yLabel("标签页名称")
+	field := ui.Input(c, &w.renameTabName).Size(ui.Small).Prefix(tabKindIcon(tab.Kind)).A11yLabel(i18n.Text("sidebar.tabName"))
 	if w.renameTabFocus {
 		field.Focus().SelectAll()
 		w.renameTabFocus = false
@@ -642,7 +643,8 @@ func (w *Window) tabOverflow(c *ui.Context) {
 	selection := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).MaxHeight(max(100, c.Size().H-workspaceTitleHeight-24)), func() {
 		tabActionGroup(c, func() {
 			ui.Disabled(c, len(items) == 0, func() {
-				tabActionHalf(c, lucide.ChevronDown, "全部打开的标签", "全部打开的标签", 26)
+				label := i18n.Text("sidebar.allOpenTabs")
+				tabActionHalf(c, lucide.ChevronDown, label, label, 26)
 			})
 		})
 	}).Clicked()
@@ -655,12 +657,12 @@ func (w *Window) tabCreationControls(c *ui.Context) {
 	disabled := w.client == nil || w.busy
 	tabActionGroup(c, func() {
 		ui.Disabled(c, disabled, func() {
-			if tabActionHalf(c, lucide.Plus, "新建标签页", w.newTabTooltip(), 28) {
+			if tabActionHalf(c, lucide.Plus, i18n.Text("sidebar.newTab"), w.newTabTooltip(), 28) {
 				w.openNewTab()
 			}
 			ui.Div(c, layout.Size(1, 14), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
 			choose := func() bool {
-				return tabActionHalf(c, lucide.ChevronDown, "新建标签页选项", "选择 Shell 或 Agent…", 22)
+				return tabActionHalf(c, lucide.ChevronDown, i18n.Text("sidebar.newTabOptions"), i18n.Text("sidebar.chooseShellOrAgent"), 22)
 			}
 			if w.agentToolsSupported() {
 				if choose() {
@@ -704,19 +706,19 @@ func tabActionHalf(c *ui.Context, glyph *icon.Icon, name, tip string, width floa
 func (w *Window) tabCreationItems() []ui.MenuItem {
 	supported := w.client != nil && w.client.Welcome.Capabilities&ipc.TypedTabsV1 != 0
 	items := []ui.MenuItem{
-		{Key: "shell", Label: "新建终端", Icon: lucide.Terminal},
-		{Key: "claude", Label: "新建 Claude", Icon: lucide.Terminal},
-		{Key: "codex", Label: "新建 Codex", Icon: lucide.Terminal},
-		{Key: "custom", Label: "自定义命令…", Icon: lucide.Terminal},
+		{Key: "shell", Label: i18n.Text("sidebar.newTerminal"), Icon: lucide.Terminal},
+		{Key: "claude", Label: i18n.Text("sidebar.newClaude"), Icon: lucide.Terminal},
+		{Key: "codex", Label: i18n.Text("sidebar.newCodex"), Icon: lucide.Terminal},
+		{Key: "custom", Label: i18n.Text("sidebar.customCommand"), Icon: lucide.Terminal},
 		{Divider: true},
-		{Key: "files", Label: "打开文件", Icon: lucide.Folder, Shortcut: "⌘⇧E", Disabled: !supported},
-		{Key: "git", Label: "打开 Git", Icon: lucide.GitBranch, Shortcut: "⌘⇧G", Disabled: !supported},
+		{Key: "files", Label: i18n.Text("sidebar.openFiles"), Icon: lucide.Folder, Shortcut: "⌘⇧E", Disabled: !supported},
+		{Key: "git", Label: i18n.Text("sidebar.openGit"), Icon: lucide.GitBranch, Shortcut: "⌘⇧G", Disabled: !supported},
 	}
 	if w.remoteToolsAvailable() {
-		items = append(items, ui.MenuItem{Key: "remote-files", Label: "打开远程文件", Icon: lucide.Folder, Children: w.sshMenuItems("sftp:")})
+		items = append(items, ui.MenuItem{Key: "remote-files", Label: i18n.Text("sidebar.openRemoteFiles"), Icon: lucide.Folder, Children: w.sshMenuItems("sftp:")})
 	}
 	if w.supportsSSH() {
-		items = append(items, ui.MenuItem{Key: "ssh", Label: "连接 SSH 主机", Icon: lucide.Server, Children: w.sshMenuItems("ssh-tab:")})
+		items = append(items, ui.MenuItem{Key: "ssh", Label: i18n.Text("sidebar.connectSSHHost"), Icon: lucide.Server, Children: w.sshMenuItems("ssh-tab:")})
 	}
 	return items
 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/geom"
@@ -50,7 +51,7 @@ func (w *Window) fileNameEditor(c *ui.Context, depth int) {
 	f := &w.inspection.files
 	edit := &f.edit
 	ui.Row(c, func() {
-		field := ui.Input(c, &edit.name).Size(ui.Small).Placeholder("名称").A11yLabel("文件项目名称").
+		field := ui.Input(c, &edit.name).Size(ui.Small).Placeholder(i18n.Text("remote.name")).A11yLabel(i18n.Text("remote.fileItemName")).
 			Layout(layout.Fill(), layout.MinW(0))
 		if edit.focus {
 			field.Focus().SelectAll()
@@ -122,7 +123,7 @@ func (w *Window) askFileTrash(key string) {
 
 func (w *Window) confirmFileTrash(c *ui.Context) {
 	f := &w.inspection.files
-	dialog := adaptiveModal(c, &f.trashOpen, "移到废纸篓？", confirmWidth).OkText("移到废纸篓").CancelText("取消").Danger()
+	dialog := adaptiveModal(c, &f.trashOpen, i18n.Text("remote.confirmMoveToTrash"), confirmWidth).OkText(i18n.Text("remote.moveToTrash")).CancelText(i18n.Text("sidebar.cancel")).Danger()
 	scrollModalBody(c, dialog, true, func() { ui.Text(c, inspectLabel(path.Base(f.trash))).NoWrap().Ellipsis() })
 	if dialog.Ok() {
 		f.trashOpen = false
@@ -134,7 +135,7 @@ func (w *Window) confirmFileTrash(c *ui.Context) {
 func (w *Window) writeFile(op, target, name, from string, onError func(string)) {
 	f := &w.inspection.files
 	if w.inspection.requests["files:write"] != nil {
-		onError("正在执行另一项文件操作")
+		onError(i18n.Text("remote.anotherFileOperation"))
 		return
 	}
 	w.requestInspection("files:write", ipc.Control{Op: op, PaneID: f.source.pane, Inspect: ipc.InspectionRequest{
@@ -146,7 +147,7 @@ func (w *Window) writeFile(op, target, name, from string, onError func(string)) 
 			return
 		}
 		if reply.data == nil || reply.data.Path == nil {
-			onError("后台服务未返回文件路径")
+			onError(i18n.Text("remote.missingFilePath"))
 			return
 		}
 		w.refreshEditedFiles(op, target, *reply.data.Path)

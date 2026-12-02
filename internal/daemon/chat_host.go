@@ -22,6 +22,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agent/codex"
 	"github.com/tangoui/ohtty/internal/client"
 	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/store"
@@ -68,6 +69,9 @@ func chatAdapter(id agent.ID) agent.Adapter {
 		return nil
 	}
 }
+
+const conversationLockErrorPrefix = "conversation-lock:"
+const conversationLockErrorKey = "backend.conversationLockHeld"
 
 func (h *chatHost) record(event agent.ChatEvent) error {
 	h.mu.Lock()
@@ -249,7 +253,10 @@ func RunChatHost(args []string, input io.Reader) error {
 					releaseWriter, err = lockHostFile(path, false)
 				}
 				if err != nil {
-					_ = host.record(agent.ChatEvent{ID: rand.Text(), Kind: "error", Text: "对话已被另一进程持有"})
+					_ = host.record(agent.ChatEvent{
+						ID: conversationLockErrorPrefix + rand.Text(), Kind: "error",
+						Text: i18n.T(i18n.Chinese, conversationLockErrorKey),
+					})
 					cancel()
 					continue
 				}
@@ -289,7 +296,11 @@ func (h *chatHost) serve(conn net.Conn) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		switch req.Op {
 		case "snapshot":
-			result.ChatHost = new(h.snapshot())
+			snapshot := h.snapshot()
+			if snapshot.Composer != nil && req.Settings.Language != i18n.System {
+				snapshot.Composer = new(snapshot.Composer.ForLanguage(req.Settings.Language))
+			}
+			result.ChatHost = &snapshot
 		case "send":
 			result = fail(h.send(ctx, req.Chat))
 		case "answer":
@@ -300,7 +311,7 @@ func (h *chatHost) serve(conn net.Conn) {
 			h.actuate.Lock()
 			state := h.snapshot()
 			if req.Chat.VerifyReleaseIdentity && (req.Chat.Generation != state.Generation || req.Chat.NativeID != state.NativeID) {
-				result = fail(errors.New("原宿主的对话 ID 已变化"))
+				result = fail(i18n.NewError("backend.originalHostChatIDChanged"))
 			} else if state.Working || len(state.Pending) > 0 {
 				result = fail(errors.New("chat still has active work"))
 			} else {
@@ -362,7 +373,7 @@ func callChatHost(ctx context.Context, profile ipc.Profile, id, instance string,
 
 const ChatHostAuthRequiredExit = 3
 
-func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSnapshot, error) {
+func launchChatHost(profile ipc.Profile, config chatHostConfig, language i18n.Language) (ipc.ChatHostSnapshot, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return ipc.ChatHostSnapshot{}, err
@@ -391,7 +402,9 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 	ticker := time.NewTicker(30 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		value, err := callChatHost(ctx, profile, config.ConversationID, config.Instance, ipc.Control{Op: "snapshot"})
+		value, err := callChatHost(ctx, profile, config.ConversationID, config.Instance, ipc.Control{
+			Op: "snapshot", Settings: model.Settings{Language: language},
+		})
 		if err == nil && value.ChatHost != nil {
 			return *value.ChatHost, nil
 		}
@@ -404,7 +417,7 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 			if detail := strings.TrimSpace(diagnostic.String()); detail != "" {
 				return ipc.ChatHostSnapshot{}, errors.New(detail)
 			}
-			return ipc.ChatHostSnapshot{}, errors.New("聊天进程在启动时退出")
+			return ipc.ChatHostSnapshot{}, i18n.NewError("backend.chatProcessExitedAtStart")
 		case <-ctx.Done():
 			_ = command.Process.Kill()
 			return ipc.ChatHostSnapshot{}, ctx.Err()

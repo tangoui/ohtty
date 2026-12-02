@@ -19,16 +19,19 @@ const limit = 256 << 10
 
 type payload struct {
 	Event            string `json:"hook_event_name"`
+	GooseEvent       string `json:"event"`
 	Type             string `json:"type"`
 	NotificationType string `json:"notification_type"`
 	Message          string `json:"message"`
 	Assistant        string `json:"last_assistant_message"`
 	CodexAssistant   string `json:"last-assistant-message"`
 	SessionID        string `json:"session_id"`
+	CopilotSessionID string `json:"sessionId"`
 	ThreadID         string `json:"thread-id"`
 	TurnID           string `json:"turn-id"`
 	Tool             string `json:"tool_name"`
 	ToolUseID        string `json:"tool_use_id"`
+	ToolCallID       string `json:"tool_call_id"`
 	StructuredTurnID string `json:"turn_id"`
 	Source           string `json:"source"`
 	AgentType        string `json:"agent_type"`
@@ -102,6 +105,40 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 		case "UserPromptSubmit":
 			report.Prompt = true
 		}
+	case "copilot":
+		if report.AgentID == "" {
+			report.AgentID = model.SafeSummary(p.CopilotSessionID)
+		}
+		switch p.Event {
+		case "Stop":
+			report.Reason, report.Summary = model.Done, p.Assistant
+		case "Notification":
+			switch p.NotificationType {
+			case "permission_prompt":
+				report.Reason = model.Approval
+			case "elicitation_dialog":
+				report.Reason = model.Answer
+			}
+			report.Summary = p.Message
+		}
+	case "goose":
+		report.Event = p.GooseEvent
+		if p.GooseEvent == "Stop" && p.Assistant != "" {
+			report.Reason, report.Summary = model.Done, p.Assistant
+		}
+	case "qwen-code", "opencode", "opencode2":
+		report.ToolUseID = model.SafeSummary(p.ToolUseID)
+		if report.ToolUseID == "" {
+			report.ToolUseID = model.SafeSummary(p.ToolCallID)
+		}
+		switch p.Event {
+		case "Stop", "AfterAgent":
+			report.Reason, report.Summary = model.Done, p.Assistant
+		case "PermissionRequest":
+			report.Reason, report.Summary = model.Approval, p.Tool
+		case "PostToolUse", "PostToolUseFailure", "PermissionDenied":
+			report.ClearApproval = true
+		}
 	default:
 		item, known := agentcatalog.Lookup(agentcatalog.ID(agent))
 		if !known || !item.HasHooks {
@@ -154,6 +191,9 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	report, err := Decode(args[0], b)
 	if err != nil || (report.Reason == "" && !report.ClearApproval && !report.ClearAnswer && !report.Identity && !report.Prompt) {
 		return
+	}
+	if report.Agent == "qwen-code" && report.Reason == model.Done && appenv.Value(env, "QWEN_MANAGED_RESULT") == "1" {
+		return // The managed Qwen JSON stream already reports completion.
 	}
 	report.Instance = instance
 	report.Origin = appenv.Value(env, "HOOK_SOURCE")

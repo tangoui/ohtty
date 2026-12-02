@@ -1,7 +1,7 @@
 package legacyapp
 
 import (
-	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,7 +84,7 @@ func Remove(home, executable string) error {
 	}
 	path := Sibling(executable)
 	if !status.CanRemove || !Installed(path) {
-		return fmt.Errorf("旧会话和钩子仍可能使用兼容入口，请刷新状态")
+		return i18n.NewError("system.removeLegacy")
 	}
 	return os.RemoveAll(path)
 }

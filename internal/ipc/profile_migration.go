@@ -3,7 +3,6 @@ package ipc
 import (
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 // MigrateProfile escorts an old installation out of its daemon, then renames
@@ -45,7 +46,7 @@ func MigrateProfile(p Profile, stop func(Profile) error) (Profile, error) {
 
 func useCanonicalProfile(p Profile, legacy string, reason error) (Profile, error) {
 	if reason != nil {
-		log.Printf("警告：处理旧数据目录 %s: %v", legacy, reason)
+		log.Printf("could not migrate old data directory %s: %v", legacy, reason)
 	}
 	// Prepare normally protects a legacy-only installation from a process
 	// creating the new directory before the daemon can attempt migration.
@@ -78,17 +79,17 @@ func migrateLegacyProfile(p Profile, legacy string, stop func(Profile) error) er
 		return err
 	}
 	if _, err := os.Lstat(p.Root); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("目标路径 %s 已存在或无法读取", p.Root)
+		return i18n.NewError("system.migrationTargetExists", "path", p.Root)
 	}
 	if err := stop(old); err != nil {
 		return err
 	}
 	backup, err := backupProfile(old.Root, p.Root)
 	if err != nil {
-		return fmt.Errorf("备份旧数据目录: %w", err)
+		return i18n.WrapError(err, "system.migrationBackupFailed", "error", err)
 	}
 	if err := exchangeProfile(old.Root, p.Root); err != nil {
-		return fmt.Errorf("迁移数据目录（已备份到 %s）: %w", backup, err)
+		return i18n.WrapError(err, "system.migrationFailed", "path", backup, "error", err)
 	}
 	return nil
 }
@@ -108,7 +109,7 @@ func reconcileLegacyQueue(legacy, root string) error {
 	var hooks []os.DirEntry
 	if len(entries) != 0 {
 		if len(entries) != 1 || entries[0].Name() != pending || !entries[0].IsDir() {
-			return errors.New("包含未知内容，已保留旧目录")
+			return i18n.NewError("system.migrationUnknownContent")
 		}
 		source := filepath.Join(legacy, pending)
 		if err := migrationSource(Profile{Root: source}); err != nil {
@@ -120,7 +121,7 @@ func reconcileLegacyQueue(legacy, root string) error {
 		}
 		for _, hook := range hooks {
 			if !hook.Type().IsRegular() || !strings.HasPrefix(hook.Name(), ".hook-") {
-				return errors.New("事件队列包含未知内容，已保留旧目录")
+				return i18n.NewError("system.migrationUnknownEvents")
 			}
 		}
 		if err := Prepare(Profile{Root: filepath.Join(root, pending)}); err != nil {

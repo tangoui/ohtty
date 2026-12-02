@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/xml"
 	"errors"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"log"
 	"net"
 	"os"
@@ -29,7 +30,7 @@ import (
 	"github.com/tangoui/tango/sys/tray"
 )
 
-func runDaemon(app *tango.App, profile ipc.Profile) error {
+func runDaemon(app *tango.App, profile ipc.Profile, version string, permission *notificationAuthorization) error {
 	listener, err := ipc.Listen(profile)
 	if err != nil {
 		return err
@@ -44,17 +45,23 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		listener.Close()
 		return err
 	}
+	service.SetVersion(version)
 	bundle, _ := appctl.HelperBundlePath(helperApp)
 	login := loginItem(bundle)
 	// Scoped profiles must never change the production login item.
 	if profile.Scope != "" || bundle == "" {
 		login = autostart.Options{}
 	}
-	configurePermissions(app, service, bundle, login)
+	notifier := &nativeNotifier{app: app, permission: permission, send: func(message notify.Message) (string, error) {
+		return notify.Send(app, message)
+	}}
+	if permission != nil {
+		configurePermissions(service, permission, bundle, login)
+	}
 	notify.OnClickWithData(app, func(id, data string) {
 		go NotificationClicked(app, service, profile, id, data)
 	})
-	go service.RunNotifications(&nativeNotifier{app: app})
+	go service.RunNotifications(notifier)
 	go func() {
 		if err := service.Serve(listener); err != nil && !errors.Is(err, net.ErrClosed) {
 			log.Printf("IPC: %v", err)
@@ -101,6 +108,8 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		if status == nil {
 			return
 		}
+		language := i18n.Resolve(state.Settings.Language)
+		t := func(key string, args ...any) string { return i18n.T(language, key, args...) }
 		m := menu.New()
 		unread := state.Attention.Unread()
 		count := ""
@@ -109,13 +118,13 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		}
 		status.SetTitle(count)
 		if len(unread) > 0 {
-			m.Add("需要处理 · "+count, nil).SetDisabled(true)
+			m.Add(t("tray.requiresAttention", "count", count), nil).SetDisabled(true)
 			for _, event := range unread {
 				session := state.Session(event.SessionID)
 				if session == nil {
 					continue
 				}
-				item := m.Add(session.Name+" · "+event.Reason.Label(), func() {
+				item := m.Add(session.Name+" · "+event.Reason.LabelFor(language), func() {
 					go routeNotification(app, service, profile, "", targetForEvent(event))
 				})
 				if id := attentionBrandAgent(state, session, event); id != "" {
@@ -127,38 +136,38 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		open := func(id string) {
 			go func() {
 				if err := appctl.LaunchMain(windowArgs(profile, id)...); err != nil {
-					log.Printf("打开窗口: %v", err)
+					log.Printf("open window: %v", err)
 				}
 			}()
 		}
 		if len(state.Sessions) > 0 {
-			m.Add("本机会话", nil).SetDisabled(true)
+			m.Add(t("tray.localSessions"), nil).SetDisabled(true)
 			for _, s := range state.Sessions {
 				m.Add(s.Name, func() { open(s.ID) })
 			}
 			m.Separator()
 		}
-		m.Add("打开窗口", func() { open("") })
+		m.Add(t("tray.openWindow"), func() { open("") })
 		var check *menu.Item
-		check = m.Check("登录时启动", state.Settings.StartAtLogin, func() {
+		check = m.Check(t("tray.launchAtLogin"), state.Settings.StartAtLogin, func() {
 			enabled := check.IsChecked()
 			go func() {
 				settings := service.State().Settings
 				settings.StartAtLogin = enabled
 				if err := service.SetSettings(settings); err != nil {
-					log.Printf("保存登录设置: %v", err)
+					log.Printf("save login setting: %v", err)
 					check.SetChecked(!enabled)
 					app.Post(func() { _ = m.Update() })
 				}
 			}()
 		})
 		check.SetDisabled(login.ID == "")
-		m.Add("全部静音 1 小时", func() { go func() { _ = service.MuteFor(time.Hour) }() })
-		m.Add("设置…", func() { go openPane(profile, "", "", true) })
+		m.Add(t("tray.muteHour"), func() { go func() { _ = service.MuteFor(time.Hour) }() })
+		m.Add(t("tray.settings"), func() { go openPane(profile, "", "", true) })
 		m.Separator()
-		m.Add("彻底退出（结束所有会话）", func() {
+		m.Add(t("tray.quitAll"), func() {
 			confirmQuit(func() (int, error) {
-				return dialog.Message(app, dialog.MessageOptions{Kind: dialog.Warning, Title: "结束所有会话？", Message: "所有终端进程都将结束。会话和布局会保留。", Buttons: []string{"取消", "彻底退出"}})
+				return dialog.Message(app, dialog.MessageOptions{Kind: dialog.Warning, Title: t("tray.confirmQuit"), Message: t("tray.confirmQuitMessage"), Buttons: []string{t("tray.cancel"), t("tray.quit")}})
 			}, quit)
 		})
 		if err := status.SetMenu(m); err != nil {
@@ -177,11 +186,11 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		lastLogin := service.State().Settings.StartAtLogin
 		if login.ID != "" && profile.LegacyRoot != "" {
 			if err := migrate.RemoveOldLoginItem(); err != nil {
-				log.Printf("移除旧登录项: %v", err)
+				log.Printf("remove old login item: %v", err)
 			}
 		}
 		if err := applyLogin(lastLogin); err != nil {
-			log.Printf("登录时启动: %v", err)
+			log.Printf("launch at login: %v", err)
 		}
 		for {
 			select {
@@ -190,7 +199,7 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 				if state.Settings.StartAtLogin != lastLogin {
 					lastLogin = state.Settings.StartAtLogin
 					if err := applyLogin(lastLogin); err != nil {
-						log.Printf("登录时启动: %v", err)
+						log.Printf("launch at login: %v", err)
 					}
 				}
 				app.Post(func() { updateMenu(state) })

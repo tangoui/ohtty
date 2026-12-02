@@ -4,13 +4,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/ui/terminal"
 	"github.com/tangoui/tango/ui/theme"
 )
 
 type terminalScheme struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	nameKey    string
 	Dark       bool       `json:"dark,omitempty"`
 	Background string     `json:"background"`
 	Foreground string     `json:"foreground"`
@@ -31,7 +33,11 @@ type terminalAppearance struct {
 }
 
 func (p terminalAppearance) schemes() []terminalScheme {
-	return append(slices.Clone(builtinTerminalSchemes), p.Custom...)
+	schemes := slices.Clone(builtinTerminalSchemes)
+	for i := range schemes {
+		schemes[i] = localizedBuiltinScheme(schemes[i])
+	}
+	return append(schemes, p.Custom...)
 }
 
 func (p terminalAppearance) scheme(dark bool) terminalScheme {
@@ -42,7 +48,7 @@ func (p terminalAppearance) scheme(dark bool) terminalScheme {
 	if scheme, ok := p.findScheme(id); ok {
 		return scheme
 	}
-	return fallback
+	return localizedBuiltinScheme(fallback)
 }
 
 func (p terminalAppearance) findScheme(id string) (terminalScheme, bool) {
@@ -53,14 +59,25 @@ func (p terminalAppearance) findScheme(id string) (terminalScheme, bool) {
 	case "ohssh-dark":
 		id = builtinTerminalSchemes[1].ID
 	}
-	for _, schemes := range [][]terminalScheme{builtinTerminalSchemes, p.Custom} {
-		for _, scheme := range schemes {
-			if id == scheme.ID && scheme.valid() {
-				return scheme, true
-			}
+	for _, scheme := range builtinTerminalSchemes {
+		if id == scheme.ID && scheme.valid() {
+			return localizedBuiltinScheme(scheme), true
+		}
+	}
+	for _, scheme := range p.Custom {
+		if id == scheme.ID && scheme.valid() {
+			return scheme, true
 		}
 	}
 	return terminalScheme{}, false
+}
+
+func localizedBuiltinScheme(scheme terminalScheme) terminalScheme {
+	if scheme.nameKey != "" {
+		scheme.Name = i18n.Text(scheme.nameKey)
+		scheme.nameKey = ""
+	}
+	return scheme
 }
 
 func (p terminalAppearance) effectiveScheme(dark bool) terminal.Scheme {
@@ -77,7 +94,7 @@ func (p terminalAppearance) contrast() float64 {
 }
 
 func (s terminalScheme) valid() bool {
-	if s.ID == "" || strings.TrimSpace(s.Name) == "" {
+	if s.ID == "" || s.nameKey == "" && strings.TrimSpace(s.Name) == "" {
 		return false
 	}
 	for _, value := range s.colors() {

@@ -5,12 +5,13 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"io"
 	"net/textproto"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 // jlaffaye/ftp does not expose SITE commands or the UNIX.mode MLST fact.
@@ -63,13 +64,13 @@ func openFTPMetadata(ctx context.Context, files *ftpFiles, dial fileDial, addres
 	}
 	code, _, err := session.command(0, "USER %s", user)
 	if err != nil {
-		return nil, errors.New("FTP 登录失败")
+		return nil, i18n.NewError("backend.ftpLoginFailed")
 	}
 	if code == 331 {
 		code, _, err = session.command(0, "PASS %s", password)
 	}
 	if code != 230 || err != nil {
-		return nil, errors.New("FTP 登录失败")
+		return nil, i18n.NewError("backend.ftpLoginFailed")
 	}
 	authenticated = true
 	return session, nil
@@ -80,7 +81,7 @@ func (c *ftpFiles) Permission(name string) (uint32, error) {
 		return 0, err
 	}
 	if !c.hasPermissionTarget(name) {
-		return 0, errors.New("仅支持查看常规文件和文件夹的权限")
+		return 0, i18n.NewError("backend.ftpPermissionViewUnsupported")
 	}
 	session, err := c.metadata()
 	if err != nil {
@@ -92,7 +93,7 @@ func (c *ftpFiles) Permission(name string) (uint32, error) {
 	if err != nil {
 		var reply *textproto.Error
 		if errors.As(err, &reply) {
-			return 0, errors.New("FTP 服务器未提供权限信息")
+			return 0, i18n.NewError("backend.ftpPermissionsUnavailable")
 		}
 		return 0, err
 	}
@@ -109,7 +110,7 @@ func (c *ftpFiles) Permission(name string) (uint32, error) {
 			}
 		}
 	}
-	return 0, errors.New("FTP 服务器未提供权限信息")
+	return 0, i18n.NewError("backend.ftpPermissionsUnavailable")
 }
 
 func (c *ftpFiles) hasPermissionTarget(name string) bool {
@@ -133,5 +134,5 @@ func (c *ftpFiles) changeMode(name string, mode os.FileMode) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	return fmt.Errorf("FTP 服务器拒绝修改权限或不支持 SITE CHMOD（%d）", code)
+	return i18n.NewError("backend.ftpPermissionSetRejected", "code", code)
 }

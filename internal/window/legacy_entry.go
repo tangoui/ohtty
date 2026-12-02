@@ -1,11 +1,11 @@
 package window
 
 import (
-	"fmt"
 	"os"
 	"runtime"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/legacyapp"
 	"github.com/tangoui/tango/ui"
 )
@@ -28,16 +28,16 @@ func (w *Window) legacyEntrySettings(c *ui.Context) {
 	if !entry.status.Installed {
 		return
 	}
-	settingsGroup(c, "旧版兼容",
+	settingsGroup(c, i18n.Text("legacyEntry.section"),
 		func() {
-			message := fmt.Sprintf("旧入口仍被 %d 个旧会话使用", entry.status.Sessions)
+			message := i18n.Count("legacyEntry.activeSessions", entry.status.Sessions)
 			if entry.err != "" {
 				message = entry.err
 			} else if entry.status.Sessions == 0 && !entry.status.CanRemove {
-				message += "。迁移 Claude 和 Codex 钩子后可移除。"
+				message += i18n.Text("legacyEntry.migrateHooks")
 			}
-			settingsRow(c, "旧入口", message, func() {
-				if entry.status.CanRemove && ui.Button(c, "移除兼容入口").Small().Danger().Disabled(entry.busy).Clicked() {
+			settingsRow(c, i18n.Text("legacyEntry.label"), message, func() {
+				if entry.status.CanRemove && ui.Button(c, i18n.Text("legacyEntry.remove")).Small().Danger().Disabled(entry.busy).Clicked() {
 					w.refreshLegacyEntry(true)
 				}
 			})

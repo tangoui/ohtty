@@ -10,6 +10,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/client"
 	"github.com/tangoui/ohtty/internal/daemon"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/store"
@@ -65,10 +66,15 @@ func workspaceFixtureWithDaemon(t *testing.T, seed func(string) model.State, ope
 	if err != nil {
 		t.Fatal(err)
 	}
+	state := model.NewState()
 	if seed != nil {
-		if err := db.Save(seed(root)); err != nil {
-			t.Fatal(err)
-		}
+		state = seed(root)
+	}
+	if state.Settings.Language == i18n.System {
+		state.Settings.Language = i18n.Chinese
+	}
+	if err := db.Save(state); err != nil {
+		t.Fatal(err)
 	}
 	d, err := open(db, profile)
 	if err != nil {

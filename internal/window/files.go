@@ -2,7 +2,6 @@ package window
 
 import (
 	"bytes"
-	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -15,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -222,22 +222,22 @@ func (w *Window) filePage(c *ui.Context, session *model.Session) {
 		if root == "" {
 			root = f.source.directory
 		}
-		ui.Text(c, "文件 / "+inspectLabel(homePath(w.home, root))).Size(c.Theme.FontSizeSM).Secondary().
+		ui.Text(c, i18n.Text("remote.filesRoot", "path", inspectLabel(homePath(w.home, root)))).Size(c.Theme.FontSizeSM).Secondary().
 			NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-		ui.Text(c, "固定根目录").Size(c.Theme.FontSizeSM).Secondary().NoWrap()
-		ignoreChanged := fileToolbarSwitch(c, "遵守 .gitignore", &pref.RespectIgnore)
-		hiddenChanged := fileToolbarSwitch(c, "显示隐藏文件", &pref.ShowHidden)
+		ui.Text(c, i18n.Text("remote.pinnedRoot")).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
+		ignoreChanged := fileToolbarSwitch(c, i18n.Text("remote.respectGitignore"), &pref.RespectIgnore)
+		hiddenChanged := fileToolbarSwitch(c, i18n.Text("remote.showHiddenFiles"), &pref.ShowHidden)
 		if ignoreChanged || hiddenChanged {
 			w.saveInspectionPreference(pref)
 			w.syncFiles(session, w.currentTab(session), pref)
 		}
-		toolButton(c, lucide.RefreshCw, "刷新文件", false, func() { w.reloadFiles(f.source) })
+		toolButton(c, lucide.RefreshCw, i18n.Text("remote.refreshFiles"), false, func() { w.reloadFiles(f.source) })
 	}, layout.PadVH(4, 10), layout.Gap(8), layout.Middle()).Bg(c.Theme.BgContainer)
 	switch f.root.Fallback {
 	case "remote":
-		ui.Text(c, "分屏报告了远端目录，当前显示会话目录").Secondary().Layout(layout.PadVH(3, 10))
+		ui.Text(c, i18n.Text("remote.remoteDirectoryFallback")).Secondary().Layout(layout.PadVH(3, 10))
 	case "unavailable":
-		ui.Text(c, "终端目录无法打开，当前显示会话目录").Secondary().Layout(layout.PadVH(3, 10))
+		ui.Text(c, i18n.Text("remote.unavailableDirectoryFallback")).Secondary().Layout(layout.PadVH(3, 10))
 	}
 	w.inspectionSplit(c, func() { w.fileTree(c) }, func() { w.filePreview(c) })
 	w.confirmFileTrash(c)
@@ -268,7 +268,7 @@ func (w *Window) inspectionSplit(c *ui.Context, left, right func()) {
 	case gitPage:
 		legacy = w.inspectionPreference().GitWidth
 	}
-	split := paneSplit{name: "列表与预览", visible: true, proportional: true,
+	split := paneSplit{name: i18n.Text("remote.fileListPreviewSplit"), visible: true, proportional: true,
 		firstMin: minimum, secondMin: inspectionPreviewMin,
 		initial: initial, preferred: preferred, legacyPixels: legacy,
 		commit: func(value float32) { w.setPageSplit(page, value) }}
@@ -283,11 +283,11 @@ func (w *Window) fileTree(c *ui.Context) {
 			return
 		}
 		if f.directories["."] == nil {
-			inspectionEmpty(c, "正在读取目录…")
+			inspectionEmpty(c, i18n.Text("remote.readingDirectory"))
 			return
 		}
 		if f.directories["."].Limited {
-			ui.Text(c, "目录所含项目超出显示上限").Secondary()
+			ui.Text(c, i18n.Text("remote.directoryDisplayLimit")).Secondary()
 		}
 		for _, key := range f.expanded {
 			if message := f.directoryErrors[key]; message != "" {
@@ -295,7 +295,7 @@ func (w *Window) fileTree(c *ui.Context) {
 				break
 			}
 			if dir := f.directories[key]; dir != nil && dir.Limited {
-				ui.Text(c, inspectLabel(key)+" · 目录所含项目超出显示上限").Secondary().Ellipsis()
+				ui.Text(c, inspectLabel(key)+" · "+i18n.Text("remote.directoryDisplayLimit")).Secondary().Ellipsis()
 				break
 			}
 		}
@@ -323,7 +323,7 @@ func (w *Window) fileTreeRows(c *ui.Context, height float32) {
 	f := &w.inspection.files
 	rows := f.visibleFileRows()
 	if len(rows) == 0 {
-		inspectionEmpty(c, "空目录")
+		inspectionEmpty(c, i18n.Text("remote.emptyDirectory"))
 		return
 	}
 	ui.Column(c, func() {
@@ -358,7 +358,7 @@ func (w *Window) fileTreeRows(c *ui.Context, height float32) {
 				c.Invalidate()
 			}
 		})
-	}, layout.Fill(), layout.MinW(0), layout.MinH(0)).Semantics(a11y.RoleTree, "文件树")
+	}, layout.Fill(), layout.MinW(0), layout.MinH(0)).Semantics(a11y.RoleTree, i18n.Text("remote.fileTree"))
 }
 
 type fileTreeRow struct {
@@ -536,9 +536,9 @@ func (w *Window) filePreview(c *ui.Context) {
 		case f.error != "":
 			inspectionEmpty(c, f.error)
 		case f.preview == nil && w.inspection.requests["files:preview"] != nil:
-			inspectionEmpty(c, "正在读取文件…")
+			inspectionPlaceholder(c, lucide.LoaderCircle, i18n.Text("remote.readingFile"))
 		case f.preview == nil:
-			inspectionEmpty(c, "选择文件以预览")
+			inspectionPlaceholder(c, lucide.Eye, i18n.Text("remote.selectFileToPreview"))
 		default:
 			filePreviewContent(c, f, string(w.inspectionPreference().File))
 		}
@@ -549,19 +549,19 @@ func filePreviewContent(c *ui.Context, f *fileInspection, name string) {
 	file := f.preview
 	ui.Text(c, inspectLabel(name)).Weight(text.Medium).Ellipsis()
 	if file.Truncated {
-		ui.Text(c, "预览已截断到 2 MiB").Secondary()
+		ui.Text(c, i18n.Text("remote.previewTruncated")).Secondary()
 	}
 	switch {
 	case file.Special != "":
 		inspectionEmpty(c, specialFileLabel(file.Special))
 	case file.Size == 0:
-		inspectionEmpty(c, "空文件")
+		inspectionEmpty(c, i18n.Text("remote.emptyFile"))
 	case f.image != nil:
 		fileImagePreview(c, f, inspectLabel(name))
 	case f.markdown && !file.Binary:
 		ui.Markdown(c, string(file.Data), layout.Fill(), layout.MinH(0)).Virtual()
 	case file.Binary:
-		inspectionEmpty(c, fmt.Sprintf("%s · %d 字节", file.MIME, file.Size))
+		inspectionEmpty(c, i18n.Count("remote.fileMimeSize", int(min(file.Size, 2)), "mime", file.MIME, "size", file.Size))
 	default:
 		th := inspectionEditorTheme(c)
 		if f.text == nil {
@@ -573,17 +573,17 @@ func filePreviewContent(c *ui.Context, f *fileInspection, name string) {
 		}
 		f.text.Theme = th
 		editor.View(c, f.text).ReadOnly(true).Layout(layout.Fill(), layout.MinH(0)).
-			Box().Semantics(a11y.RoleTextbox, "文件预览")
+			Box().Semantics(a11y.RoleTextbox, i18n.Text("remote.filePreview"))
 	}
 }
 
 func fileImagePreview(c *ui.Context, f *fileInspection, name string) {
 	ui.Row(c, func() {
 		ui.Row(c, func() {}, layout.Grow(1))
-		if ui.Button(c, "适应").Small().Text().Clicked() {
+		if ui.Button(c, i18n.Text("remote.fitImage")).Small().Text().Clicked() {
 			f.imageScale = 0
 		}
-		if ui.Button(c, "100%").Small().Text().Clicked() {
+		if ui.Button(c, i18n.Text("remote.resetZoom")).Small().Text().Clicked() {
 			f.imageScale = 1
 		}
 	}, layout.Middle(), layout.Gap(6))
@@ -629,13 +629,13 @@ func (w *Window) zoomFileImage(factor float32) {
 func specialFileLabel(kind string) string {
 	switch kind {
 	case "directory":
-		return "目录"
+		return i18n.Text("remote.directory")
 	case "pipe":
-		return "命名管道"
+		return i18n.Text("remote.namedPipe")
 	case "socket":
-		return "套接字"
+		return i18n.Text("remote.socket")
 	case "device":
-		return "设备文件"
+		return i18n.Text("remote.deviceFile")
 	}
-	return "特殊文件"
+	return i18n.Text("remote.specialFile")
 }

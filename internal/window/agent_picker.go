@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -87,7 +88,7 @@ func (w *Window) requestAgentPickerInventory(refresh bool) {
 	p.loading = refresh || len(p.items) == 0 || w.agentPickerInventory[scope.Host].Refreshing
 	p.problem, p.inventoryError, p.installPreviews = "", "", nil
 	if remote == nil {
-		p.loading, p.inventoryError = false, "后台服务已断开"
+		p.loading, p.inventoryError = false, localizedChatProblem("picker.backendDisconnected")
 		return
 	}
 	if refresh {
@@ -108,7 +109,7 @@ func (w *Window) requestAgentPickerInventory(refresh bool) {
 			}
 			p.loading = false
 			if w.client != remote {
-				p.inventoryError = "后台连接已变化"
+				p.inventoryError = localizedChatProblem("picker.connectionChanged")
 				return
 			}
 			if err != nil {
@@ -162,7 +163,7 @@ func (w *Window) pickerInstallPreview(p *agentPicker, id agent.ID) *pickerInstal
 	}
 	remote := w.client
 	if remote == nil {
-		preview.problem = "后台服务已断开，请重新检测"
+		preview.problem = localizedChatProblem("picker.recheckAfterDisconnect")
 		return preview
 	}
 	go func() {
@@ -178,7 +179,7 @@ func (w *Window) pickerInstallPreview(p *agentPicker, id agent.ID) *pickerInstal
 			case err != nil:
 				preview.problem = err.Error()
 			case result.ToolPlan == nil:
-				preview.problem = "未能生成安装命令，请重新检测"
+				preview.problem = localizedChatProblem("picker.installPlanFailed")
 			default:
 				preview.plan = result.ToolPlan
 			}
@@ -212,18 +213,18 @@ func pickerMatches(items []agent.Inventory, query string) []agent.Inventory {
 func newTabActionHelp(action model.NewTabAction) string {
 	switch action {
 	case model.NewTabPicker:
-		return "打开 Shell 和 Agent 选择器"
+		return i18n.Text("picker.newTabPick")
 	case model.NewTabRepeat:
-		return "在当前主机沿用上次选择"
+		return i18n.Text("picker.newTabRepeat")
 	default:
-		return "在当前目录和主机打开默认 Shell"
+		return i18n.Text("picker.newTabDefaultShell")
 	}
 }
 
 func (w *Window) newTabTooltip() string {
 	switch w.state.Settings.NewTabBehavior() {
 	case model.NewTabPicker:
-		return "打开新建选择器（⌘T）"
+		return i18n.Text("picker.openLauncherShortcut")
 	case model.NewTabRepeat:
 		id := w.lastAgentChoice(w.tabPickerScope().Host).AgentID
 		name := "Shell"
@@ -232,9 +233,9 @@ func (w *Window) newTabTooltip() string {
 		} else if id != "shell" {
 			name = string(id)
 		}
-		return "新建标签（⌘T）· 上次：" + name
+		return i18n.Text("picker.lastChoiceShortcut", "name", name)
 	default:
-		return "新建终端（⌘T）"
+		return i18n.Text("picker.newTerminalShortcut")
 	}
 }
 
@@ -338,7 +339,7 @@ func (w *Window) launchAgentChoice(scope pickerScope, choice model.AgentLaunchCh
 	req := ipc.Control{Op: "createTab", SessionID: scope.Session, PaneID: w.recentTerminalPane(), Command: command, RememberAgent: true}
 	if scope.NewSession {
 		if !filepath.IsAbs(strings.TrimSpace(scope.Directory)) {
-			w.agentPicker.problem = "请输入工作目录的绝对路径"
+			w.agentPicker.problem = localizedChatProblem("picker.absolutePathRequired")
 			return
 		}
 		req.Op, req.Dir, req.SessionID, req.PaneID = "create", strings.TrimSpace(scope.Directory), "", ""

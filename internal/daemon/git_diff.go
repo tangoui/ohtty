@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -61,7 +62,7 @@ func (repo gitRepository) diff(ctx context.Context, root *os.Root, req ipc.Inspe
 		"--submodule=short", "--no-indent-heuristic", "--diff-algorithm=myers", "-U3"}
 	if req.IgnoreWhitespace {
 		if repo.legacyRemote {
-			return ipc.GitDiff{}, errors.New("忽略空白需要新版 SSH 终端宿主")
+			return ipc.GitDiff{}, i18n.NewError("git.remoteIgnoreWhitespace")
 		}
 		opts = append(opts, "--ignore-all-space")
 	}

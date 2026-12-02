@@ -8,6 +8,8 @@ import (
 	"net"
 	"strconv"
 	"time"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 // SocksProxyConfig 为 SOCKS5 出站代理配置：SSH 的第一跳 TCP 连接先经该代理
@@ -34,16 +36,16 @@ const (
 	socksUserAuthVersion byte = 0x01
 )
 
-// socksReplyText 为 RFC 1928 应答码的中文说明，用于生成可读错误。
-var socksReplyText = map[byte]string{
-	0x01: "常规失败",
-	0x02: "规则不允许",
-	0x03: "网络不可达",
-	0x04: "主机不可达",
-	0x05: "连接被拒绝",
-	0x06: "TTL 过期",
-	0x07: "不支持的命令",
-	0x08: "不支持的地址类型",
+// socksReplyKeys 为 RFC 1928 应答码对应的文案键。
+var socksReplyKeys = map[byte]string{
+	0x01: "backend.socksReplyGeneralFailure",
+	0x02: "backend.socksReplyRulesetDenied",
+	0x03: "backend.socksReplyNetworkUnreachable",
+	0x04: "backend.socksReplyHostUnreachable",
+	0x05: "backend.socksReplyConnectionRefused",
+	0x06: "backend.socksReplyTTLExpired",
+	0x07: "backend.socksReplyCommandUnsupported",
+	0x08: "backend.socksReplyAddressUnsupported",
 }
 
 // Enabled 判断配置是否构成可用代理：host 非空且端口合法。
@@ -59,13 +61,13 @@ func (c SocksProxyConfig) Addr() string {
 // Validate 在 Go 边界校验代理配置；错误信息不包含用户名/密码。
 func (c SocksProxyConfig) Validate() error {
 	if c.Host == "" {
-		return fmt.Errorf("SOCKS5 代理地址不能为空")
+		return i18n.NewError("backend.socksAddressRequired")
 	}
 	if c.Port <= 0 || c.Port > 65535 {
-		return fmt.Errorf("SOCKS5 代理端口非法: %d", c.Port)
+		return i18n.NewError("backend.socksPortInvalid", "port", c.Port)
 	}
 	if len(c.Username) > 255 || len(c.Password) > 255 {
-		return fmt.Errorf("SOCKS5 代理用户名或密码超出 RFC 1929 长度上限")
+		return i18n.NewError("backend.socksCredentialsTooLong")
 	}
 	return nil
 }
@@ -79,14 +81,14 @@ func DialThroughSocks(proxy SocksProxyConfig, targetAddr string, timeout time.Du
 	}
 	conn, err := net.DialTimeout("tcp", proxy.Addr(), timeout)
 	if err != nil {
-		return nil, fmt.Errorf("经 SOCKS5 代理连接失败（代理 %s）: %w", proxy.Addr(), err)
+		return nil, i18n.WrapError(err, "backend.socksConnectFailed", "address", proxy.Addr(), "error", err)
 	}
 	if timeout > 0 {
 		_ = conn.SetDeadline(time.Now().Add(timeout))
 	}
 	if err := socksHandshake(conn, proxy, targetAddr); err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("经 SOCKS5 代理连接失败（代理 %s）: %w", proxy.Addr(), err)
+		return nil, i18n.WrapError(err, "backend.socksConnectFailed", "address", proxy.Addr(), "error", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return conn, nil
@@ -113,14 +115,14 @@ func socksNegotiateMethod(conn net.Conn, proxy SocksProxyConfig) error {
 	greeting = append(greeting, socksVersion, byte(len(methods)))
 	greeting = append(greeting, methods...)
 	if _, err := conn.Write(greeting); err != nil {
-		return fmt.Errorf("代理协商写入失败: %w", err)
+		return i18n.WrapError(err, "backend.socksNegotiationWriteFailed", "error", err)
 	}
 	head := make([]byte, 2)
 	if _, err := io.ReadFull(conn, head); err != nil {
-		return fmt.Errorf("代理协商读取失败: %w", err)
+		return i18n.WrapError(err, "backend.socksNegotiationReadFailed", "error", err)
 	}
 	if head[0] != socksVersion {
-		return fmt.Errorf("代理返回非 SOCKS5 版本: %#x", head[0])
+		return i18n.NewError("backend.socksVersionInvalid", "version", fmt.Sprintf("%#x", head[0]))
 	}
 	switch head[1] {
 	case socksAuthNone:
@@ -129,11 +131,11 @@ func socksNegotiateMethod(conn net.Conn, proxy SocksProxyConfig) error {
 		return socksUserPassAuth(conn, proxy.Username, proxy.Password)
 	case socksAuthNoMatch:
 		if proxy.Username != "" {
-			return fmt.Errorf("代理不接受提供的认证方法（用户名/密码与无认证均被拒绝）")
+			return i18n.NewError("backend.socksNoMatchingAuth")
 		}
-		return fmt.Errorf("代理要求认证，但本连接未配置代理凭据")
+		return i18n.NewError("backend.socksCredentialsRequired")
 	default:
-		return fmt.Errorf("代理返回不支持的认证方法: %#x", head[1])
+		return i18n.NewError("backend.socksAuthMethodUnsupported", "method", fmt.Sprintf("%#x", head[1]))
 	}
 }
 
@@ -145,14 +147,14 @@ func socksUserPassAuth(conn net.Conn, username, password string) error {
 	buf = append(buf, byte(len(password)))
 	buf = append(buf, password...)
 	if _, err := conn.Write(buf); err != nil {
-		return fmt.Errorf("代理认证写入失败: %w", err)
+		return i18n.WrapError(err, "backend.socksAuthWriteFailed", "error", err)
 	}
 	reply := make([]byte, 2)
 	if _, err := io.ReadFull(conn, reply); err != nil {
-		return fmt.Errorf("代理认证读取失败: %w", err)
+		return i18n.WrapError(err, "backend.socksAuthReadFailed", "error", err)
 	}
 	if reply[1] != 0x00 {
-		return fmt.Errorf("代理认证失败（用户名或密码不正确）")
+		return i18n.NewError("backend.socksAuthRejected")
 	}
 	return nil
 }
@@ -162,11 +164,11 @@ func socksUserPassAuth(conn net.Conn, username, password string) error {
 func socksSendConnect(conn net.Conn, targetAddr string) error {
 	host, portStr, err := net.SplitHostPort(targetAddr)
 	if err != nil {
-		return fmt.Errorf("目标地址非法: %w", err)
+		return i18n.WrapError(err, "backend.socksTargetAddressInvalid", "error", err)
 	}
 	port, err := strconv.ParseUint(portStr, 10, 16)
 	if err != nil {
-		return fmt.Errorf("目标端口非法: %w", err)
+		return i18n.WrapError(err, "backend.socksTargetPortInvalid", "error", err)
 	}
 	req := []byte{socksVersion, socksCmdConnect, 0x00}
 	if ip := net.ParseIP(host); ip != nil {
@@ -179,7 +181,7 @@ func socksSendConnect(conn net.Conn, targetAddr string) error {
 		}
 	} else {
 		if len(host) > 255 {
-			return fmt.Errorf("目标域名过长")
+			return i18n.NewError("backend.socksTargetNameTooLong")
 		}
 		req = append(req, socksAtypDomain, byte(len(host)))
 		req = append(req, host...)
@@ -188,26 +190,26 @@ func socksSendConnect(conn net.Conn, targetAddr string) error {
 	binary.BigEndian.PutUint16(portBytes[:], uint16(port))
 	req = append(req, portBytes[:]...)
 	if _, err := conn.Write(req); err != nil {
-		return fmt.Errorf("代理 CONNECT 写入失败: %w", err)
+		return i18n.WrapError(err, "backend.socksConnectWriteFailed", "error", err)
 	}
 	return nil
 }
 
-// socksReadReply 解析 CONNECT 应答并丢弃绑定地址；应答码非 0 时返回中文错误。
+// socksReadReply 解析 CONNECT 应答并丢弃绑定地址；应答码非 0 时返回错误。
 func socksReadReply(conn net.Conn) error {
 	head := make([]byte, 4)
 	if _, err := io.ReadFull(conn, head); err != nil {
-		return fmt.Errorf("代理应答读取失败: %w", err)
+		return i18n.WrapError(err, "backend.socksReplyReadFailed", "error", err)
 	}
 	if head[0] != socksVersion {
-		return fmt.Errorf("代理应答非 SOCKS5 版本: %#x", head[0])
+		return i18n.NewError("backend.socksReplyVersionInvalid", "version", fmt.Sprintf("%#x", head[0]))
 	}
 	if head[1] != 0x00 {
-		text, ok := socksReplyText[head[1]]
+		key, ok := socksReplyKeys[head[1]]
 		if !ok {
-			text = "未知错误"
+			key = "backend.socksReplyUnknown"
 		}
-		return fmt.Errorf("代理拒绝连接目标（应答码 %#x: %s）", head[1], text)
+		return i18n.NewError("backend.socksConnectRejected", "code", fmt.Sprintf("%#x", head[1]), "reason", i18n.NewError(key))
 	}
 	var skip int
 	switch head[3] {
@@ -218,14 +220,14 @@ func socksReadReply(conn net.Conn) error {
 	case socksAtypDomain:
 		lenByte := make([]byte, 1)
 		if _, err := io.ReadFull(conn, lenByte); err != nil {
-			return fmt.Errorf("代理应答读取失败: %w", err)
+			return i18n.WrapError(err, "backend.socksReplyReadFailed", "error", err)
 		}
 		skip = int(lenByte[0])
 	default:
-		return fmt.Errorf("代理应答包含不支持的地址类型: %#x", head[3])
+		return i18n.NewError("backend.socksReplyAddressTypeUnsupported", "type", fmt.Sprintf("%#x", head[3]))
 	}
 	if _, err := io.ReadFull(conn, make([]byte, skip+2)); err != nil {
-		return fmt.Errorf("代理应答读取失败: %w", err)
+		return i18n.WrapError(err, "backend.socksReplyReadFailed", "error", err)
 	}
 	return nil
 }

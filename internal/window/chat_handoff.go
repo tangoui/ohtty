@@ -2,10 +2,10 @@ package window
 
 import (
 	"crypto/rand"
-	"strings"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -71,7 +71,7 @@ func terminalChatRestriction(pane model.Pane) string {
 	}
 	support := agent.SessionSupportFor(provider)
 	if !support.Chat || support.Resume != agent.Supported {
-		return "此 Agent 不支持按对话 ID 续接"
+		return i18n.Text("chat.resumeUnsupported")
 	}
 	return ""
 }
@@ -94,9 +94,9 @@ func (w *Window) terminalChatMenuItem(session model.Session, pane model.Pane, ke
 	item := ui.MenuItem{Key: key, Label: label, Icon: lucide.MessageCircle, Shortcut: shortcut}
 	if reason := terminalChatRestriction(pane); reason != "" {
 		item.Disabled = true
-		item.Label += "（" + reason + "）"
+		item.Label = i18n.Text("chat.actionRestriction", "action", label, "reason", reason)
 	} else if agent.ChatNeedsTrust(paneConversationProvider(pane)) && !w.terminalChatTrusted(session, pane) {
-		item.Label += "（信任目录）"
+		item.Label = i18n.Text("chat.trustDirectoryAction", "action", label)
 	}
 	return item
 }
@@ -158,16 +158,30 @@ func (w *Window) terminalHandoffSource(conversation model.Conversation) (*model.
 
 func (w *Window) chatTerminalProblem(conversation model.Conversation, view *chatView) string {
 	if w.busy {
-		return "正在切换到聊天…"
+		return i18n.Text("chat.switchingToChat")
 	}
-	problem := view.handoffProblem
-	if problem == "" {
-		problem = conversation.PendingHandoff.Problem
+	problem := terminalHandoffProblem(conversation, view)
+	if codexReopenRequired(problem) {
+		return i18n.Text("chat.codexReopenProblem")
 	}
 	if problem == "" {
-		problem = "请重试切换到聊天"
+		problem = i18n.Text("chat.trySwitchingAgain")
 	}
 	return problem
+}
+
+func terminalHandoffProblem(conversation model.Conversation, view *chatView) string {
+	if view.handoffProblem != "" {
+		return view.handoffProblem
+	}
+	return conversation.PendingHandoff.Problem
+}
+
+func codexReopenRequired(problem string) bool {
+	// Older daemons and saved handoffs identify this condition by its original
+	// Chinese message. Keep recognizing that payload after a language change.
+	const legacy = "这个 Codex 是在终端里直接启动的，聊天暂时无法接管。重新打开后会继续同一个对话。"
+	return problem == "chat.codexReopenProblem" || problem == legacy
 }
 
 func chatStatus(c *ui.Context, embedded bool, title, detail string, actions func()) {
@@ -185,17 +199,13 @@ func chatStatus(c *ui.Context, embedded bool, title, detail string, actions func
 func (w *Window) chatAuthenticationStatus(c *ui.Context, tabID, paneID string, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
 	source, pane := w.terminalHandoffSource(conversation)
 	canReturn := pane != nil && pane.Status == model.Running
-	detail := "请在终端里登录或配置服务商，再继续聊天。"
+	detail := i18n.Text("chat.signInToContinue")
 	if canReturn {
-		detail = "请回到终端完成登录或服务商配置，再切到聊天。"
+		detail = i18n.Text("chat.returnAndSignIn")
 	}
-	chatStatus(c, paneID != "", provider.Name+" 需要登录", detail, func() {
+	chatStatus(c, paneID != "", i18n.Text("chat.agentNeedsSignIn", "agent", provider.Name), detail, func() {
 		ui.Row(c, func() {
-			label := "打开终端"
-			if canReturn {
-				label = "回到终端"
-			}
-			if ui.Button(c, label).Small().Primary().Disabled(w.busy).Clicked() {
+			if ui.Button(c, i18n.Text("chat.backToTerminal")).Small().Primary().Disabled(w.busy).Clicked() {
 				if canReturn && paneID != "" {
 					w.continueChatInTerminal(view, conversation, tabID, paneID)
 				} else if canReturn {
@@ -208,37 +218,37 @@ func (w *Window) chatAuthenticationStatus(c *ui.Context, tabID, paneID string, c
 					})
 				}
 			}
-			if !canReturn && ui.Button(c, "登录后重试").Small().Disabled(w.busy || view.sending).Clicked() {
+			if !canReturn && ui.Button(c, i18n.Text("chat.retryAfterSignIn")).Small().Disabled(w.busy || view.sending || conversation.PendingHandoff.Stage == "starting").Clicked() {
 				if conversation.Owner.Surface == "chat" {
 					w.operateChat(view, conversation, "chatWake", ipc.ChatRequest{Trusted: conversation.Trusted}, nil)
 				} else if source != nil {
 					w.requestTerminalChat(source.ID, pane.ID, "", false)
 				}
 			}
-		}, layout.Gap(8))
+		}, layout.WrapItems(), layout.Gap(8))
 		if view.problem != "" {
-			ui.Text(c, view.problem).Size(12).Secondary().Layout(layout.MinW(0))
+			ui.Text(c, chatProblemText(view.problem)).Size(12).Secondary().Layout(layout.MinW(0))
 		}
 	})
 }
 
 func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversation, view *chatView) {
 	source, _ := w.terminalHandoffSource(conversation)
-	problem := w.chatTerminalProblem(conversation, view)
+	problem := terminalHandoffProblem(conversation, view)
 	trust := agent.ChatNeedsTrust(conversation.Key.AgentID) && !w.chatDirectoryTrusted(conversation.CWD)
 	ui.Row(c, func() {
-		label := "重试"
+		label := i18n.Text("chat.retry")
 		if conversation.Key.AgentID == "codex" && conversation.Key.NativeID == "" {
-			label = "重新识别"
+			label = i18n.Text("chat.identifyAgain")
 		}
 		if trust {
-			label = "信任目录并重试"
+			label = i18n.Text("chat.trustAndRetry")
 		}
 		if ui.Button(c, label).Small().Text().Disabled(w.busy || source == nil).Clicked() {
 			w.requestTerminalChat(source.ID, conversation.Owner.Instance, "", trust)
 		}
-		if source != nil && conversation.Key.AgentID == "codex" && strings.Contains(problem, "重新打开后") {
-			if ui.Button(c, "用 ohtty 重新打开").Small().Text().Disabled(w.busy).Clicked() {
+		if source != nil && conversation.Key.AgentID == "codex" && codexReopenRequired(problem) {
+			if ui.Button(c, i18n.Text("chat.reopenWithOhtty")).Small().Text().Disabled(w.busy).Clicked() {
 				w.call(ipc.Control{Op: "reopenChatTerminal", SessionID: source.ID,
 					Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation, PaneID: chatOpenPaneID(source.Pane(conversation.Owner.Instance))}}, func(result ipc.Result) {
 					w.showSession(result.SessionID)
@@ -248,11 +258,11 @@ func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversatio
 			}
 		}
 		if conversation.Key.NativeID == "" && len(view.handoffCandidates) > 0 {
-			if ui.Button(c, "从最近对话中选择").Small().Text().Disabled(w.busy || source == nil).Clicked() {
+			if ui.Button(c, i18n.Text("chat.pickRecentConversation")).Small().Text().Disabled(w.busy || source == nil).Clicked() {
 				view.handoffCandidatesOpen = !view.handoffCandidatesOpen
 			}
 		}
-	}, layout.End(), layout.Middle(), layout.Gap(6))
+	}, layout.WrapItems(), layout.End(), layout.Middle(), layout.Gap(6))
 	if source != nil && conversation.Key.NativeID == "" && view.handoffCandidatesOpen {
 		for _, item := range view.handoffCandidates {
 			ui.Key(c, item.ID, func() {
@@ -264,7 +274,7 @@ func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversatio
 		}
 	}
 	ui.Column(c, func() {
-		ui.TextArea(c, &view.draft).A11yLabel("聊天消息").Disabled(true).Variant("borderless").AutoSize(2, 2).Layout(layout.MinW(0))
+		ui.TextArea(c, &view.draft).A11yLabel(i18n.Text("chat.message")).Disabled(true).Variant("borderless").AutoSize(2, 2).Layout(layout.MinW(0))
 	}, layout.PadVH(6, 9)).Border(1, c.Theme.BorderSecondary).Radius(12)
 	view.composerFocused = false
 }
@@ -308,15 +318,15 @@ func (w *Window) paneChatDestination(pane model.Pane) (paneChatDestination, bool
 }
 
 func (w *Window) terminalChatBanner(c *ui.Context, destination paneChatDestination) {
-	conversationHandoffBanner(c, lucide.ArrowUpRight, "这段对话已转到聊天「"+destination.title+"」继续", "", func() {
-		if ui.Button(c, "前往聊天").Small().Primary().Clicked() {
+	conversationHandoffBanner(c, lucide.ArrowUpRight, i18n.Text("chat.continuedInChat", "title", destination.title), "", func() {
+		if ui.Button(c, i18n.Text("chat.goToChat")).Small().Primary().Clicked() {
 			w.showSession(destination.session)
 			w.selectTab(destination.tab)
 		}
 		view := w.chats[destination.conversation.ID]
 		busy := w.busy || destination.conversation.PendingHandoff.ID != "" ||
 			view != nil && (view.sending || view.host != nil && (view.host.Working || len(view.host.Pending) > 0))
-		if ui.Button(c, "在终端里接回").Small().Disabled(busy).Clicked() {
+		if ui.Button(c, i18n.Text("chat.continueInTerminal")).Small().Disabled(busy).Clicked() {
 			w.call(ipc.Control{Op: "chatToTerminal", SessionID: destination.session, TabID: destination.tab,
 				Chat: ipc.ChatRequest{ClientID: rand.Text(), ConversationID: destination.conversation.ID, Generation: destination.conversation.Owner.Generation}}, func(result ipc.Result) {
 				w.showSession(result.SessionID)
@@ -334,10 +344,11 @@ func (w *Window) chatTerminalReturnRetry(c *ui.Context, tabID, paneID string, co
 		problem = pending.Problem
 	}
 	ui.Row(c, func() {
+		problem := chatProblemText(problem)
 		ui.Tooltip(c, problem, func() {
 			ui.Text(c, problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 		})
-		if ui.Button(c, "重试").Small().Text().Disabled(view.sending || pending.Stage == "releasing").Clicked() {
+		if ui.Button(c, i18n.Text("chat.retry")).Small().Text().Disabled(view.sending || pending.Stage == "releasing").Clicked() {
 			w.continueChatInTerminal(view, conversation, tabID, paneID)
 		}
 	}, layout.Middle(), layout.Gap(6))

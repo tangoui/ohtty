@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -20,12 +21,12 @@ func chatContextDraft(source, selection string) string {
 	const maxRunes = 12000
 	text := []rune(strings.TrimSpace(selection))
 	if len(text) > maxRunes {
-		text = append(text[:maxRunes], []rune("\n…（已截断）")...)
+		text = append(text[:maxRunes], []rune("\n"+i18n.Text("chat.contextTruncated"))...)
 	}
 	if len(text) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("来源：%s\n\n%s", source, string(text))
+	return i18n.Text("chat.contextSourcePrefix") + source + "\n\n" + string(text)
 }
 
 func (v *chatView) restoreChatDraft(conversation model.Conversation) {
@@ -81,9 +82,9 @@ func (w *Window) terminalContextQuote(id, source, selection string) (string, boo
 		}
 		term.term.Unlock()
 		selection = buffer.String()
-		source += " · 可见输出"
+		source = i18n.Text("chat.visibleOutput", "source", source)
 	} else {
-		source += " · 选区"
+		source = i18n.Text("chat.selection", "source", source)
 	}
 	text := chatContextDraft(source, selection)
 	return text, text != ""
@@ -146,7 +147,7 @@ func chatForkDraft(view *chatView) string {
 			fmt.Fprintf(&body, "%s: %s\n", event.Role, event.Text)
 		}
 	}
-	return chatContextDraft("原对话", body.String())
+	return chatContextDraft(i18n.Text("chat.originalConversation"), body.String())
 }
 
 func (w *Window) forkTerminalConversation(request ipc.Control) {

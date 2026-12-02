@@ -10,13 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 func inspectionFileName(raw []byte) (string, error) {
 	name, err := inspectionPath(raw, false)
 	if err != nil || len(strings.TrimSpace(string(raw))) == 0 || strings.ContainsAny(string(raw), "/\\") || name != string(raw) {
-		return "", errors.New("名称不能为空、包含分隔符或使用保留名称")
+		return "", i18n.NewError("backend.fileNameInvalid")
 	}
 	return name, nil
 }
@@ -41,14 +42,14 @@ func editInspectionFile(ctx context.Context, root *os.Root, op string, req ipc.I
 		}
 		current, err := os.Lstat(string(target.Absolute))
 		if err != nil || !os.SameFile(info, current) {
-			return result, errors.New("项目已变化，请刷新后重试")
+			return result, i18n.NewError("backend.projectChanged")
 		}
 		_, err = trashInspectionPath(ctx, string(target.Absolute))
 		return target, err
 	}
 	if op == "copyFile" {
 		if !info.IsDir() {
-			return result, errors.New("请选择目标文件夹")
+			return result, i18n.NewError("backend.destinationFolderRequired")
 		}
 		return copyInspectionFile(ctx, root, path, req.Previous)
 	}
@@ -65,7 +66,7 @@ func editInspectionFile(ctx context.Context, root *os.Root, op string, req ipc.I
 			err = renameInspectionFile(root, path, target)
 		}
 	} else if !info.IsDir() {
-		return result, errors.New("请选择目标文件夹")
+		return result, i18n.NewError("backend.destinationFolderRequired")
 	} else if directory {
 		err = root.Mkdir(target, 0755)
 	} else {
@@ -76,7 +77,7 @@ func editInspectionFile(ctx context.Context, root *os.Root, op string, req ipc.I
 		}
 	}
 	if errors.Is(err, fs.ErrExist) {
-		err = fmt.Errorf("名称已存在: %w", err)
+		err = i18n.WrapError(err, "backend.localNameExists", "error", err)
 	}
 	return ipc.ResolvedFilePath{Relative: []byte(filepath.ToSlash(target)), Directory: directory}, err
 }
@@ -94,7 +95,7 @@ func editPathInfo(root *os.Root, path string) (os.FileInfo, error) {
 			return nil, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("此操作不支持符号链接")
+			return nil, i18n.NewError("backend.fileSymlinkUnsupported")
 		}
 	}
 	return info, nil
@@ -117,7 +118,7 @@ func copyInspectionFile(ctx context.Context, root *os.Root, destination string, 
 				return result, err
 			}
 			if os.SameFile(parent, info) {
-				return result, errors.New("不能将文件夹复制到自身或子目录")
+				return result, i18n.NewError("backend.copyIntoSelf")
 			}
 			if dir == "." {
 				break
@@ -145,7 +146,7 @@ func copyInspectionFile(ctx context.Context, root *os.Root, destination string, 
 		}
 		return ipc.ResolvedFilePath{Relative: []byte(filepath.ToSlash(target)), Directory: info.IsDir()}, err
 	}
-	return result, errors.New("无法分配副本名称")
+	return result, i18n.NewError("backend.copyNameUnavailable")
 }
 
 func copyInspectionEntry(ctx context.Context, root *os.Root, from, to string, info os.FileInfo) (bool, error) {
@@ -175,7 +176,7 @@ func copyInspectionEntry(ctx context.Context, root *os.Root, from, to string, in
 		return true, nil
 	}
 	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("无法复制非常规文件 %q", from)
+		return false, i18n.NewError("backend.copyNonRegularFile", "path", fmt.Sprintf("%q", from))
 	}
 	source, err := root.Open(from)
 	if err != nil {
@@ -184,7 +185,7 @@ func copyInspectionEntry(ctx context.Context, root *os.Root, from, to string, in
 	defer source.Close()
 	current, err := source.Stat()
 	if err != nil || !os.SameFile(info, current) {
-		return false, errors.New("源文件已变化，请刷新后重试")
+		return false, i18n.NewError("backend.sourceFileChanged")
 	}
 	out, err := root.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {

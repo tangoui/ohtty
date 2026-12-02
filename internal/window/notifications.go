@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/hookconfig"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -61,7 +62,7 @@ func (w *Window) previewHooks(undo bool) {
 				return
 			}
 			if len(changes) == 0 {
-				w.settingsError = "没有需要更改的配置"
+				w.settingsError = i18n.Text("hooks.noChanges")
 				return
 			}
 			w.hookChanges, w.hookDiff, w.hookPreview = changes, diff.String(), true
@@ -72,15 +73,15 @@ func (w *Window) previewHooks(undo bool) {
 }
 
 func (w *Window) hookPreviewDialog(c *ui.Context) {
-	preview := adaptiveModal(c, &w.hookPreview, "预览钩子配置变更", detailWidth).OkText("完成").CancelText("取消")
+	preview := adaptiveModal(c, &w.hookPreview, i18n.Text("hooks.preview"), detailWidth).OkText(i18n.Text("hooks.done")).CancelText(i18n.Text("hooks.cancel"))
 	canApply := w.manager != nil && w.manager.profile.Scope != ""
 	if canApply {
-		preview.OkText("确认写入")
+		preview.OkText(i18n.Text("hooks.apply"))
 	}
 	scrollModalBody(c, preview, true, func() {
 		ui.Column(c, func() {
 			if w.hookRisk {
-				ui.Text(c, "Codex 将通过 ohtty 转发给现有通知命令。移动或移除 ohtty 后，原命令也会收不到通知。").Color(c.Theme.Warning.Text)
+				ui.Text(c, i18n.Text("hooks.forwardingWarning")).Color(c.Theme.Warning.Text)
 			}
 			ui.Text(c, w.hookDiff)
 		}, layout.Gap(8))
@@ -104,7 +105,7 @@ func (w *Window) hookPreviewDialog(c *ui.Context) {
 				if err != nil {
 					w.settingsError = err.Error()
 				} else {
-					w.settingsError = "钩子配置已更新"
+					w.settingsError = i18n.Text("hooks.updated")
 				}
 			})
 		}()
@@ -126,20 +127,20 @@ func (w *Window) checkHookHealth() {
 			}
 			var lines []string
 			if health.Rewritten {
-				lines = append(lines, "Codex 的 notify 已被其他设置改写。")
+				lines = append(lines, i18n.Text("hooks.notifyRewritten"))
 			}
 			if health.Target == "" {
-				lines = append(lines, "未找到 ohtty 的 Codex 通知入口。")
+				lines = append(lines, i18n.Text("hooks.missingTarget"))
 			} else if health.TargetExecutable {
-				lines = append(lines, "ohtty 通知入口可执行。")
+				lines = append(lines, i18n.Text("hooks.targetExecutable"))
 			} else {
-				lines = append(lines, "ohtty 通知入口缺失或不可执行："+health.Target)
+				lines = append(lines, i18n.Text("hooks.targetNotExecutable", "path", health.Target))
 			}
 			if health.Chain {
 				if health.OriginalExecutable {
-					lines = append(lines, "原通知命令可执行。")
+					lines = append(lines, i18n.Text("hooks.originalExecutable"))
 				} else {
-					lines = append(lines, "原通知命令缺失或不可执行："+health.Original)
+					lines = append(lines, i18n.Text("hooks.originalNotExecutable", "path", health.Original))
 				}
 			}
 			w.settingsError = strings.Join(lines, "\n")
@@ -167,7 +168,7 @@ func (w *Window) appearance(pane model.Pane) statusAppearance {
 			state = paneAppearance(model.Pane{Status: model.Exited, ExitCode: e.ExitCode}, 0)
 		}
 		if e.Guessed && e.Reason != model.Inferred {
-			state.label += "（推测）"
+			state.label = i18n.Text("hooks.inferredStatus", "status", state.label)
 			state.tag = "purple"
 		}
 		state.priority = e.Reason.Priority()
@@ -193,7 +194,7 @@ func (w *Window) attentionTime(s model.Session) uint64 {
 }
 
 func (w *Window) codexHookTrustDialog(c *ui.Context) {
-	dialog := adaptiveModal(c, &w.codexHookPreviewOpen, "信任 ohtty 自带的 Codex 提醒钩子", detailWidth).OkText("信任并开启").CancelText("取消")
+	dialog := adaptiveModal(c, &w.codexHookPreviewOpen, i18n.Text("hooks.trustCodex"), detailWidth).OkText(i18n.Text("hooks.trustAndEnable")).CancelText(i18n.Text("hooks.cancel"))
 	scrollModalBody(c, dialog, true, func() {
 		ui.Column(c, func() {
 			for _, hook := range w.codexHookPreview.CodexHooks {

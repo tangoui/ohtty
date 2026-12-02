@@ -10,6 +10,7 @@ import (
 const Available = false
 
 func HasLocalNetworkPanel() bool                { return false }
+func NotificationBundleID() string              { return "" }
 func NotificationStatus(context.Context) Status { return Unknown }
 func FullDiskStatus() Status                    { return Unknown }
 func AutomationStatus() []AutomationTarget      { return nil }

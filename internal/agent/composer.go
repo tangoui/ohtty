@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type ComposerSelection struct {
@@ -21,6 +24,11 @@ const StandardSpeed = "standard"
 type ComposerOption struct {
 	ID, Label, Detail string
 	Dangerous         bool `json:",omitempty"`
+	labelKey          string
+}
+
+func LocalizedComposerOption(id, key string, dangerous bool) ComposerOption {
+	return ComposerOption{ID: id, Label: i18n.T(i18n.Chinese, key), Dangerous: dangerous, labelKey: key}
 }
 
 type ComposerModel struct {
@@ -31,12 +39,45 @@ type ComposerModel struct {
 }
 
 type ComposerState struct {
-	Models       []ComposerModel
-	Permissions  []ComposerOption
-	Current      ComposerSelection
-	Default      ComposerSelection
-	Problem      string `json:",omitempty"`
-	SpeedProblem string `json:",omitempty"`
+	Models                []ComposerModel
+	Permissions           []ComposerOption
+	Current               ComposerSelection
+	Default               ComposerSelection
+	Problem               string `json:",omitempty"`
+	SpeedProblem          string `json:",omitempty"`
+	problem, speedProblem error
+}
+
+func (s *ComposerState) SetProblem(problem error) {
+	s.problem, s.Problem = problem, i18n.ErrorText(i18n.Chinese, problem)
+}
+
+func (s *ComposerState) SetSpeedProblem(problem error) {
+	s.speedProblem, s.SpeedProblem = problem, i18n.ErrorText(i18n.Chinese, problem)
+}
+
+func (s ComposerState) ForLanguage(language i18n.Language) ComposerState {
+	localizeOptions := func(source []ComposerOption) []ComposerOption {
+		options := slices.Clone(source)
+		for i := range options {
+			if key := options[i].labelKey; key != "" {
+				options[i].Label = i18n.T(language, key)
+			}
+		}
+		return options
+	}
+	s.Permissions = localizeOptions(s.Permissions)
+	s.Models = slices.Clone(s.Models)
+	for i := range s.Models {
+		s.Models[i].Speeds = localizeOptions(s.Models[i].Speeds)
+	}
+	if s.problem != nil {
+		s.Problem = i18n.ErrorText(language, s.problem)
+	}
+	if s.speedProblem != nil {
+		s.SpeedProblem = i18n.ErrorText(language, s.speedProblem)
+	}
+	return s
 }
 
 type ComposerRun interface {
@@ -77,16 +118,16 @@ func (s ComposerSelection) Valid() bool {
 func (s ComposerState) Validate(selection ComposerSelection) error {
 	model, exists := s.Model(selection.Model)
 	if selection.Model != "" && !exists {
-		return fmt.Errorf("模型 %q 已不可用，请选择可用模型", selection.Model)
+		return i18n.NewError("backend.agentModelUnavailable", "model", fmt.Sprintf("%q", selection.Model))
 	}
 	if _, exists := ComposerOptionByID(model.Efforts, selection.Effort); selection.Effort != "" && !exists {
-		return fmt.Errorf("推理强度 %q 对当前模型不可用", selection.Effort)
+		return i18n.NewError("backend.agentEffortUnavailable", "effort", fmt.Sprintf("%q", selection.Effort))
 	}
 	if _, exists := ComposerOptionByID(model.Speeds, selection.Speed); selection.Speed != "" && !exists {
-		return fmt.Errorf("速度 %q 对当前模型不可用", selection.Speed)
+		return i18n.NewError("backend.agentSpeedUnavailable", "speed", fmt.Sprintf("%q", selection.Speed))
 	}
 	if _, exists := ComposerOptionByID(s.Permissions, selection.Permission); selection.Permission != "" && !exists {
-		return fmt.Errorf("权限模式 %q 已不可用", selection.Permission)
+		return i18n.NewError("backend.agentPermissionUnavailable", "mode", fmt.Sprintf("%q", selection.Permission))
 	}
 	return nil
 }

@@ -86,7 +86,14 @@ func TestClaudeScreenGuessClearsOnInputAndDoesNotReturnUntilMenuDisappears(t *te
 	if got := d.Attention().Latest["p"]; got.Reason != model.Answer || !got.Guessed {
 		t.Fatalf("screen guess was not published: %+v", got)
 	}
-	d.acknowledgeTerminalInput(term)
+	key := streamKey{id: 1}
+	if err := d.setAttentionFocus(key, term, true, true); err != nil {
+		t.Fatal(err)
+	}
+	d.acknowledgeTerminalInput(key, term)
+	if err := d.setAttentionFocus(key, term, false, false); err != nil {
+		t.Fatal(err)
+	}
 	d.scanApproval(term)
 	if got := d.Attention().Latest["p"]; got.Reason != "" {
 		t.Fatalf("dismissed screen was published again: %+v", got)

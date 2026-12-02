@@ -2,27 +2,27 @@ package window
 
 var builtinTerminalSchemes = []terminalScheme{
 	{
-		ID: "ohtty-light", Name: "ohtty 浅灰", Dark: false,
+		ID: "ohtty-light", nameKey: "scheme.preset.ohtty-light", Dark: false,
 		Background: "#fafafa", Foreground: "#27272a", Cursor: "#27272a", Selection: "#d4d4d8",
 		Palette: [16]string{"#27272a", "#c2410c", "#15803d", "#a16207", "#1d4ed8", "#a21caf", "#0e7490", "#d4d4d8", "#71717a", "#ea580c", "#16a34a", "#ca8a04", "#2563eb", "#c026d3", "#0891b2", "#f4f4f5"},
 	},
 	{
-		ID: "ohtty-dark", Name: "ohtty 深灰", Dark: true,
+		ID: "ohtty-dark", nameKey: "scheme.preset.ohtty-dark", Dark: true,
 		Background: "#1e1f22", Foreground: "#d4d4d8", Cursor: "#e4e4e7", Selection: "#3f3f46",
 		Palette: [16]string{"#27272a", "#f87171", "#4ade80", "#facc15", "#60a5fa", "#e879f9", "#22d3ee", "#d4d4d8", "#52525b", "#fca5a5", "#86efac", "#fde047", "#93c5fd", "#f0abfc", "#67e8f9", "#fafafa"},
 	},
 	{
-		ID: "solarized-light", Name: "Solarized 浅色", Dark: false,
+		ID: "solarized-light", nameKey: "scheme.preset.solarized-light", Dark: false,
 		Background: "#fdf6e3", Foreground: "#657b83", Cursor: "#586e75", Selection: "#eee8d5",
 		Palette: [16]string{"#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5", "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"},
 	},
 	{
-		ID: "solarized-dark", Name: "Solarized 深色", Dark: true,
+		ID: "solarized-dark", nameKey: "scheme.preset.solarized-dark", Dark: true,
 		Background: "#002b36", Foreground: "#839496", Cursor: "#93a1a1", Selection: "#073642",
 		Palette: [16]string{"#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5", "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"},
 	},
 	{
-		ID: "github-light", Name: "GitHub 浅色", Dark: false,
+		ID: "github-light", nameKey: "scheme.preset.github-light", Dark: false,
 		Background: "#ffffff", Foreground: "#24292f", Cursor: "#0969da", Selection: "#ddf4ff",
 		Palette: [16]string{"#24292f", "#cf222e", "#116329", "#4d2d00", "#0969da", "#8250df", "#1b7c83", "#6e7781", "#57606a", "#a40e26", "#1a7f37", "#633c01", "#218bff", "#a475f9", "#3192aa", "#8c959f"},
 	},
@@ -57,7 +57,7 @@ var builtinTerminalSchemes = []terminalScheme{
 		Palette: [16]string{"#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de", "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"},
 	},
 	{
-		ID: "gruvbox-dark", Name: "Gruvbox 深色", Dark: true,
+		ID: "gruvbox-dark", nameKey: "scheme.preset.gruvbox-dark", Dark: true,
 		Background: "#282828", Foreground: "#ebdbb2", Cursor: "#ebdbb2", Selection: "#504945",
 		Palette: [16]string{"#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#a89984", "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#ebdbb2"},
 	},

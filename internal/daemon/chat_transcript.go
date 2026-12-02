@@ -13,6 +13,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/claude"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/store"
 )
@@ -24,7 +25,7 @@ func openConversationTranscript(conversation model.Conversation) (*os.File, erro
 	}
 	profile, err := chatIdentity(key.AgentID)
 	if err != nil || profile != key.ProfileID {
-		return nil, errors.New("当前 CLI 登录目录与原对话不一致")
+		return nil, i18n.NewError("backend.originalCLILoginMismatch")
 	}
 	root, err := chatProviderRoot(key.AgentID)
 	if err != nil {
@@ -70,7 +71,7 @@ type codexTranscriptRecord struct {
 	}
 }
 
-func codexTranscriptEvents(row codexTranscriptRecord, line uint64) []agent.ChatEvent {
+func codexTranscriptEvents(row codexTranscriptRecord, line uint64, language i18n.Language) []agent.ChatEvent {
 	record := row.Payload
 	if row.Type != "response_item" {
 		return nil
@@ -86,7 +87,8 @@ func codexTranscriptEvents(row codexTranscriptRecord, line uint64) []agent.ChatE
 				body.WriteString(block.Text)
 			}
 			if block.Type == "input_image" {
-				body.WriteString("\n[图片]")
+				body.WriteByte('\n')
+				body.WriteString(i18n.T(language, "backend.transcriptImage"))
 			}
 		}
 		if text := strings.TrimSpace(body.String()); text != "" {
@@ -137,7 +139,7 @@ func walkTranscript(reader io.Reader, visit func([]byte, uint64) bool) error {
 	}
 }
 
-func readTerminalTranscript(conversation model.Conversation, after uint64, limit int) (store.ChatPage, error) {
+func readTerminalTranscript(conversation model.Conversation, after uint64, limit int, language i18n.Language) (store.ChatPage, error) {
 	page := store.ChatPage{Cursor: after}
 	file, err := openConversationTranscript(conversation)
 	if errors.Is(err, os.ErrNotExist) {
@@ -159,7 +161,7 @@ func readTerminalTranscript(conversation model.Conversation, after uint64, limit
 		} else {
 			var row codexTranscriptRecord
 			if json.Unmarshal(line, &row) == nil {
-				events = codexTranscriptEvents(row, lineNo)
+				events = codexTranscriptEvents(row, lineNo, language)
 			}
 		}
 		for _, event := range events {

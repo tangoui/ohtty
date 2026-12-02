@@ -2,12 +2,14 @@ package window
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/ssh/auth"
@@ -33,7 +35,7 @@ type sshSettingsView struct {
 
 func (w *Window) sshSettingsRequest(req ipc.Control, timeout time.Duration, done func(ipc.Result, error)) {
 	if w.client == nil || w.ctx == nil {
-		done(ipc.Result{}, fmt.Errorf("后台服务未连接"))
+		done(ipc.Result{}, errors.New(i18n.Text("remote.serviceDisconnected")))
 		return
 	}
 	active := w.client
@@ -49,7 +51,7 @@ func (w *Window) sshSettingsRequest(req ipc.Control, timeout time.Duration, done
 		var err error
 		connection := active
 		if probe {
-			connection, err = client.Dial(ctx, profile)
+			connection, err = client.DialWindow(ctx, profile)
 			if err == nil {
 				defer connection.Close()
 			}
@@ -59,7 +61,7 @@ func (w *Window) sshSettingsRequest(req ipc.Control, timeout time.Duration, done
 		}
 		w.post(func() {
 			if w.client != active {
-				done(ipc.Result{}, fmt.Errorf("后台服务连接已变化"))
+				done(ipc.Result{}, errors.New(i18n.Text("remote.serviceConnectionChanged")))
 				return
 			}
 			if err == nil && reply.State != nil {
@@ -90,25 +92,25 @@ func sshSettingsEmpty(c *ui.Context, message string, actions func()) {
 func (w *Window) sshHostSettings(c *ui.Context) {
 	w.pollSSHSettings(c)
 	actions := func() {
-		if ui.Button(c, "从 ~/.ssh/config 导入").Small().Disabled(!w.supportsSSH()).Clicked() {
+		if ui.Button(c, i18n.Text("remote.importSSHConfig")).Small().Disabled(!w.supportsSSH()).Clicked() {
 			w.beginSSHImport()
 		}
-		label := "添加"
+		label := i18n.Text("remote.add")
 		if len(w.state.SSHHosts) == 0 {
-			label = "添加主机"
+			label = i18n.Text("remote.addHost")
 		}
 		if ui.Button(c, label).Icon(lucide.Plus).Small().Primary().Clicked() {
 			w.beginSSHHost(model.SSHHost{})
 		}
 	}
 	ui.Row(c, func() {
-		ui.Text(c, "主机").Size(18).Weight(text.Medium).Layout(layout.Grow(1))
+		ui.Text(c, i18n.Text("remote.hosts")).Size(18).Weight(text.Medium).Layout(layout.Grow(1))
 		if len(w.state.SSHHosts) != 0 {
 			actions()
 		}
 	}, layout.Middle(), layout.Gap(8))
 	if len(w.state.SSHHosts) == 0 {
-		sshSettingsEmpty(c, "添加一台 SSH 主机，即可打开远程终端和文件。", actions)
+		sshSettingsEmpty(c, i18n.Text("remote.hostsEmpty"), actions)
 		return
 	}
 	sshSettingsCard(c, func() {
@@ -122,7 +124,7 @@ func (w *Window) sshHostSettings(c *ui.Context) {
 }
 
 func sshHostOverview(sessions []model.Session, stages map[string]string, hostID string) (int, string) {
-	count, status := 0, "未连接"
+	count, status := 0, "disconnected"
 	for _, session := range sessions {
 		matched := false
 		for _, tab := range session.Tabs {
@@ -136,10 +138,10 @@ func sshHostOverview(sessions []model.Session, stages map[string]string, hostID 
 				matched = true
 				switch stages[pane.ID] {
 				case "ready":
-					status = "已连接"
+					status = "ready"
 				case "reconnecting":
-					if status != "已连接" {
-						status = "重连中"
+					if status != "ready" {
+						status = "reconnecting"
 					}
 				}
 			}
@@ -212,38 +214,44 @@ func (w *Window) sshHostRow(c *ui.Context, host model.SSHHost) {
 		address = fmt.Sprintf("%s:%d", address, host.Port)
 	}
 	if jump := w.state.SSHHost(host.JumpID); jump != nil {
-		address += " · 经 " + jump.Name
+		address += " · " + i18n.Text("remote.viaHost", "name", jump.Name)
 	}
-	address += fmt.Sprintf(" · %d 个会话", count)
-	if status == "重连中" {
-		address += " · 重连中"
+	address += " · " + i18n.Count("sidebar.sessionCount", count)
+	statusLabel := i18n.Text("remote.disconnected")
+	switch status {
+	case "ready":
+		statusLabel = i18n.Text("remote.connected")
+	case "reconnecting":
+		statusLabel = i18n.Text("sidebar.reconnecting")
+		address += " · " + statusLabel
 	}
 	if !host.HasSSH() {
 		f := host.TransferConfig()
 		address = fmt.Sprintf("%s · %s@%s:%d", fileProtocolName(f.Protocol), f.User, f.Host, f.Port)
-		status = "文件主机"
+		status = "file"
+		statusLabel = i18n.Text("remote.fileHost")
 	}
 	ui.Row(c, func() {
 		color := c.Theme.TextTertiary
-		if status == "已连接" {
+		if status == "ready" {
 			color = c.Theme.Success.Text
-		} else if status == "重连中" {
+		} else if status == "reconnecting" {
 			color = c.Theme.Warning.Text
 		}
-		ui.Tooltip(c, status, func() { ui.Div(c, layout.Size(8, 8)).Radius(4).Bg(color).Semantics(a11y.RoleText, status) })
+		ui.Tooltip(c, statusLabel, func() { ui.Div(c, layout.Size(8, 8)).Radius(4).Bg(color).Semantics(a11y.RoleText, statusLabel) })
 		ui.Column(c, func() {
 			ui.Text(c, host.Name).Weight(text.Medium).NoWrap().Ellipsis()
 			ui.Text(c, address).Secondary().Size(c.Theme.FontSizeSM).NoWrap().Ellipsis()
 		}, layout.Grow(1), layout.MinW(0), layout.Gap(3))
-		if ui.Button(c, "终端").Text().Small().Icon(lucide.SquareTerminal).A11yLabel("在终端中打开 " + host.Name).Disabled(!host.HasSSH()).Clicked() {
+		if ui.Button(c, i18n.Text("sidebar.terminal")).Text().Small().Icon(lucide.SquareTerminal).A11yLabel(i18n.Text("remote.openNamedTerminal", "name", host.Name)).Disabled(!host.HasSSH()).Clicked() {
 			w.closeSettings()
 			w.openSSHHostTerminal(host.ID)
 		}
-		if ui.Button(c, "文件").Text().Small().Icon(lucide.FolderOpen).A11yLabel("文件 " + host.Name).Disabled(!w.remoteToolsAvailable()).Clicked() {
+		if ui.Button(c, i18n.Text("sidebar.files")).Text().Small().Icon(lucide.FolderOpen).A11yLabel(i18n.Text("remote.namedHostFiles", "name", host.Name)).Disabled(!w.remoteToolsAvailable()).Clicked() {
 			w.closeSettings()
 			w.openSFTPHost(host.ID)
 		}
-		if ui.Button(c, "编辑").Text().Small().IconRight(lucide.ChevronRight).A11yLabel("编辑 " + host.Name).Clicked() {
+		if ui.Button(c, i18n.Text("remote.edit")).Text().Small().IconRight(lucide.ChevronRight).A11yLabel(i18n.Text("remote.editNamed", "name", host.Name)).Clicked() {
 			w.beginSSHHost(host)
 		}
 	}, layout.MinH(60), layout.Middle(), layout.PadVH(9, 16), layout.Gap(12))
@@ -271,16 +279,16 @@ func (w *Window) sshKnownSettings(c *ui.Context) {
 		w.loadSSHKnown("listSSHKnown", "")
 	}
 	ui.Row(c, func() {
-		ui.Text(c, "已知主机").Size(18).Weight(text.Medium).Layout(layout.Grow(1))
-		toolButton(c, lucide.RefreshCw, "刷新已知主机", view.knownLoading || !w.supportsSSH(), func() { w.loadSSHKnown("listSSHKnown", "") })
+		ui.Text(c, i18n.Text("remote.knownHosts")).Size(18).Weight(text.Medium).Layout(layout.Grow(1))
+		toolButton(c, lucide.RefreshCw, i18n.Text("remote.refreshKnownHosts"), view.knownLoading || !w.supportsSSH(), func() { w.loadSSHKnown("listSSHKnown", "") })
 	}, layout.Middle())
 	if view.knownError != "" {
 		ui.Text(c, view.knownError).Color(c.Theme.Error.Text)
 	}
 	if len(view.known) == 0 {
-		message := "首次连接并确认指纹后会出现在这里"
+		message := i18n.Text("remote.knownHostsHint")
 		if view.knownLoading {
-			message = "正在读取已知主机…"
+			message = i18n.Text("remote.readingKnownHosts")
 		}
 		sshSettingsEmpty(c, message, nil)
 		return
@@ -295,7 +303,7 @@ func (w *Window) sshKnownSettings(c *ui.Context) {
 				ui.Row(c, action, layout.W(34), layout.Shrink(0), layout.Middle())
 			}, layout.MinH(42), layout.Middle(), layout.PadVH(6, 12), layout.Gap(6))
 		}
-		columns("主机:端口", "类型", "指纹", "首次信任时间", func() {})
+		columns(i18n.Text("remote.hostPort"), i18n.Text("remote.keyType"), i18n.Text("remote.fingerprint"), i18n.Text("remote.firstTrusted"), func() {})
 		for _, entry := range view.known {
 			sshCardDivider(c)
 			host := strings.Join(entry.Hosts, ", ")
@@ -314,7 +322,7 @@ func (w *Window) sshKnownSettings(c *ui.Context) {
 				at = entry.TrustedAt.Local().Format("2006-01-02 15:04")
 			}
 			columns(host, entry.Algorithm, fingerprint, at, func() {
-				toolButton(c, lucide.Trash2, "删除信任记录 "+host, view.knownLoading || !w.supportsSSH(), func() { w.loadSSHKnown("removeSSHKnown", entry.ID) })
+				toolButton(c, lucide.Trash2, i18n.Text("remote.removeTrustRecord", "name", host), view.knownLoading || !w.supportsSSH(), func() { w.loadSSHKnown("removeSSHKnown", entry.ID) })
 			})
 		}
 	})
@@ -339,13 +347,13 @@ func (w *Window) sshImportDrawer(c *ui.Context) {
 	if !view.importOpen {
 		return
 	}
-	adaptiveDrawer(c, &view.importOpen, "导入 SSH 配置").MaskClosable(!view.importLoading).Keyboard(!view.importLoading).Closable(!view.importLoading).Footer(func() {
+	adaptiveDrawer(c, &view.importOpen, i18n.Text("remote.importSSHConfigTitle")).MaskClosable(!view.importLoading).Keyboard(!view.importLoading).Closable(!view.importLoading).Footer(func() {
 		ui.Row(c, func() {
 			ui.Div(c, layout.Grow(1))
-			if ui.Button(c, "取消导入").Small().Disabled(view.importLoading).Clicked() {
+			if ui.Button(c, i18n.Text("remote.cancelImport")).Small().Disabled(view.importLoading).Clicked() {
 				view.importOpen = false
 			}
-			if ui.Button(c, "导入主机").Small().Primary().Disabled(view.importLoading || len(view.imported) == 0).Clicked() {
+			if ui.Button(c, i18n.Text("remote.importHosts")).Small().Primary().Disabled(view.importLoading || len(view.imported) == 0).Clicked() {
 				view.importLoading = true
 				w.sshSettingsRequest(ipc.Control{Op: "saveSSHImport", SSHImport: view.imported}, 5*time.Second, func(_ ipc.Result, err error) {
 					view.importLoading = false
@@ -365,9 +373,9 @@ func (w *Window) sshImportDrawer(c *ui.Context) {
 			ui.Text(c, warning).Secondary()
 		}
 		if len(view.imported) == 0 {
-			message := "没有可导入的 SSH 主机。"
+			message := i18n.Text("remote.noImportableHosts")
 			if view.importLoading {
-				message = "正在读取 SSH 配置…"
+				message = i18n.Text("remote.readingSSHConfig")
 			}
 			sshSettingsEmpty(c, message, nil)
 			return
@@ -378,7 +386,7 @@ func (w *Window) sshImportDrawer(c *ui.Context) {
 					sshCardDivider(c)
 				}
 				sshDraftRow(c, host.Name, host.User+"@"+host.Host, func() {
-					if ui.Button(c, "预览").Small().Text().A11yLabel("预览 " + host.Name).Clicked() {
+					if ui.Button(c, i18n.Text("remote.preview")).Small().Text().A11yLabel(i18n.Text("remote.previewNamed", "name", host.Name)).Clicked() {
 						view.importOpen = false
 						host.ID, host.JumpID = "", ""
 						w.beginSSHHost(host)

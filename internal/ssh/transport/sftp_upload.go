@@ -11,12 +11,13 @@ import (
 	"path"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
 var (
-	errUploadConflict = errors.New("远程目录中已有同名项")
-	errUploadSkipped  = errors.New("跳过同名项")
+	errUploadConflict = i18n.NewError("backend.remoteUploadConflict")
+	errUploadSkipped  = i18n.NewError("backend.remoteUploadSkipped")
 )
 
 func (p *FileService) uploadSFTP(ctx context.Context, client fileClient, target string, request ipc.RemoteTool, job *remoteTransfer) error {
@@ -25,7 +26,7 @@ func (p *FileService) uploadSFTP(ctx context.Context, client fileClient, target 
 		return err
 	}
 	if !info.Mode().IsRegular() && !info.IsDir() {
-		return errors.New("仅支持上传常规文件和文件夹")
+		return i18n.NewError("backend.uploadRegularOnly")
 	}
 	p.tools.mu.Lock()
 	job.state.Directory = info.IsDir()
@@ -102,7 +103,7 @@ func sftpUploadDestination(stat func(string) (os.FileInfo, error), target, polic
 		if info.Mode().IsRegular() && !directory || info.IsDir() && directory {
 			return target, true, nil
 		}
-		return "", false, errors.New("同名项的类型不同，请选择重命名")
+		return "", false, i18n.NewError("backend.conflictTypeMismatch")
 	case "rename":
 		ext := ""
 		if !directory {
@@ -120,7 +121,7 @@ func sftpUploadDestination(stat func(string) (os.FileInfo, error), target, polic
 				return "", false, err
 			}
 		}
-		return "", false, errors.New("未找到可用的文件名")
+		return "", false, i18n.NewError("backend.fileNameUnavailable")
 	default:
 		return "", false, errUploadConflict
 	}
@@ -133,12 +134,12 @@ func replaceSFTPDirectory(client fileClient, partial, target string) error {
 	}
 	if err := client.Rename(partial, target); err != nil {
 		if restoreErr := client.Rename(backup, target); restoreErr != nil {
-			return fmt.Errorf("%w，原目录保留在 %s：%v", err, backup, restoreErr)
+			return i18n.WrapError(err, "backend.restoreDirectoryFailed", "error", err, "path", backup, "restore", restoreErr)
 		}
 		return err
 	}
 	if err := removeSFTPStaging(client, backup); err != nil {
-		return fmt.Errorf("已上传，清理旧副本 %s 失败：%w", backup, err)
+		return i18n.WrapError(err, "backend.removeOldUploadFailed", "path", backup, "error", err)
 	}
 	return nil
 }
@@ -161,7 +162,7 @@ func removeSFTPStaging(client fileClient, target string) error {
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == "" || name == "." || name == ".." || path.Base(name) != name {
-			return errors.New("服务器返回了无效的目录项")
+			return i18n.NewError("backend.remoteDirectoryEntryInvalid")
 		}
 		if err := removeSFTPStaging(client, path.Join(target, name)); err != nil {
 			return err

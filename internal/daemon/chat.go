@@ -3,9 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -27,7 +30,7 @@ func closePaneChat(state *model.State, pane model.Pane) (model.Conversation, err
 func closeChatConversation(state *model.State, id, attentionID string, closingPane bool) (model.Conversation, error) {
 	current := state.Conversations[id]
 	if current.PendingHandoff.ID != "" {
-		return model.Conversation{}, errors.New("结束交接后再关闭聊天")
+		return model.Conversation{}, i18n.NewError("backend.finishHandoffBeforeCloseChat")
 	}
 	if state.Attention.Forget(attentionID) {
 		state.Attention.Revision++
@@ -51,6 +54,14 @@ func (d *Daemon) stopClosedChat(conversation model.Conversation) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_, _ = callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "stop"})
+}
+
+func (d *Daemon) stopChatOnShutdown(conversation model.Conversation) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "stop"})
+	endpoint := ipc.ChatHostProfile(d.profile, conversation.ID)
+	_ = waitChatUnlock(ctx, filepath.Join(endpoint.Root, endpoint.Socket+".lock"))
 }
 
 func chatProjection(result ipc.Result, caps uint64) ipc.Result {
@@ -100,6 +111,7 @@ func protectHiddenChat(session *model.Session, request ipc.Control) error {
 func (d *Daemon) chatHistory(request ipc.ChatRequest) ipc.Result {
 	d.mu.Lock()
 	conversation, known := d.state.Conversations[request.ConversationID]
+	language := d.state.Settings.Language
 	d.mu.Unlock()
 	if !known {
 		return fail(errors.New("chat no longer exists"))
@@ -108,11 +120,17 @@ func (d *Daemon) chatHistory(request ipc.ChatRequest) ipc.Result {
 	if err != nil {
 		return fail(err)
 	}
+	for i := range page.Events {
+		event := &page.Events[i]
+		if event.Kind == "error" && strings.HasPrefix(event.ID, conversationLockErrorPrefix) {
+			event.Text = i18n.T(language, conversationLockErrorKey)
+		}
+	}
 	result := &ipc.ChatResult{Conversation: conversation, Events: page.Events, Cursor: page.Cursor, More: page.More}
 	if conversation.Owner.Surface == "terminal" {
-		history, err := readTerminalTranscript(conversation, request.TerminalAfter, request.Limit)
+		history, err := readTerminalTranscript(conversation, request.TerminalAfter, request.Limit, language)
 		if err != nil {
-			result.TerminalProblem = err.Error()
+			result.TerminalProblem = i18n.ErrorText(language, err)
 		} else {
 			result.TerminalEvents, result.TerminalMore = history.Events, history.More
 		}
@@ -122,7 +140,7 @@ func (d *Daemon) chatHistory(request ipc.ChatRequest) ipc.Result {
 
 func (d *Daemon) saveChatDraft(request ipc.ChatRequest) ipc.Result {
 	if len(request.Text)+len(request.Context) > 64<<10 {
-		return fail(errors.New("草稿超过 64 KiB"))
+		return fail(i18n.NewError("backend.chatDraftTooLong"))
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -148,7 +166,7 @@ func markTerminalFormClosed(state *model.State, paneID string) error {
 			continue
 		}
 		if conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Problem == "" {
-			return errors.New("结束交接后再关闭终端")
+			return i18n.NewError("backend.finishHandoffBeforeCloseTerminal")
 		}
 		surface := "closed"
 		if conversation.Key.NativeID != "" {

@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 const BypassPermission = "bypassPermissions"
@@ -36,10 +36,10 @@ func (i composerInit) state() agent.ComposerState {
 	state := agent.ComposerState{
 		Default: agent.ComposerSelection{Permission: i.Permission},
 		Permissions: []agent.ComposerOption{
-			{ID: "default", Label: "每次按规则确认"},
-			{ID: "acceptEdits", Label: "自动接受文件编辑"},
-			{ID: "plan", Label: "计划模式"},
-			{ID: BypassPermission, Label: "跳过权限审批", Dangerous: true},
+			agent.LocalizedComposerOption("default", "backend.claudeConfirm", false),
+			agent.LocalizedComposerOption("acceptEdits", "backend.claudeAcceptEdits", false),
+			agent.LocalizedComposerOption("plan", "backend.claudePlan", false),
+			agent.LocalizedComposerOption(BypassPermission, "backend.claudeBypass", true),
 		},
 	}
 	provider := i.Account.APIProvider
@@ -64,7 +64,10 @@ func (i composerInit) state() agent.ComposerState {
 			model.Efforts = append(model.Efforts, agent.ComposerOption{ID: effort, Label: agent.EffortLabel(effort)})
 		}
 		if row.SupportsFastMode && (i.FastReason == "" || i.FastReason == "sdk_opt_in_required") {
-			model.Speeds = []agent.ComposerOption{{ID: "fast", Label: "快速"}, {ID: agent.StandardSpeed, Label: "标准"}}
+			model.Speeds = []agent.ComposerOption{
+				agent.LocalizedComposerOption("fast", "backend.composerFast", false),
+				agent.LocalizedComposerOption(agent.StandardSpeed, "backend.composerStandard", false),
+			}
 		}
 		if row.Value == "default" {
 			fallback = model
@@ -98,7 +101,7 @@ func (i composerInit) state() agent.ComposerState {
 		state.Default.Speed = "fast"
 	}
 	if i.FastReason != "" && i.FastReason != "sdk_opt_in_required" {
-		state.SpeedProblem = "Claude 快速模式不可用 · " + i.FastReason
+		state.SetSpeedProblem(i18n.NewError("backend.claudeFastUnavailable", "reason", i.FastReason))
 	}
 	state.Current = state.Default
 	return state
@@ -167,7 +170,7 @@ func (r *run) callComposer(ctx context.Context, subtype string, fields map[strin
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-r.process.Done():
-		return errors.New("Claude 已退出")
+		return i18n.NewError("backend.claudeExited")
 	case reply := <-channel:
 		if reply.Subtype != "success" {
 			return fmt.Errorf("Claude %s: %s", subtype, reply.Error)
@@ -195,7 +198,7 @@ func (r *run) discoverComposer(ctx context.Context) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	if err != nil {
-		r.composer.Problem = "Claude 会话设置暂不可用"
+		r.composer.SetProblem(i18n.NewError("backend.claudeSettingsUnavailable"))
 		return
 	}
 	r.composer = info.state()
@@ -290,7 +293,7 @@ func (r *run) PrepareComposer(ctx context.Context, selection agent.ComposerSelec
 		return err
 	}
 	if confirmed.Mode != "" && confirmed.Mode != mode {
-		return fmt.Errorf("Claude 当前权限为 %s", confirmed.Mode)
+		return i18n.NewError("backend.claudeCurrentPermission", "mode", confirmed.Mode)
 	}
 	r.permissionUncertain = false
 	r.appliedComposer.Permission = selection.Permission

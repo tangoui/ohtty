@@ -2,9 +2,9 @@ package window
 
 import (
 	"errors"
-	"fmt"
 	"io"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -109,7 +109,9 @@ func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 	if focused && id != w.notificationFocus {
 		w.notificationFocus = ""
 	}
-	view.source.setFocused(focused && w.inputFocused, id == w.notificationFocus)
+	if focused {
+		w.renderedAttentionPane = id
+	}
 	w.terminalContextMenu(c, id, widget)
 	if view.find {
 		w.terminalFindBar(c, id, view, widget)
@@ -118,8 +120,8 @@ func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 
 func (w *Window) terminalFindBar(c *ui.Context, id string, view *paneView, widget *terminal.ViewW) {
 	ui.Row(c, func() {
-		field := ui.Input(c, &view.query).Size(ui.Small).Prefix(lucide.Search).Placeholder("查找终端输出").
-			A11yLabel("查找终端输出").Layout(layout.Fill(), layout.MinW(70), layout.MaxW(240))
+		field := ui.Input(c, &view.query).Size(ui.Small).Prefix(lucide.Search).Placeholder(i18n.Text("remote.findTerminalOutput")).
+			A11yLabel(i18n.Text("remote.findTerminalOutput")).Layout(layout.Fill(), layout.MinW(70), layout.MaxW(240))
 		if view.findFocus {
 			field.Focus()
 			view.findFocus = false
@@ -137,8 +139,8 @@ func (w *Window) terminalFindBar(c *ui.Context, id string, view *paneView, widge
 		next := submitted && !previous
 		closeFind := field.Focused() && c.Escape()
 		ui.Disabled(c, count == 0, func() {
-			previous = ui.IconButton(c, lucide.ChevronUp, "上一处匹配").Size(24, 15).Clicked() || previous
-			next = ui.IconButton(c, lucide.ChevronDown, "下一处匹配").Size(24, 15).Clicked() || next
+			previous = ui.IconButton(c, lucide.ChevronUp, i18n.Text("remote.previousMatch")).Size(24, 15).Clicked() || previous
+			next = ui.IconButton(c, lucide.ChevronDown, i18n.Text("remote.nextMatch")).Size(24, 15).Clicked() || next
 		})
 		if previous {
 			count, at = widget.SearchStep(-1)
@@ -147,9 +149,9 @@ func (w *Window) terminalFindBar(c *ui.Context, id string, view *paneView, widge
 			count, at = widget.SearchStep(1)
 		}
 		if view.query != "" {
-			ui.Text(c, fmt.Sprintf("%d / %d", at, count)).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
+			ui.Text(c, i18n.Text("remote.searchPosition", "match", at, "count", count)).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
 		}
-		if ui.IconButton(c, lucide.X, "关闭终端查找").Size(24, 15).Clicked() || closeFind {
+		if ui.IconButton(c, lucide.X, i18n.Text("remote.closeTerminalSearch")).Size(24, 15).Clicked() || closeFind {
 			widget.ClearSearch()
 			view.find = false
 			view.query = ""

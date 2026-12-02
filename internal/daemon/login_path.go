@@ -3,8 +3,8 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"os"
 	"os/exec"
 	"strings"
@@ -63,15 +63,15 @@ func readLoginPath(ctx context.Context, shell string) (string, error) {
 	command.Env = envscrub.Environ()
 	data, err := command.Output()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "", errors.New("检测登录 Shell 的 PATH 超时，请重试")
+		return "", i18n.NewError("backend.loginPathTimeout")
 	}
 	if err != nil {
-		return "", fmt.Errorf("读取登录 Shell 的 PATH 失败：%w", err)
+		return "", i18n.WrapError(err, "backend.loginPathReadFailed", "error", err)
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if value, ok := strings.CutPrefix(line, marker); ok {
 			return value, nil
 		}
 	}
-	return "", errors.New("登录 Shell 未返回 PATH，请重试")
+	return "", i18n.NewError("backend.loginPathMissing")
 }

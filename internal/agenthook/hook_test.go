@@ -22,6 +22,13 @@ func TestAgentPayloads(t *testing.T) {
 		{"codex", `{"type":"agent-turn-complete","thread-id":"three","turn-id":"4","last-assistant-message":"Done"}`, model.Done, "three"},
 		{"codex", `{"hook_event_name":"PermissionRequest","session_id":"four","tool_name":"Bash","tool_input":{"command":"true"}}`, model.Approval, "four"},
 		{"qwen-code", `{"hook_event_name":"Stop","session_id":"five"}`, model.Done, "five"},
+		{"qwen-code", `{"hook_event_name":"PermissionRequest","session_id":"five","tool_name":"run_shell_command"}`, model.Approval, "five"},
+		{"copilot", `{"hook_event_name":"Notification","sessionId":"seven","notification_type":"permission_prompt","message":"Allow?"}`, model.Approval, "seven"},
+		{"copilot", `{"hook_event_name":"Notification","sessionId":"seven","notification_type":"elicitation_dialog","message":"Choose"}`, model.Answer, "seven"},
+		{"copilot", `{"hook_event_name":"Stop","session_id":"seven"}`, model.Done, "seven"},
+		{"goose", `{"event":"Stop","session_id":"20261202_1","last_assistant_message":"Done"}`, model.Done, "20261202_1"},
+		{"kimi", `{"hook_event_name":"Stop","session_id":"eight"}`, model.Done, "eight"},
+		{"opencode", `{"hook_event_name":"PermissionRequest","session_id":"ses_fixture","tool_name":"edit"}`, model.Approval, "ses_fixture"},
 		{"gemini", `{"hook_event_name":"AfterAgent","session_id":"six"}`, model.Done, "six"},
 	} {
 		e, err := Decode(tc.agent, []byte(tc.input))

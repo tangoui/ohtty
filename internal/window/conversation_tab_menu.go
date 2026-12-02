@@ -2,6 +2,7 @@ package window
 
 import (
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -13,6 +14,13 @@ import (
 	"github.com/tangoui/tango/ui/text"
 )
 
+func (entry conversationTab) surface() string {
+	if entry.tab.Kind == model.ChatTab || entry.pane != nil && entry.pane.ChatOpen {
+		return "chat"
+	}
+	return "terminal"
+}
+
 func (w *Window) conversationMenuItems(session model.Session, entry conversationTab) []ui.MenuItem {
 	group := entry.group
 	conversation := group.conversation
@@ -23,13 +31,13 @@ func (w *Window) conversationMenuItems(session model.Session, entry conversation
 	}
 	view := w.chats[conversation.ID]
 	busyChat := view != nil && (view.sending || view.host != nil && (view.host.Working || len(view.host.Pending) > 0))
-	terminal := ui.MenuItem{Key: "terminal", Label: "继续在终端", Icon: lucide.Terminal, Disabled: pending}
-	chat := ui.MenuItem{Key: "chat", Label: "继续用聊天", Icon: lucide.MessageCircle, Disabled: pending}
+	terminal := ui.MenuItem{Key: "terminal", Label: i18n.Text("sidebar.continueInTerminal"), Icon: lucide.Terminal, Disabled: pending}
+	chat := ui.MenuItem{Key: "chat", Label: i18n.Text("sidebar.continueUsingChat"), Icon: lucide.MessageCircle, Disabled: pending}
 	switch conversation.Owner.Surface {
 	case "chat":
 		terminal.Disabled = pending || !hasNative || busyChat
 		if !hasNative {
-			terminal.Label += "（对话尚未保存 ID）"
+			terminal.Label = i18n.Text("sidebar.continueInTerminalWithoutID")
 		}
 	case "terminal", "":
 		source, pane := w.terminalHandoffSource(conversation)
@@ -46,17 +54,17 @@ func (w *Window) conversationMenuItems(session model.Session, entry conversation
 	return []ui.MenuItem{
 		terminal,
 		chat,
-		{Key: "fork", Label: "分叉对话", Icon: lucide.GitFork, Disabled: pending || !hasNative || agent.SessionSupportFor(group.provider).Fork != agent.Supported},
+		{Key: "fork", Label: i18n.Text("sidebar.forkConversation"), Icon: lucide.GitFork, Disabled: pending || !hasNative || agent.SessionSupportFor(group.provider).Fork != agent.Supported},
 		{Divider: true},
-		{Key: "close", Label: "关闭当前形态", Icon: lucide.X, Disabled: pending},
+		{Key: "close", Label: i18n.Text("sidebar.closeCurrentView"), Icon: lucide.X, Disabled: pending},
 	}
 }
 
 func (w *Window) sidebarConversationMenu(c *ui.Context, session model.Session, entry conversationTab, title string, selected bool) bool {
 	shape := entry.shape()
-	label := title + " · " + shape + "形态菜单"
+	label := i18n.Text("sidebar.conversationViewMenu", "name", title, "view", shape)
 	glyph := lucide.Terminal
-	if shape == "聊天" {
+	if entry.surface() == "chat" {
 		glyph = lucide.CircleDashed
 	}
 	chosen := false

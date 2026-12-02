@@ -1,6 +1,7 @@
 package window
 
 import (
+	"github.com/tangoui/ohtty/internal/i18n"
 	"strconv"
 
 	"github.com/tangoui/tango/ui"
@@ -109,7 +110,7 @@ func (s paneSplit) body(c *ui.Context, first, second func()) {
 					node.ValueNow, node.ValueMin, node.ValueMax = float64(100*position/total), float64(100*lo/total), float64(100*hi/total)
 					node.Step = float64(1000 / total)
 					node.Actions |= a11y.Increment | a11y.Decrement | a11y.SetValue
-					node.Description = "双击恢复默认大小"
+					node.Description = i18n.Text("splitter.resetSize")
 				})
 				drag := ui.State[dividerDrag](c, bar.ID(), nil)
 				pointer, _ := c.Pointer()

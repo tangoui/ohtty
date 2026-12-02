@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -20,7 +21,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 	next := d.state.Clone()
 	session := next.Session(request.SessionID)
 	if session == nil || session.HostID != "local" {
-		return fail(errors.New("请从本地 AI 会话分叉"))
+		return fail(i18n.NewError("backend.localAIForkRequired"))
 	}
 	var key model.ConversationKey
 	var parentID, cwd string
@@ -30,7 +31,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 		tab := session.Tab(request.TabID)
 		if !found || conversation.Owner.Generation != request.Chat.Generation || conversation.PendingHandoff.ID != "" ||
 			tab == nil || tab.ConversationID != conversation.ID {
-			return fail(errors.New("源对话状态已变化"))
+			return fail(i18n.NewError("backend.sourceChatChanged"))
 		}
 		key, parentID, cwd = conversation.Key, conversation.ID, conversation.CWD
 		if conversation.Owner.Surface == "terminal" {
@@ -41,7 +42,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 		source := session.TabForPane(request.PaneID)
 		if pane == nil || source == nil || source.Kind != model.TerminalTab ||
 			request.TabID != "" && source.ID != request.TabID {
-			return fail(errors.New("源终端已关闭"))
+			return fail(i18n.NewError("backend.sourceTerminalClosed"))
 		}
 		var err error
 		key, err = terminalConversationIdentity(*pane)
@@ -65,7 +66,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 	}
 	profile, err := chatIdentity(key.AgentID)
 	if err != nil || profile != key.ProfileID {
-		return fail(errors.New("当前 CLI 登录目录与源对话不一致"))
+		return fail(i18n.NewError("backend.sourceCLILoginMismatch"))
 	}
 	if key.AgentID == "codex" {
 		if pane == nil {
@@ -73,7 +74,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 				return fail(err)
 			}
 		} else {
-			id, recent, err := d.resolveCodexTerminal(*pane, key, cwd, request.Chat.NativeID)
+			id, recent, err := d.resolveCodexTerminalFor(*pane, key, cwd, request.Chat.NativeID, next.Settings.Language)
 			if err != nil {
 				return fail(err)
 			}
@@ -90,18 +91,18 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 				session = next.Session(request.SessionID)
 			}
 			if id == "" {
-				return ipc.Result{State: new(next), ChatHandoffProblem: codexIdentityProblem, ChatCandidates: recent}
+				return ipc.Result{State: new(next), ChatHandoffProblem: i18n.T(next.Settings.Language, codexIdentityProblemKey), ChatCandidates: recent}
 			}
 		}
 	}
 	args := agent.SessionForkArgs(key.AgentID, key.NativeID)
 	if len(args) == 0 && (key.AgentID != "opencode" || !agent.ValidSessionID(key.AgentID, key.NativeID)) {
-		return fail(errors.New("未找到可分叉的厂商会话 ID"))
+		return fail(i18n.NewError("backend.forkableIDMissing"))
 	}
 	if key.AgentID == "claude" {
 		file, err := openConversationTranscript(model.Conversation{Key: key, CWD: cwd})
 		if err != nil {
-			return fail(errors.New("源对话暂无已保存的记录"))
+			return fail(i18n.NewError("backend.sourceChatNotSaved"))
 		}
 		_ = file.Close()
 	}
@@ -118,8 +119,8 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 				err = codexOperationError(err)
 				if pane != nil && errors.Is(err, errCodexRolloutMissing) {
 					// The rollout may have disappeared after preflight.
-					_, recent, _ := d.resolveCodexTerminal(*pane, key, cwd, "")
-					return ipc.Result{State: new(next), ChatHandoffProblem: err.Error(), ChatCandidates: recent}
+					_, recent, _ := d.resolveCodexTerminalFor(*pane, key, cwd, "", next.Settings.Language)
+					return ipc.Result{State: new(next), ChatHandoffProblem: i18n.ErrorText(next.Settings.Language, err), ChatCandidates: recent}
 				}
 			}
 			return fail(err)
@@ -147,7 +148,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 	next.Conversations[child.ConversationID] = model.Conversation{ID: child.ConversationID, Key: childKey, CWD: cwd,
 		ParentID: parentID, Composer: next.InitialComposer(childKey, parentID),
 		Owner: model.ConversationOwner{Surface: "terminal", Instance: child.ID, Generation: 1}}
-	tab := model.Tab{ID: rand.Text(), Kind: model.TerminalTab, Name: title + " · 分叉",
+	tab := model.Tab{ID: rand.Text(), Kind: model.TerminalTab, Name: i18n.T(next.Settings.Language, "backend.forkedTabTitle", "title", title),
 		Root: &model.Node{PaneID: child.ID}, Panes: []model.Pane{child}}
 	session.Tabs = append(session.Tabs, tab)
 	session.SelectTab(tab.ID)
@@ -176,7 +177,7 @@ func (d *Daemon) forkStoredSession(provider agent.ID, cwd, parent string) (strin
 		select {
 		case event, open := <-run.Events():
 			if !open {
-				return "", errors.New("厂商没有返回可验证的分叉 ID")
+				return "", i18n.NewError("backend.vendorForkIDMissing")
 			}
 			if event.Kind == "session" && event.Text != parent && agent.ValidSessionID(provider, event.Text) {
 				return event.Text, nil

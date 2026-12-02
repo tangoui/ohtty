@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
@@ -35,14 +36,14 @@ func (w *Window) fileSearchPanel(c *ui.Context) {
 		*s = fileSearchView{}
 		c.Invalidate()
 	}
-	ui.Text(c, "在文件夹中查找 · "+inspectLabel(s.directory)).Secondary().NoWrap().Ellipsis()
+	ui.Text(c, i18n.Text("remote.findInNamedFolder", "path", inspectLabel(s.directory))).Secondary().NoWrap().Ellipsis()
 	ui.Row(c, func() {
-		field := ui.Input(c, &s.query).Prefix(lucide.Search).Size(ui.Small).A11yLabel("查找文件内容").Layout(layout.Fill(), layout.MinW(0))
+		field := ui.Input(c, &s.query).Prefix(lucide.Search).Size(ui.Small).A11yLabel(i18n.Text("remote.findFileContents")).Layout(layout.Fill(), layout.MinW(0))
 		if s.focus {
 			field.Focus()
 			s.focus = false
 		}
-		clicked := ui.Button(c, "查找").Small().Clicked()
+		clicked := ui.Button(c, i18n.Text("remote.find")).Small().Clicked()
 		if field.Submitted() || clicked {
 			s.running, s.result, s.problem = true, nil, ""
 			w.requestInspection("files:search", ipc.Control{Op: "searchFiles", PaneID: f.source.pane, Inspect: ipc.InspectionRequest{
@@ -57,20 +58,20 @@ func (w *Window) fileSearchPanel(c *ui.Context) {
 				s.result = reply.data.Search
 			})
 		}
-		if ui.IconButton(c, lucide.X, "关闭文件查找").Size(24, 14).Clicked() || field.Focused() && c.Escape() {
+		if ui.IconButton(c, lucide.X, i18n.Text("remote.closeFileSearch")).Size(24, 14).Clicked() || field.Focused() && c.Escape() {
 			closeSearch()
 		}
 	}, layout.Middle(), layout.Gap(5))
 	switch {
 	case s.running:
-		inspectionEmpty(c, "正在查找…")
+		inspectionEmpty(c, i18n.Text("remote.searching"))
 	case s.problem != "":
 		inspectionEmpty(c, s.problem)
 	case s.result != nil:
 		if s.result.Limited {
-			inspectionEmpty(c, "已达到搜索上限")
+			inspectionEmpty(c, i18n.Text("remote.searchLimitReached"))
 		} else if len(s.result.Matches) == 0 {
-			inspectionEmpty(c, "没有匹配结果")
+			inspectionEmpty(c, i18n.Text("remote.noMatches"))
 		}
 		ui.Scroll(c, func() {
 			for _, match := range s.result.Matches {

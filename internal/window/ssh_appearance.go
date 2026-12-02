@@ -3,6 +3,7 @@ package window
 import (
 	"slices"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
@@ -13,19 +14,19 @@ import (
 )
 
 var sshHostColors = []struct{ name, color string }{
-	{"默认", ""},
-	{"红色", "#dc2626"},
-	{"橙色", "#ea7a1f"},
-	{"黄色", "#ca8a04"},
-	{"绿色", "#16a34a"},
-	{"蓝色", "#2563eb"},
-	{"紫色", "#7c3aed"},
+	{"remote.defaultColor", ""},
+	{"remote.red", "#dc2626"},
+	{"remote.orange", "#ea7a1f"},
+	{"remote.yellow", "#ca8a04"},
+	{"remote.green", "#16a34a"},
+	{"remote.blue", "#2563eb"},
+	{"remote.purple", "#7c3aed"},
 }
 
 func (w *Window) sshAppearanceSettings(c *ui.Context, host *model.SSHHost) {
 	sshDraftCard(c,
 		func() {
-			sshDraftRow(c, "主机颜色", "显示在侧栏与该主机的标签上", func() {
+			sshDraftRow(c, i18n.Text("remote.hostColor"), i18n.Text("remote.hostColorHint"), func() {
 				ui.Row(c, func() {
 					for _, item := range sshHostColors {
 						ui.Key(c, item.name, func() {
@@ -34,7 +35,7 @@ func (w *Window) sshAppearanceSettings(c *ui.Context, host *model.SSHHost) {
 								color = theme.Hex(item.color)
 							}
 							box := ui.Div(c, layout.Size(16, 16), layout.Shrink(0)).Bg(color).Radius(8).
-								Semantics(a11y.RoleButton, "主机颜色 · "+item.name)
+								Semantics(a11y.RoleButton, i18n.Text("remote.namedHostColor", "color", i18n.Text(item.name)))
 							action := box.Focusable(input.CursorPointer)
 							if item.color == host.Color {
 								box.Border(2, c.Theme.Text).A11yState(a11y.Selected)
@@ -52,23 +53,23 @@ func (w *Window) sshAppearanceSettings(c *ui.Context, host *model.SSHHost) {
 			})
 		},
 		func() {
-			sshDraftRow(c, "标为生产环境", "终端显示红色边框与「生产」标记", func() {
-				ui.Switch(c, &host.Production).A11yLabel("标为生产环境").Changed()
+			sshDraftRow(c, i18n.Text("remote.markProduction"), i18n.Text("remote.productionHint"), func() {
+				ui.Switch(c, &host.Production).A11yLabel(i18n.Text("remote.markProduction")).Changed()
 			})
 		},
 		func() {
-			sshDraftRow(c, "单独终端配色", "覆盖此主机的默认终端配色", func() {
-				options := []ui.Option{{Label: "继承窗口"}}
+			sshDraftRow(c, i18n.Text("remote.hostTerminalScheme"), i18n.Text("remote.hostTerminalSchemeHint"), func() {
+				options := []ui.Option{{Label: i18n.Text("remote.inheritWindowScheme")}}
 				found := host.TerminalScheme == ""
 				for _, scheme := range w.terminalAppearance().schemes() {
 					options = append(options, ui.Option{Label: scheme.Name, Value: scheme.ID})
 					found = found || scheme.ID == host.TerminalScheme
 				}
 				if !found {
-					options = append(options, ui.Option{Label: "方案不可用 · 继承窗口", Value: host.TerminalScheme})
+					options = append(options, ui.Option{Label: i18n.Text("remote.unavailableScheme"), Value: host.TerminalScheme})
 				}
 				dismissibleSelect(c, func() *ui.SelectW {
-					return ui.Select(c, &host.TerminalScheme, options).A11yLabel("单独终端配色")
+					return ui.Select(c, &host.TerminalScheme, options).A11yLabel(i18n.Text("remote.hostTerminalScheme"))
 				})
 			})
 		},
@@ -77,7 +78,7 @@ func (w *Window) sshAppearanceSettings(c *ui.Context, host *model.SSHHost) {
 
 func (w *Window) openSSHAppearance(host string) {
 	if profile := w.state.SSHHost(host); profile != nil {
-		w.openSettingsSection("主机")
+		w.openSettingsSection(hostsSection)
 		w.beginSSHHost(*profile)
 		w.sshForm.appearanceOnly = true
 	}
@@ -119,7 +120,7 @@ func (w *Window) sidebarSSHHostHeading(c *ui.Context, id string) {
 			w.sshHostDot(c, id)
 			ui.Text(c, host.Name).Size(11).Secondary().NoWrap().Ellipsis()
 		}, layout.H(21), layout.PadVH(0, 8), layout.Gap(6), layout.Middle()).
-			Semantics(a11y.RoleButton, "主机 "+host.Name)
+			Semantics(a11y.RoleButton, i18n.Text("remote.namedHost", "name", host.Name))
 		if row.Focusable(input.CursorPointer).Clicked {
 			w.openSSHAppearance(id)
 		}
@@ -172,27 +173,27 @@ func (w *Window) sidebarHostMenu(host model.SSHHost) ([]ui.MenuItem, func(string
 		}
 	}
 	if host.HasSSH() && w.supportsSSH() {
-		items = append(items, ui.MenuItem{Key: "connect", Label: "连接", Icon: lucide.Terminal})
+		items = append(items, ui.MenuItem{Key: "connect", Label: i18n.Text("remote.connect"), Icon: lucide.Terminal})
 	}
 	if w.remoteToolsAvailable() && host.TransferConfig().Enabled {
-		items = append(items, remoteFilesEntry)
+		items = append(items, localizedRemoteFilesEntry())
 	}
 	items = append(items,
-		ui.MenuItem{Key: "edit", Label: "编辑主机…", Icon: lucide.Pencil},
-		ui.MenuItem{Key: "appearance", Label: "主机外观…", Icon: lucide.Palette})
+		ui.MenuItem{Key: "edit", Label: i18n.Text("remote.editHostMenu"), Icon: lucide.Pencil},
+		ui.MenuItem{Key: "appearance", Label: i18n.Text("sidebar.hostAppearance"), Icon: lucide.Palette})
 	if host.HasSSH() && w.manager != nil {
-		items = append(items, ui.MenuItem{Key: "copy", Label: "复制 user@host", Icon: lucide.Copy})
+		items = append(items, ui.MenuItem{Key: "copy", Label: i18n.Text("remote.copyUserHost"), Icon: lucide.Copy})
 	}
 	if len(active) != 0 {
 		items = append(items, ui.MenuItem{Divider: true})
 		if len(active) == 1 {
-			items = append(items, ui.MenuItem{Key: "disconnect:" + active[0].tab.ID, Label: "断开", Icon: lucide.Unplug, Danger: true})
+			items = append(items, ui.MenuItem{Key: "disconnect:" + active[0].tab.ID, Label: i18n.Text("remote.disconnect"), Icon: lucide.Unplug, Danger: true})
 		} else {
 			var targets []ui.MenuItem
 			for _, conn := range active {
 				targets = append(targets, ui.MenuItem{Key: "disconnect:" + conn.tab.ID, Label: w.sessionTitle(conn.session) + " · " + w.tabTitle(conn.session, conn.tab), Danger: true})
 			}
-			items = append(items, ui.MenuItem{Key: "disconnect", Label: "断开", Icon: lucide.Unplug, Children: targets})
+			items = append(items, ui.MenuItem{Key: "disconnect", Label: i18n.Text("remote.disconnect"), Icon: lucide.Unplug, Children: targets})
 		}
 	}
 	return items, func(key string) {
@@ -200,7 +201,7 @@ func (w *Window) sidebarHostMenu(host model.SSHHost) ([]ui.MenuItem, func(string
 		case "connect":
 			w.runSSHEntry("ssh-session:" + host.ID)
 		case "edit":
-			w.openSettingsSection("主机")
+			w.openSettingsSection(hostsSection)
 			w.beginSSHHost(host)
 		case "appearance":
 			w.openSSHAppearance(host.ID)

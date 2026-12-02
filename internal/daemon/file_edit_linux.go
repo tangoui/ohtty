@@ -2,14 +2,14 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 func renameInspectionFile(root *os.Root, from, to string) error {
@@ -25,11 +25,11 @@ func renameInspectionFile(root *os.Root, from, to string) error {
 func trashInspectionPath(ctx context.Context, path string) (string, error) {
 	gio, err := exec.LookPath("gio")
 	if err != nil {
-		return "", errors.New("找不到桌面废纸篓工具 gio")
+		return "", i18n.NewError("backend.trashGioMissing")
 	}
 	output, err := exec.CommandContext(ctx, gio, "trash", "--", path).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("移到废纸篓失败 (%w): %s", err, strings.TrimSpace(string(output)))
+		return "", i18n.WrapError(err, "backend.trashGioFailed", "error", err, "output", strings.TrimSpace(string(output)))
 	}
 	return "", nil
 }

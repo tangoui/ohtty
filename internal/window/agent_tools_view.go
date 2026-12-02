@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
@@ -19,12 +20,13 @@ import (
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/text"
+	"github.com/tangoui/tango/ui/theme"
 )
 
 func (w *Window) agentToolSettings(c *ui.Context) {
 	view := &w.agentTools
 	if !w.agentToolsSupported() {
-		ui.Text(c, "后台服务暂不支持 AI 工具管理").Secondary()
+		ui.Text(c, i18n.Text("agentTools.unsupported")).Secondary()
 		return
 	}
 	if w.client.Welcome.Capabilities&ipc.AgentInventoryV1 != 0 && time.Since(view.requestedAt) >= 10*time.Minute ||
@@ -32,16 +34,16 @@ func (w *Window) agentToolSettings(c *ui.Context) {
 		w.refreshAgentTools(false)
 	}
 	ui.Row(c, func() {
-		if view.returnPicker != nil && ui.Button(c, "返回").Small().Text().Icon(lucide.ArrowLeft).
-			A11yLabel("返回新建选择").Clicked() {
+		if view.returnPicker != nil && ui.Button(c, i18n.Text("agentTools.back")).Small().Text().Icon(lucide.ArrowLeft).
+			A11yLabel(i18n.Text("chat.returnToPicker")).Clicked() {
 			w.returnToAgentPicker(view.returnPicker)
 		}
-		ui.Text(c, "AI 工具").Size(16).Weight(text.Semibold).NoWrap().Layout(layout.Grow(1), layout.MinW(0))
+		ui.Text(c, i18n.Text("agentTools.title")).Size(16).Weight(text.Semibold).NoWrap().Layout(layout.Grow(1), layout.MinW(0))
 		w.agentToolHostMenu(c, view)
-		if ui.Button(c, "重新检测").Small().Disabled(view.pending).Clicked() {
+		if ui.Button(c, i18n.Text("agentTools.redetect")).Small().Disabled(view.pending).Clicked() {
 			w.detectAgentTools("", false, true)
 		}
-		if ui.Button(c, "检查更新").Small().Disabled(view.pending).Clicked() {
+		if ui.Button(c, i18n.Text("agentTools.checkUpdates")).Small().Disabled(view.pending).Clicked() {
 			w.refreshAgentTools(true)
 		}
 	}, layout.Middle(), layout.Gap(8))
@@ -50,19 +52,19 @@ func (w *Window) agentToolSettings(c *ui.Context) {
 		view.filter = "all"
 	}
 	ui.Row(c, func() {
-		ui.Input(c, &view.query).A11yLabel("筛选 AI 工具").Placeholder("搜索 Agent 或命令").Prefix(lucide.Search).
+		ui.Input(c, &view.query).A11yLabel(i18n.Text("agentTools.filter")).Placeholder(i18n.Text("agentTools.search")).Prefix(lucide.Search).
 			Size(ui.Small).Layout(layout.Grow(1), layout.MinW(70)).Changed()
 		ui.Segmented(c, &view.filter, []ui.Option{
-			{Value: "all", Label: "全部"},
-			{Value: "installed", Label: "已安装"},
-			{Value: "updates", Label: "可更新"},
-			{Value: "missing", Label: "未安装"},
-		}).Size(ui.Small).A11yLabel("工具状态").Changed()
+			{Value: "all", Label: i18n.Text("agentTools.all")},
+			{Value: "installed", Label: i18n.Text("agentTools.installed")},
+			{Value: "updates", Label: i18n.Text("agentTools.updates")},
+			{Value: "missing", Label: i18n.Text("agentTools.missing")},
+		}).Size(ui.Small).A11yLabel(i18n.Text("agentTools.toolStatus")).Changed()
 		status := ""
 		if view.pending || view.refreshing {
-			status = "正在查询…"
+			status = i18n.Text("agentTools.searching")
 		} else if !view.lastUpdateCheck.IsZero() {
-			status = "上次检查 " + view.lastUpdateCheck.Local().Format("15:04")
+			status = i18n.Text("agentTools.lastChecked", "time", view.lastUpdateCheck.Local().Format("15:04"))
 		}
 		if status != "" {
 			ui.Text(c, status).Size(11).Secondary().NoWrap().Layout(layout.Shrink(0))
@@ -83,18 +85,18 @@ func (w *Window) agentToolSettings(c *ui.Context) {
 			ready = append(ready, item)
 		}
 	}
-	w.agentToolsCard(c, "已安装", ready, running)
-	w.agentToolsCard(c, "未安装", missing, running)
+	w.agentToolsCard(c, i18n.Text("agentTools.installed"), ready, running)
+	w.agentToolsCard(c, i18n.Text("agentTools.missing"), missing, running)
 	if len(ready)+len(missing) == 0 && !view.pending && view.rows != nil {
-		ui.Text(c, "没有符合筛选条件的工具").Secondary()
+		ui.Text(c, i18n.Text("agentTools.empty")).Secondary()
 	}
 }
 
 func (w *Window) agentToolHostMenu(c *ui.Context, view *agentToolsView) {
 	type target struct{ host, session, tab string }
 	targets := []target{{}}
-	items := []ui.MenuItem{{Key: "0", Label: "本机", Icon: lucide.House}}
-	label, icon := "本机", lucide.House
+	items := []ui.MenuItem{{Key: "0", Label: i18n.Text("picker.local"), Icon: lucide.House}}
+	label, icon := i18n.Text("picker.local"), lucide.House
 	seen := make(map[string]bool)
 	if w.remoteToolsAvailable() {
 		for _, session := range w.state.Sessions {
@@ -157,7 +159,8 @@ func (w *Window) runningAgentTools(host string) map[agent.ID]agentToolOperation 
 			}
 			for _, pane := range tab.Panes {
 				if pane.Status == model.Running && pane.Command.Kind == model.ToolOperation {
-					running[pane.Command.AgentName] = agentToolOperation{session.ID, tab.ID, pane.ID, pane.Command.Text, pane.Command.Installer}
+					title := agentToolTitle(pane.Command.ToolOperationRequest(), pane.Command.Text)
+					running[pane.Command.AgentName] = agentToolOperation{session.ID, tab.ID, pane.ID, title, pane.Command.Installer}
 				}
 			}
 		}
@@ -200,18 +203,18 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 			description = source + " · " + description
 		}
 		if item.Status == "different" {
-			description = "检测到两个路径 · " + description
+			description = i18n.Text("agentTools.twoPaths", "detail", description)
 		}
 		version = selected.Version
 		if version == "" {
-			version = "版本未知"
+			version = i18n.Text("agentTools.unknownVersion")
 		}
 	}
 	if teams && !installed {
-		description = "随 Claude Code 提供"
+		description = i18n.Text("agentTools.includedInClaude")
 	}
 	if operation.pane != "" {
-		description = operation.title + " · 点击进度查看终端"
+		description = i18n.Text("agentTools.runningDescription", "operation", operation.title)
 		fullDescription = ""
 	}
 	var queued string
@@ -222,10 +225,19 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 		}
 	}
 	if queued != "" {
-		description = "排队中 · 等待安装器可用"
+		description = i18n.Text("agentTools.queueDescription")
 		fullDescription = ""
 	}
 	tool := item.Tool
+	terminalLabel, chatLabel := i18n.Text("chat.surfaceTerminal"), i18n.Text("chat.surfaceChat")
+	tagTheme := c.ThemeFor(theme.CompTag)
+	tagStyle := c.TextStyle(tagTheme.FontSizeSM, text.Regular)
+	if weight := tagTheme.Components.Tag.FontWeight; weight > 0 {
+		tagStyle.Weight = text.Weight(weight)
+	}
+	const badgeGap = 4
+	tagPadding := 2*tagTheme.Components.Tag.PaddingInlineSM + 2
+	badgeWidth := max(82, text.Width(terminalLabel, tagStyle)+text.Width(chatLabel, tagStyle)+2*tagPadding+badgeGap)
 	ui.Row(c, func() {
 		agentBadge(c, tool.ID, 24)
 		ui.Column(c, func() {
@@ -250,27 +262,27 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 			case operation.pane != "":
 				bar := ui.Row(c, func() {
 					ui.Progress(c, 0).Indeterminate().HideInfo().StrokeWidth(4).Width(70)
-				}, layout.H(28), layout.Middle()).Semantics(a11y.RoleButton, "查看终端 · "+tool.Name)
+				}, layout.H(28), layout.Middle()).Semantics(a11y.RoleButton, i18n.Text("agentTools.viewTerminalFor", "tool", tool.Name))
 				if bar.Focusable(input.CursorPointer).Clicked {
 					w.showAgentToolOperation(operation)
 				}
 			case queued != "":
-				ui.Text(c, "排队中").Size(12).Secondary().NoWrap()
+				ui.Text(c, i18n.Text("agentTools.queued")).Size(12).Secondary().NoWrap()
 			default:
-				ui.Tag(c, "终端").Color("outline").Size(ui.Small)
+				ui.Tag(c, terminalLabel).Color("outline").Size(ui.Small)
 				if view.remoteHost == "" && w.chatPickerCapable(tool.ID) {
-					ui.Tag(c, "聊天").Color("outline").Size(ui.Small)
+					ui.Tag(c, chatLabel).Color("outline").Size(ui.Small)
 				}
 			}
-		}, layout.W(82), layout.Shrink(0), layout.Gap(4), layout.Middle())
+		}, layout.W(badgeWidth), layout.Shrink(0), layout.Gap(badgeGap), layout.Middle())
 		ui.Row(c, func() {
 			switch {
 			case operation.pane != "":
-				if ui.Button(c, "停止").Small().Layout(layout.Fill()).Clicked() {
+				if ui.Button(c, i18n.Text("chat.stop")).Small().Layout(layout.Fill()).Clicked() {
 					w.interruptAgentTool(operation)
 				}
 			case queued != "":
-				if ui.Button(c, "取消排队").Small().Layout(layout.Fill()).Clicked() {
+				if ui.Button(c, i18n.Text("agentTools.cancelQueue")).Small().Layout(layout.Fill()).Clicked() {
 					view.queued = slices.DeleteFunc(view.queued, func(item queuedAgentTool) bool {
 						if item.plan.ID != queued {
 							return false
@@ -284,19 +296,19 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 				}
 			case teams:
 			case !installed:
-				if ui.Button(c, "安装").A11yLabel("安装 " + tool.Name).Small().Layout(layout.Fill()).Disabled(view.pending).Clicked() {
+				if ui.Button(c, i18n.Text("agentTools.install")).A11yLabel(i18n.Text("agentTools.installTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Disabled(view.pending).Clicked() {
 					w.previewAgentTool(item, "install")
 				}
 			case item.Update != "":
-				if ui.Button(c, "更新").A11yLabel("更新 " + tool.Name).Small().Layout(layout.Fill()).Primary().Disabled(view.pending).Clicked() {
+				if ui.Button(c, i18n.Text("agentTools.update")).A11yLabel(i18n.Text("agentTools.updateTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Primary().Disabled(view.pending).Clicked() {
 					w.previewAgentTool(item, "update")
 				}
 			case item.Status == "different":
-				if ui.Button(c, "查看路径").Small().Layout(layout.Fill()).Clicked() {
+				if ui.Button(c, i18n.Text("agentTools.viewPath")).Small().Layout(layout.Fill()).Clicked() {
 					view.finding, view.diagnose = item, true
 				}
 			default:
-				if ui.Button(c, "文档").A11yLabel(tool.Name + " 文档").Small().Layout(layout.Fill()).Clicked() {
+				if ui.Button(c, i18n.Text("agentTools.docs")).A11yLabel(i18n.Text("agentTools.toolDocs", "tool", tool.Name)).Small().Layout(layout.Fill()).Clicked() {
 					w.openAgentToolDocs(tool)
 				}
 			}
@@ -327,22 +339,22 @@ func agentToolPath(c *ui.Context, description, path string) {
 func (w *Window) agentToolRowMenu(c *ui.Context, item agent.Inventory, installed, teams bool) {
 	view := &w.agentTools
 	items := []ui.MenuItem{
-		{Key: "path", Label: "PATH 诊断", Icon: lucide.Terminal},
-		{Key: "docs", Label: "打开文档", Icon: lucide.ExternalLink},
+		{Key: "path", Label: i18n.Text("agentTools.pathDiagnostic"), Icon: lucide.Terminal},
+		{Key: "docs", Label: i18n.Text("agentTools.openDocs"), Icon: lucide.ExternalLink},
 	}
 	if teams {
-		items = append(items, ui.MenuItem{Key: "manage", Label: "管理 Claude"})
+		items = append(items, ui.MenuItem{Key: "manage", Label: i18n.Text("agentTools.manageClaude")})
 	}
 	if installed {
-		items = append(items, ui.MenuItem{Key: "default", Label: "设为默认", Icon: lucide.Check})
+		items = append(items, ui.MenuItem{Key: "default", Label: i18n.Text("agentTools.setDefault"), Icon: lucide.Check})
 		if !teams {
-			items = append(items, ui.MenuItem{Key: "update", Label: "预览更新命令"}, ui.MenuItem{Key: "remove", Label: "卸载…", Danger: true})
+			items = append(items, ui.MenuItem{Key: "update", Label: i18n.Text("agentTools.previewUpdate")}, ui.MenuItem{Key: "remove", Label: i18n.Text("agentTools.uninstallMenu"), Danger: true})
 		}
 	} else if !teams {
-		items = append(items, ui.MenuItem{Key: "copy", Label: "复制安装命令", Icon: lucide.Copy})
+		items = append(items, ui.MenuItem{Key: "copy", Label: i18n.Text("agentTools.copyInstall"), Icon: lucide.Copy})
 	}
 	switch dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Disabled(view.pending), func() {
-		ui.IconButton(c, lucide.Ellipsis, item.Tool.Name+" 操作").Size(26, 15)
+		ui.IconButton(c, lucide.Ellipsis, i18n.Text("agentTools.toolActions", "tool", item.Tool.Name)).Size(26, 15)
 	}).Clicked() {
 	case "manage":
 		view.query, view.filter = "Claude", "all"
@@ -358,7 +370,7 @@ func (w *Window) agentToolRowMenu(c *ui.Context, item agent.Inventory, installed
 		windows := view.remoteHost == "" && runtime.GOOS == "windows"
 		w.requestAgentToolPlan(item, "install", func(plan agent.ToolPlan) {
 			w.manager.app.Post(func() {
-				view.status = "已复制安装命令"
+				view.status = i18n.Text("agentTools.copiedInstall")
 				if err := clipboard.WriteText(w.manager.app, agentToolShellCommand(plan, windows)); err != nil {
 					view.status = err.Error()
 				}
@@ -367,7 +379,7 @@ func (w *Window) agentToolRowMenu(c *ui.Context, item agent.Inventory, installed
 		})
 	case "default":
 		w.agentToolsCall(ipc.Control{Op: "agentDefault", AgentName: item.Tool.ID, SessionID: view.remoteSession, TabID: view.remoteTab}, func(ipc.Result) {
-			view.status = item.Tool.Name + " 已设为默认"
+			view.status = i18n.Text("agentTools.toolSetDefault", "tool", item.Tool.Name)
 		})
 	}
 }
@@ -425,16 +437,16 @@ func (w *Window) interruptAgentTool(operation agentToolOperation) {
 func agentSessionSupportLabel(id agent.ID, remote bool) string {
 	support := agent.SessionSupportFor(id)
 	if remote {
-		return "终端提醒与屏幕推测"
+		return i18n.Text("agentTools.remoteSupport")
 	}
 	if support.Resume == agent.Unsupported {
-		return "不支持续接或分叉 · 终端提醒"
+		return i18n.Text("agentTools.noSessionSupport")
 	}
 	if support.Resume == agent.Unverified {
-		return "续接与分叉待验证 · 终端提醒"
+		return i18n.Text("agentTools.unverifiedSessionSupport")
 	}
 	if support.Fork != agent.Supported {
-		return "可续接 · 分叉待验证"
+		return i18n.Text("agentTools.resumeSupport")
 	}
-	return "可续接 · 可分叉"
+	return i18n.Text("agentTools.resumeAndFork")
 }

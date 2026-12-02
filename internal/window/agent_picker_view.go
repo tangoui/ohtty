@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/shell"
 	"github.com/tangoui/tango/ui"
@@ -24,8 +25,10 @@ import (
 )
 
 const (
-	pickerRowHeight     = 36
-	pickerInstallHeight = 102
+	pickerRowHeight      = 36
+	pickerInstallHeight  = 102
+	pickerInstalledGroup = "picker.group.installed"
+	pickerOtherGroup     = "picker.group.other"
 )
 
 type agentPickerRow struct {
@@ -40,30 +43,30 @@ func (p *agentPicker) rows(shellName string, hosts []model.SSHHost, ssh, remoteT
 	query := strings.ToLower(strings.TrimSpace(p.query))
 	if p.chooseSSHHost {
 		rows := pickerSSHHostRows(hosts, query, remoteTools)
-		return append(rows, agentPickerRow{key: "ssh-back", label: "返回新建标签页", icon: lucide.ArrowLeft})
+		return append(rows, agentPickerRow{key: "ssh-back", label: i18n.Text("picker.backToNewTab"), icon: lucide.ArrowLeft})
 	}
 	other := []agentPickerRow{
-		{key: "files", group: "其他", label: "文件", detail: "打开当前目录", icon: lucide.Folder},
-		{key: "git", group: "其他", label: "Git", detail: "打开当前仓库", icon: lucide.GitBranch},
-		{key: "custom", group: "其他", label: "自定义命令…", detail: "在当前目录运行", icon: lucide.Terminal},
+		{key: "files", group: pickerOtherGroup, label: i18n.Text("picker.files"), detail: i18n.Text("picker.openCurrentFolder"), icon: lucide.Folder},
+		{key: "git", group: pickerOtherGroup, label: "Git", detail: i18n.Text("picker.openCurrentRepo"), icon: lucide.GitBranch},
+		{key: "custom", group: pickerOtherGroup, label: i18n.Text("picker.customCommand"), detail: i18n.Text("picker.runInCurrentFolder"), icon: lucide.Terminal},
 	}
 	if p.scope.Host != "local" {
 		other = other[2:]
 		if remoteTools {
 			other = append([]agentPickerRow{
-				{key: "remote-files", group: "其他", label: "远程文件", detail: "浏览当前 SSH 目录", icon: lucide.Folder},
-				{key: "remote-git", group: "其他", label: "远程 Git", detail: "查看当前 SSH 仓库", icon: lucide.GitBranch},
+				{key: "remote-files", group: pickerOtherGroup, label: i18n.Text("picker.remoteFiles"), detail: i18n.Text("picker.browseSSHFolder"), icon: lucide.Folder},
+				{key: "remote-git", group: pickerOtherGroup, label: i18n.Text("picker.remoteGit"), detail: i18n.Text("picker.openSSHRepo"), icon: lucide.GitBranch},
 			}, other...)
 		}
 	}
 	if ssh {
-		label, detail := "SSH 主机…", "连接已保存的主机"
+		label, detail := i18n.Text("picker.sshHosts"), i18n.Text("picker.connectSavedHost")
 		if remoteTools && slices.ContainsFunc(hosts, func(host model.SSHHost) bool { return !host.HasSSH() && host.TransferConfig().Enabled }) {
-			label, detail = "SSH / FTP 主机…", "连接主机或打开远程文件"
+			label, detail = i18n.Text("picker.sshFTPHosts"), i18n.Text("picker.connectHostOrBrowse")
 		}
-		other = append(other, agentPickerRow{key: "ssh-hosts", group: "其他", label: label, detail: detail, icon: lucide.Server})
+		other = append(other, agentPickerRow{key: "ssh-hosts", group: pickerOtherGroup, label: label, detail: detail, icon: lucide.Server})
 	}
-	shellRow := agentPickerRow{key: "shell", group: "Shell", label: shellName, detail: "默认 Shell", icon: lucide.Terminal}
+	shellRow := agentPickerRow{key: "shell", group: "picker.group.shell", label: shellName, detail: i18n.Text("picker.defaultShell"), icon: lucide.Terminal}
 	toRow := func(item agent.Inventory) agentPickerRow {
 		return agentPickerRow{key: string(item.Tool.ID), label: item.Tool.Name,
 			detail: item.Selected().Version, item: item, missing: item.Selected().Path == ""}
@@ -111,13 +114,13 @@ func (p *agentPicker) rows(shellName string, hosts []model.SSHHost, ssh, remoteT
 		row := toRow(item)
 		switch {
 		case row.missing:
-			row.group = "未安装"
+			row.group = "picker.group.uninstalled"
 			missing = append(missing, row)
 		case item.Tool.ID == p.recent.AgentID:
-			row.group, row.recent = "上次使用", true
+			row.group, row.recent = "picker.group.recent", true
 			recent = append(recent, row)
 		default:
-			row.group = "已安装的 Agent"
+			row.group = pickerInstalledGroup
 			installed = append(installed, row)
 		}
 	}
@@ -127,7 +130,7 @@ func (p *agentPicker) rows(shellName string, hosts []model.SSHHost, ssh, remoteT
 		if p.showMissing {
 			rows = append(rows, missing...)
 		} else {
-			rows = append(rows, agentPickerRow{key: "uninstalled", label: fmt.Sprintf("未安装 %d 个", len(missing)), icon: lucide.Plus})
+			rows = append(rows, agentPickerRow{key: "uninstalled", label: i18n.Count("picker.uninstalledCount", len(missing)), icon: lucide.Plus})
 		}
 	}
 	if !p.scope.NewSession {
@@ -154,12 +157,12 @@ func (w *Window) renderAgentPicker(c *ui.Context) {
 	if !p.open {
 		return
 	}
-	title := "新建标签页"
+	title := i18n.Text("picker.newTab")
 	if p.scope.NewSession {
-		title = "新建会话"
+		title = i18n.Text("picker.newSession")
 	}
 	if p.chooseSSHHost {
-		title = "选择 SSH 主机"
+		title = i18n.Text("picker.chooseSSHHost")
 	}
 	localTheme := *c.Theme
 	localTheme.Components.Modal.Padding = 0
@@ -183,9 +186,9 @@ func (w *Window) renderAgentPicker(c *ui.Context) {
 func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	var field *ui.InputW
 	ui.Row(c, func() {
-		label, placeholder := "搜索 AI 工具", "搜索 Shell、Agent、主机或命令"
+		label, placeholder := i18n.Text("picker.searchTools"), i18n.Text("picker.searchToolsPlaceholder")
 		if p.chooseSSHHost {
-			label, placeholder = "搜索 SSH 主机", "搜索已保存的主机"
+			label, placeholder = i18n.Text("picker.searchSSHHosts"), i18n.Text("picker.searchSavedHosts")
 		}
 		field = ui.Input(c, &p.query).A11yLabel(label).Placeholder(placeholder).
 			Prefix(lucide.Search).Borderless().Layout(layout.H(40), layout.Grow(1), layout.MinW(0))
@@ -202,7 +205,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	if p.scope.NewSession {
 		ui.Row(c, func() {
 			ui.Icon(c, lucide.Folder).Size(14).Color(c.Theme.TextSecondary)
-			ui.Input(c, &p.scope.Directory).A11yLabel("工作目录").Borderless().Layout(layout.H(32), layout.Grow(1), layout.MinW(0))
+			ui.Input(c, &p.scope.Directory).A11yLabel(i18n.Text("picker.workingDirectory")).Borderless().Layout(layout.H(32), layout.Grow(1), layout.MinW(0))
 		}, layout.H(34), layout.Middle(), layout.PadVH(0, 14), layout.Gap(7))
 		pickerDivider(c)
 	}
@@ -263,7 +266,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	}
 	cold := !p.chooseSSHHost && p.loading && len(p.items) == 0
 	inventoryFailed := !p.chooseSSHHost && p.inventoryError != ""
-	inventoryAt := slices.IndexFunc(rows, func(row agentPickerRow) bool { return row.group == "已安装的 Agent" })
+	inventoryAt := slices.IndexFunc(rows, func(row agentPickerRow) bool { return row.group == pickerInstalledGroup })
 	if (cold || inventoryFailed) && inventoryAt < 0 {
 		if p.query == "" {
 			inventoryAt = min(1, len(rows))
@@ -289,7 +292,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	var listY, revealY float64
 	installedCount := 0
 	for _, row := range rows {
-		if row.group == "已安装的 Agent" {
+		if row.group == pickerInstalledGroup {
 			installedCount++
 		}
 	}
@@ -297,8 +300,11 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 		ui.Column(c, func() {
 			if p.problem != "" {
 				ui.Row(c, func() {
-					ui.Text(c, p.problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-					if ui.Button(c, "重新检测").Small().Text().Clicked() {
+					problem := chatProblemText(p.problem)
+					ui.Tooltip(c, problem, func() {
+						ui.Text(c, problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+					})
+					if ui.Button(c, i18n.Text("picker.checkAgain")).Small().Text().Clicked() {
 						w.requestAgentPickerInventory(true)
 					}
 				}, layout.H(30), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
@@ -308,13 +314,13 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 			for i, row := range rows {
 				if i == inventoryAt {
 					listY += w.drawPickerInventoryStatus(c, p, installedCount, cold)
-					if row.group == "已安装的 Agent" {
+					if row.group == pickerInstalledGroup {
 						group = row.group
 					}
 				}
 				if row.group != "" && row.group != group {
 					ui.Row(c, func() {
-						ui.Text(c, row.group).Size(11.5).Weight(text.Semibold).Secondary()
+						ui.Text(c, i18n.Text(row.group)).Size(11.5).Weight(text.Semibold).Secondary()
 					}, layout.H(22), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
 					listY += 22
 				}
@@ -348,7 +354,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 				w.drawPickerInventoryStatus(c, p, installedCount, cold)
 			}
 			if len(rows) == 0 && !p.loading && p.inventoryError == "" {
-				ui.Text(c, "没有匹配的工具或命令").Size(12).Secondary().Layout(layout.PadVH(6, 10))
+				ui.Text(c, i18n.Text("picker.noMatches")).Size(12).Secondary().Layout(layout.PadVH(6, 10))
 			}
 		}, layout.Pad(6), layout.MinW(0))
 	}, layout.H(height))
@@ -363,38 +369,38 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 		rowsBox.Reveal(revealY, revealHeight)
 	}
 	if chat && p.choice.Surface == "chat" && agent.ChatNeedsTrust(p.choice.AgentID) {
-		ui.Row(c, func() { ui.Checkbox(c, "确认允许此 Agent 在工作目录运行", &p.trusted) }, layout.H(34), layout.Middle(), layout.PadVH(0, 14))
+		ui.Row(c, func() { ui.Checkbox(c, i18n.Text("picker.trustDirectory"), &p.trusted) }, layout.H(34), layout.Middle(), layout.PadVH(0, 14))
 	}
 	pickerDivider(c)
 	ui.Row(c, func() {
-		pickerKey(c, "↑↓", "选择")
-		enterLabel := "打开"
+		pickerKey(c, "↑↓", i18n.Text("picker.select"))
+		enterLabel := i18n.Text("picker.open")
 		if selected.missing {
-			enterLabel = "安装"
+			enterLabel = i18n.Text("picker.install")
 		}
 		pickerKey(c, "⏎", enterLabel)
 		if chat {
-			pickerKey(c, "⌘⏎", "换一种方式打开")
+			pickerKey(c, "⌘⏎", i18n.Text("picker.openOtherView"))
 		}
 		ui.Row(c, func() {}, layout.Grow(1))
 		if chat {
-			ui.Segmented(c, &p.choice.Surface, []ui.Option{{Value: "terminal", Label: "终端"}, {Value: "chat", Label: "聊天"}}).Size(ui.Small).Changed()
+			ui.Segmented(c, &p.choice.Surface, []ui.Option{{Value: "terminal", Label: i18n.Text("chat.surfaceTerminal")}, {Value: "chat", Label: i18n.Text("chat.surfaceChat")}}).Size(ui.Small).Changed()
 		} else if selected.key == "shell" || selected.item.Tool.ID != "" {
-			ui.Text(c, "终端").Size(12).Secondary()
+			ui.Text(c, i18n.Text("chat.surfaceTerminal")).Size(12).Secondary()
 		}
 	}, layout.H(38), layout.Middle(), layout.Gap(10), layout.PadVH(0, 12)).Bg(c.Theme.ItemHoverBg)
 }
 
 func (w *Window) drawPickerInventoryStatus(c *ui.Context, p *agentPicker, count int, cold bool) float64 {
 	ui.Row(c, func() {
-		ui.Text(c, "已安装的 Agent").Size(11.5).Weight(text.Semibold).Secondary()
+		ui.Text(c, i18n.Text(pickerInstalledGroup)).Size(11.5).Weight(text.Semibold).Secondary()
 		if count > 0 {
 			ui.Text(c, fmt.Sprintf("· %d", count)).Size(11.5).Secondary()
 		}
 		if p.loading {
 			ui.Row(c, func() {}, layout.Grow(1))
 			ui.Spin(c).IndicatorSize(12).Wrap(nil)
-			ui.Text(c, "检测中").Size(11.5).Secondary()
+			ui.Text(c, i18n.Text("picker.checking")).Size(11.5).Secondary()
 		}
 	}, layout.H(22), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
 	switch {
@@ -412,16 +418,17 @@ func (w *Window) drawPickerInventoryStatus(c *ui.Context, p *agentPicker, count 
 				ui.Row(c, func() {}, layout.W(94), layout.H(10)).Bg(fill).Radius(4)
 				ui.Row(c, func() {}, layout.W(48), layout.H(10)).Bg(fill).Radius(4)
 			}, layout.H(pickerRowHeight), layout.Middle(), layout.Gap(10), layout.PadVH(0, 10)).
-				Semantics(a11y.RoleStatus, "Agent 检测占位")
+				Semantics(a11y.RoleStatus, i18n.Text("picker.checkingPlaceholder"))
 		}
 		return 22 + 3*pickerRowHeight
 	case p.inventoryError != "":
 		ui.Row(c, func() {
-			ui.Text(c, "检测失败").Size(12).Secondary()
-			ui.Tooltip(c, p.inventoryError, func() {
-				ui.Text(c, p.inventoryError).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+			ui.Text(c, i18n.Text("picker.checkFailed")).Size(12).Secondary()
+			problem := chatProblemText(p.inventoryError)
+			ui.Tooltip(c, problem, func() {
+				ui.Text(c, problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 			})
-			if ui.Button(c, "重试").Small().Text().Clicked() {
+			if ui.Button(c, i18n.Text("chat.retry")).Small().Text().Clicked() {
 				w.requestAgentPickerInventory(true)
 			}
 		}, layout.H(pickerRowHeight), layout.Middle(), layout.Gap(6), layout.PadVH(0, 10))
@@ -432,7 +439,7 @@ func (w *Window) drawPickerInventoryStatus(c *ui.Context, p *agentPicker, count 
 
 func (w *Window) pickerLocation(c *ui.Context, p *agentPicker) {
 	scope := p.scope
-	name := "本机"
+	name := i18n.Text("picker.local")
 	if h := w.state.SSHHost(scope.Host); h != nil {
 		name = h.Name
 	}
@@ -445,7 +452,7 @@ func (w *Window) pickerLocation(c *ui.Context, p *agentPicker) {
 		label = name
 	}
 	targets := []pickerScope{{Session: scope.Session, Directory: w.defaultDirectory(), Host: "local", NewSession: scope.NewSession}}
-	options := []ui.MenuItem{{Key: "0", Label: "本机 · " + homePath(w.home, targets[0].Directory), Icon: lucide.House}}
+	options := []ui.MenuItem{{Key: "0", Label: i18n.Text("picker.localDirectory", "directory", homePath(w.home, targets[0].Directory)), Icon: lucide.House}}
 	if !scope.NewSession && w.remoteToolsAvailable() {
 		if session := w.state.Session(scope.Session); session != nil {
 			for _, tab := range session.Tabs {
@@ -493,7 +500,7 @@ func (w *Window) activatePickerRow(p *agentPicker, row agentPickerRow, alternate
 	case row.key == "ssh-hosts":
 		if len(w.state.SSHHosts) == 0 {
 			p.open = false
-			w.openSettingsSection("主机")
+			w.openSettingsSection(hostsSection)
 			w.beginSSHHost(model.SSHHost{})
 			return
 		}
@@ -533,7 +540,7 @@ func (w *Window) activatePickerRow(p *agentPicker, row agentPickerRow, alternate
 		}
 		if agent.ChatNeedsTrust(choice.AgentID) && choice.Surface == "chat" && !p.trusted {
 			p.choice.Surface = "chat"
-			p.problem = "请确认当前工作目录"
+			p.problem = localizedChatProblem("picker.confirmWorkingDirectory")
 			return
 		}
 		w.launchAgentChoice(p.scope, choice)
@@ -565,34 +572,34 @@ func (w *Window) drawPickerRow(c *ui.Context, row agentPickerRow, selected bool,
 		if host := w.state.SSHHost(row.sshHost); host != nil {
 			w.sshHostDot(c, host.ID)
 			if host.HasSSH() && w.remoteToolsAvailable() {
-				fileAction = ui.Button(c, "远程文件").Text().Small().Icon(lucide.FolderOpen).
-					A11yLabel("远程文件 " + host.Name).Clicked()
+				fileAction = ui.Button(c, i18n.Text("picker.remoteFiles")).Text().Small().Icon(lucide.FolderOpen).
+					A11yLabel(i18n.Text("picker.remoteFilesForHost", "host", host.Name)).Clicked()
 				if fileAction {
 					w.agentPicker.open = false
 					w.openSFTPHost(host.ID)
 				}
 			}
 			if host.Production {
-				ui.Tag(c, "生产").Color("destructive").Size(ui.Small)
+				ui.Tag(c, i18n.Text("picker.production")).Color("destructive").Size(ui.Small)
 			}
 		}
 		switch {
 		case row.missing:
-			ui.Tag(c, "未安装").Color("outline").Size(ui.Small)
+			ui.Tag(c, i18n.Text("picker.group.uninstalled")).Color("outline").Size(ui.Small)
 		case row.key == "uninstalled":
 			ui.Icon(c, lucide.ChevronRight).Size(14).Color(c.Theme.TextSecondary)
 		case row.recent && selected:
 			if surface == "chat" {
-				ui.Tag(c, "聊天").Color("outline").Size(ui.Small)
+				ui.Tag(c, i18n.Text("chat.surfaceChat")).Color("outline").Size(ui.Small)
 			} else {
-				ui.Tag(c, "终端").Color("outline").Size(ui.Small)
+				ui.Tag(c, i18n.Text("chat.surfaceTerminal")).Color("outline").Size(ui.Small)
 			}
 		case row.key == "shell":
-			ui.Text(c, "终端").Size(12).Secondary()
+			ui.Text(c, i18n.Text("chat.surfaceTerminal")).Size(12).Secondary()
 		case row.item.Tool.ID != "":
-			mode := "终端"
+			mode := i18n.Text("chat.surfaceTerminal")
 			if w.agentPicker.scope.Host == "local" && w.chatPickerCapable(row.item.Tool.ID) {
-				mode = "终端 · 聊天"
+				mode = i18n.Text("picker.terminalAndChat")
 			}
 			ui.Text(c, mode).Size(12).Secondary()
 		}
@@ -633,14 +640,14 @@ func pickerIcon(c *ui.Context, row agentPickerRow) {
 
 func (w *Window) drawPickerInstall(c *ui.Context, p *agentPicker, row agentPickerRow) {
 	preview := w.pickerInstallPreview(p, row.item.Tool.ID)
-	message := "正在检查可用的安装命令…"
+	message := i18n.Text("picker.checkingInstallCommands")
 	if preview.problem != "" {
-		message = preview.problem
+		message = chatProblemText(preview.problem)
 	} else if preview.plan != nil {
 		message = preview.plan.CommandLabel()
 	}
 	ui.Column(c, func() {
-		ui.Text(c, "未检测到 "+row.item.Tool.Program+"。安装会在新终端标签页执行，成功后回到这里。").
+		ui.Text(c, i18n.Text("picker.installExplanation", "program", row.item.Tool.Program)).
 			Size(12).Secondary()
 		if preview.plan == nil {
 			ui.Text(c, message).Size(12).Secondary().NoWrap().Ellipsis()
@@ -650,10 +657,10 @@ func (w *Window) drawPickerInstall(c *ui.Context, p *agentPicker, row agentPicke
 			})
 		}
 		ui.Row(c, func() {
-			if ui.Button(c, "⏎ 安装").Small().Primary().Disabled(preview.plan == nil || w.agentTools.pending).Clicked() {
+			if ui.Button(c, i18n.Text("picker.installShortcut")).Small().Primary().Disabled(preview.plan == nil || w.agentTools.pending).Clicked() {
 				w.installToolFromPicker(p, row.item.Tool.ID)
 			}
-			if ui.Button(c, "打开文档").Small().Clicked() && w.manager != nil {
+			if ui.Button(c, i18n.Text("picker.openDocs")).Small().Clicked() && w.manager != nil {
 				w.manager.app.Post(func() {
 					if err := shell.OpenURL(w.manager.app, row.item.Tool.Docs); err != nil {
 						p.problem = err.Error()
@@ -661,7 +668,7 @@ func (w *Window) drawPickerInstall(c *ui.Context, p *agentPicker, row agentPicke
 					}
 				})
 			}
-			if ui.Button(c, "重新检测").Small().Text().Disabled(p.loading).Clicked() {
+			if ui.Button(c, i18n.Text("picker.checkAgain")).Small().Text().Disabled(p.loading).Clicked() {
 				w.requestAgentPickerInventory(true)
 			}
 		}, layout.Gap(6))

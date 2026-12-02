@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/dialog"
@@ -30,6 +32,10 @@ type chatView struct {
 	rows                                   []agent.ChatEvent
 	host                                   *ipc.ChatHostSnapshot
 	loading, sending                       bool
+	historyReady                           bool
+	historyClient                          *client.Client
+	historyOwner                           model.ConversationOwner
+	historyMisses                          int
 	next                                   time.Time
 	answers                                map[string]*string
 	answerChoices                          map[string]*[]string
@@ -48,6 +54,21 @@ type chatView struct {
 	retryTerminal                          bool
 }
 
+// Keep message keys until render time. Raw diagnostics from the daemon and
+// underlying tools are already text and may be shown as received.
+const chatProblemKeyPrefix = "\x00"
+
+func localizedChatProblem(key string) string {
+	return chatProblemKeyPrefix + key
+}
+
+func chatProblemText(problem string) string {
+	if key, ok := strings.CutPrefix(problem, chatProblemKeyPrefix); ok {
+		return i18n.Text(key)
+	}
+	return problem
+}
+
 func (w *Window) chatView(id string) *chatView {
 	if w.chats == nil {
 		w.chats = make(map[string]*chatView)
@@ -59,7 +80,15 @@ func (w *Window) chatView(id string) *chatView {
 }
 
 func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
-	if w.client == nil || view.loading || time.Now().Before(view.next) {
+	if w.client == nil || view.loading {
+		return
+	}
+	if view.historyClient != w.client || view.historyOwner != conversation.Owner {
+		view.historyClient, view.historyOwner = w.client, conversation.Owner
+		view.historyMisses = 0
+		view.next = time.Time{}
+	}
+	if view.historyMisses >= maxChatHistoryMisses || time.Now().Before(view.next) {
 		return
 	}
 	view.loading = true
@@ -74,25 +103,44 @@ func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
 			if remote != w.client || w.state.Conversations[conversation.ID].Owner != conversation.Owner {
 				return
 			}
+			view.historyReady = true
 			if err != nil {
 				view.problem = err.Error()
 			} else if result.Chat != nil && result.Chat.Conversation.Owner == conversation.Owner {
 				view.restoreChatDraft(result.Chat.Conversation)
 				view.merge(result.Chat.Events)
-				view.host = result.ChatHost
+				if result.ChatHost != nil {
+					view.host = result.ChatHost
+					view.historyMisses = 0
+				}
 				if result.Chat.More {
 					view.next = time.Time{}
 					return
 				}
-				if view.host == nil && view.draft == "" && len(view.pendingDrafts) == 1 {
-					for _, draft := range view.pendingDrafts {
-						view.draft = draft
-					}
+			}
+			if result.ChatHost == nil {
+				view.historyMisses++
+				// Keep the controls in place if a live host misses one snapshot.
+				if view.historyMisses >= 2 {
+					view.host = nil
 				}
 			}
-			view.next = time.Now().Add(450 * time.Millisecond)
-			time.AfterFunc(480*time.Millisecond, func() {
-				w.post(func() {
+			if view.host == nil && view.draft == "" && len(view.pendingDrafts) == 1 {
+				for _, draft := range view.pendingDrafts {
+					view.draft = draft
+				}
+			}
+			if view.historyMisses >= maxChatHistoryMisses {
+				return
+			}
+			delay := chatHistoryDelay(view.historyMisses)
+			view.next = time.Now().Add(delay)
+			next := view.next
+			time.AfterFunc(delay, func() {
+				w.manager.app.Post(func() {
+					if w.ctx.Err() != nil || w.client != remote || view.next != next {
+						return
+					}
 					session := w.state.Session(w.view.session)
 					if tab := w.currentTab(session); tab != nil && chatVisibleInTab(tab, conversation.ID) {
 						w.invalidate()
@@ -102,6 +150,14 @@ func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
 		})
 	}()
 }
+
+// Allow an ACP handshake to finish before giving up on a missing host.
+const maxChatHistoryMisses = 8
+
+func chatHistoryDelay(misses int) time.Duration {
+	return min(450*time.Millisecond<<misses, 8*time.Second)
+}
+
 func chatVisibleInTab(tab *model.Tab, id string) bool {
 	if tab.ConversationID == id {
 		return true
@@ -135,6 +191,7 @@ func (w *Window) operateChat(view *chatView, conversation model.Conversation, op
 		w.post(func() {
 			view.sending = false
 			view.next = time.Time{}
+			view.historyMisses = 0
 			if w.client != remote {
 				return
 			}
@@ -145,6 +202,9 @@ func (w *Window) operateChat(view *chatView, conversation model.Conversation, op
 			}
 			if result.State != nil {
 				w.update(*result.State)
+			}
+			if operation == "chatWake" && result.ChatHost != nil {
+				view.host = result.ChatHost
 			}
 			if done != nil {
 				done(result)
@@ -183,7 +243,7 @@ func (w *Window) pickChatImage(view *chatView) {
 		return
 	}
 	w.manager.app.Post(func() {
-		paths, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: "添加图片"})
+		paths, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: i18n.Text("chat.addImage")})
 		if err == nil && len(paths) > 0 && filepath.IsAbs(paths[0]) {
 			view.images = append(view.images, paths[0])
 			w.invalidate()
@@ -196,13 +256,13 @@ func (w *Window) pickChatReference(conversation model.Conversation, view *chatVi
 		return
 	}
 	w.manager.app.Post(func() {
-		paths, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: "引用工作区文件", Directory: conversation.CWD})
+		paths, err := dialog.Open(w.manager.app, dialog.FileOptions{Parent: w.surface, Title: i18n.Text("chat.quoteWorkspaceFile"), Directory: conversation.CWD})
 		if err != nil || len(paths) == 0 {
 			return
 		}
 		relative, err := filepath.Rel(conversation.CWD, paths[0])
 		if err != nil || !filepath.IsLocal(relative) {
-			view.problem = "请选择当前工作目录中的文件"
+			view.problem = localizedChatProblem("chat.pickWorkspaceFile")
 			w.invalidate()
 			return
 		}
@@ -215,7 +275,7 @@ func (w *Window) pickChatReference(conversation model.Conversation, view *chatVi
 		defer root.Close()
 		info, err := root.Stat(relative)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 16<<10 {
-			view.problem = "请选择不超过 16 KiB 的普通文本文件"
+			view.problem = localizedChatProblem("chat.pickSmallTextFile")
 			w.invalidate()
 			return
 		}
@@ -228,7 +288,7 @@ func (w *Window) pickChatReference(conversation model.Conversation, view *chatVi
 		defer file.Close()
 		data, err := io.ReadAll(io.LimitReader(file, 16<<10+1))
 		if err != nil || len(data) > 16<<10 || strings.ContainsRune(string(data), 0) {
-			view.problem = "无法读取文本文件"
+			view.problem = localizedChatProblem("chat.readFileFailed")
 			w.invalidate()
 			return
 		}
@@ -244,7 +304,7 @@ func (w *Window) renderChatRequest(c *ui.Context, view *chatView, conversation m
 	ui.Column(c, func() {
 		if event.Kind == "approval" {
 			provider, _ := agent.Lookup(conversation.Key.AgentID)
-			ui.Text(c, provider.Name+" 请求批准").Weight(text.Semibold)
+			ui.Text(c, i18n.Text("chat.approvalRequest", "agent", provider.Name)).Weight(text.Semibold)
 			ui.RichText(c, ui.Span{Text: event.Text, Mono: true}).Size(12).Pre().Layout(layout.PadVH(5, 8))
 		} else {
 			ui.Text(c, event.Text).Weight(text.Semibold)
@@ -261,7 +321,7 @@ func (w *Window) renderChatRequest(c *ui.Context, view *chatView, conversation m
 					options := ui.Opts(question.Options...)
 					switch {
 					case len(options) == 0:
-						ui.Input(c, view.answers[key]).A11yLabel("回答 " + question.Text).Placeholder("输入答案")
+						ui.Input(c, view.answers[key]).A11yLabel(i18n.Text("chat.answerLabel", "question", question.Text)).Placeholder(i18n.Text("chat.answerPlaceholder"))
 					case question.Multiple:
 						ui.CheckboxGroup(c, view.answerChoices[key], options).A11yLabel(question.Text)
 					default:
@@ -269,7 +329,7 @@ func (w *Window) renderChatRequest(c *ui.Context, view *chatView, conversation m
 					}
 				})
 			}
-			if ui.Button(c, "提交回答").Small().Disabled(view.sending).Clicked() {
+			if ui.Button(c, i18n.Text("chat.submitAnswers")).Small().Disabled(view.sending).Clicked() {
 				answers := make(map[string][]string)
 				for _, question := range event.Questions {
 					value := *view.answers[event.Request+":"+question.ID]
@@ -285,7 +345,7 @@ func (w *Window) renderChatRequest(c *ui.Context, view *chatView, conversation m
 		}
 		ui.Row(c, func() {
 			for _, choice := range event.Choices {
-				label := map[string]string{"allow": "批准", "deny": "拒绝", "accept": "批准", "decline": "拒绝", "acceptForSession": "本次会话都批准", "cancel": "取消"}[choice]
+				label := map[string]string{"allow": i18n.Text("chat.approve"), "deny": i18n.Text("chat.deny"), "accept": i18n.Text("chat.approve"), "decline": i18n.Text("chat.deny"), "acceptForSession": i18n.Text("chat.approveForSession"), "cancel": i18n.Text("chat.cancel")}[choice]
 				if label == "" {
 					label = fmt.Sprint(choice)
 				}

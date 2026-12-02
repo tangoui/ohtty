@@ -3,11 +3,13 @@ package agent
 import (
 	"errors"
 	"fmt"
-	"github.com/tangoui/ohtty/internal/envscrub"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type ToolDataPath struct {
@@ -18,14 +20,14 @@ func toolDataNames(id ID) (string, []struct{ key, name, label string }) {
 	switch id {
 	case "codex":
 		return ".codex", []struct{ key, name, label string }{
-			{"config", "config.toml", "工具配置"},
-			{"sessions", "sessions", "对话历史"},
-			{"archive", "archived_sessions", "归档历史"},
+			{"config", "config.toml", "backend.toolDataConfig"},
+			{"sessions", "sessions", "backend.toolDataSessions"},
+			{"archive", "archived_sessions", "backend.toolDataArchive"},
 		}
 	case "claude":
 		return ".claude", []struct{ key, name, label string }{
-			{"config", "settings.json", "工具配置"},
-			{"history", "history.jsonl", "对话输入历史"},
+			{"config", "settings.json", "backend.toolDataConfig"},
+			{"history", "history.jsonl", "backend.toolDataHistory"},
 		}
 	default:
 		return "", nil
@@ -51,7 +53,7 @@ func ToolDataPaths(id ID, home string) []ToolDataPath {
 	for _, entry := range entries {
 		info, err := root.Lstat(entry.name)
 		if err == nil && (info.IsDir() || info.Mode().IsRegular()) {
-			result = append(result, ToolDataPath{Key: entry.key, Path: filepath.Join(base, entry.name), Label: entry.label})
+			result = append(result, ToolDataPath{Key: entry.key, Path: filepath.Join(base, entry.name), Label: i18n.T(i18n.Chinese, entry.label)})
 		}
 	}
 	return result

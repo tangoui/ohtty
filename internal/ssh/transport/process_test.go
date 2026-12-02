@@ -5,7 +5,27 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/tangoui/ohtty/internal/i18n"
+	"github.com/tangoui/ohtty/internal/model"
 )
+
+func TestSSHStatusRendersInRequestedLanguage(t *testing.T) {
+	var p Process
+	p.stage("connecting", i18n.NewError("backend.sshConnecting", "host", "测试主机"))
+	if got := p.Status().Message; got != "正在连接 测试主机" {
+		t.Fatalf("legacy status: %q", got)
+	}
+	if got := p.StatusFor(i18n.English).Message; got != "Connecting to 测试主机" {
+		t.Fatalf("English status: %q", got)
+	}
+	const vendorQuestion = "私钥口令"
+	p.stage("auth", nil)
+	p.status = model.SSHStatus{Stage: "auth", PromptID: 1, Questions: []string{vendorQuestion}}
+	if got := p.StatusFor(i18n.English).Questions[0]; got != vendorQuestion {
+		t.Fatalf("server question: %q", got)
+	}
+}
 
 func TestSSHKeyboardInteractiveTimeout(t *testing.T) {
 	var p Process

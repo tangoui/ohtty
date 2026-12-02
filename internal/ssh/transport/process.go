@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"golang.org/x/crypto/ssh"
 )
@@ -15,23 +16,25 @@ import (
 // Process adapts an authenticated remote shell to the terminal host's process interface.
 type Process struct {
 	*FileService
-	probe      bool
-	target     *ssh.Client
-	tools      *remoteTools
-	ctx        context.Context
-	cancel     context.CancelFunc
-	reader     *io.PipeReader
-	writer     *io.PipeWriter
-	done       chan struct{}
-	retry      chan bool
-	mu         sync.Mutex
-	status     model.SSHStatus
-	answer     chan []string
-	cols, rows int
-	session    *ssh.Session
-	input      io.WriteCloser
-	code       int
-	generation uint64
+	probe         bool
+	target        *ssh.Client
+	tools         *remoteTools
+	ctx           context.Context
+	cancel        context.CancelFunc
+	reader        *io.PipeReader
+	writer        *io.PipeWriter
+	done          chan struct{}
+	retry         chan bool
+	mu            sync.Mutex
+	status        model.SSHStatus
+	statusMessage error
+	questionKey   string
+	answer        chan []string
+	cols, rows    int
+	session       *ssh.Session
+	input         io.WriteCloser
+	code          int
+	generation    uint64
 }
 
 type Options struct {
@@ -91,27 +94,38 @@ func (p *Process) Resize(cols, rows, _, _ int) error {
 }
 
 func (p *Process) Status() model.SSHStatus {
+	return p.StatusFor(i18n.Chinese)
+}
+
+func (p *Process) StatusFor(language i18n.Language) model.SSHStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.status
+	status := p.status
+	if p.statusMessage != nil {
+		status.Message = i18n.ErrorText(language, p.statusMessage)
+	}
+	if p.questionKey != "" && status.PromptID != 0 {
+		status.Questions = []string{i18n.T(language, p.questionKey)}
+	}
+	return status
 }
 
 func (p *Process) SetAnswer(id uint64, values []string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.answer == nil || id != p.status.PromptID || len(values) != len(p.status.Questions) {
-		return errors.New("此认证请求已结束")
+		return i18n.NewError("backend.authRequestEnded")
 	}
 	for _, answer := range values {
 		if len(answer) > 8192 {
-			return errors.New("认证输入过长")
+			return i18n.NewError("backend.authInputTooLong")
 		}
 	}
 	select {
 	case p.answer <- values:
 		return nil
 	default:
-		return errors.New("此认证请求已提交")
+		return i18n.NewError("backend.authRequestSubmitted")
 	}
 }
 
@@ -122,27 +136,35 @@ func (p *Process) Retry(legacy bool) {
 	}
 }
 
-func (p *Process) stage(stage, message string) {
+func (p *Process) stage(stage string, message error) {
 	p.mu.Lock()
-	p.status = model.SSHStatus{Stage: stage, Message: message}
+	p.status = model.SSHStatus{Stage: stage}
+	p.statusMessage = message
+	p.questionKey = ""
 	p.mu.Unlock()
 }
 
 func (p *Process) prompt(ctx context.Context, stage, message string, questions []string) ([]string, error) {
+	return p.promptWithQuestionKey(ctx, stage, message, questions, "")
+}
+
+func (p *Process) promptWithQuestionKey(ctx context.Context, stage, message string, questions []string, questionKey string) ([]string, error) {
 	if p.probe {
-		return nil, errors.New("需要交互认证，请通过 SSH 终端完成")
+		return nil, i18n.NewError("backend.authRequiresTerminal")
 	}
 	if len(questions) == 0 {
 		return nil, nil
 	}
 	if len(questions) > 16 {
-		return nil, errors.New("认证提示数量超出限制")
+		return nil, i18n.NewError("backend.authTooManyPrompts")
 	}
 	p.mu.Lock()
 	p.generation++
 	answers := make(chan []string, 1)
 	p.answer = answers
 	p.status = model.SSHStatus{Stage: stage, Message: message, PromptID: p.generation, Questions: questions}
+	p.statusMessage = nil
+	p.questionKey = questionKey
 	p.mu.Unlock()
 	defer func() { p.mu.Lock(); p.answer = nil; p.status.PromptID = 0; p.status.Questions = nil; p.mu.Unlock() }()
 	select {
@@ -168,13 +190,13 @@ func (p *Process) run(options Options) {
 		cancel()
 		if err != nil {
 			if reconnect && errors.Is(err, errNetwork) && time.Now().Before(retryUntil) {
-				p.stage("reconnecting", "正在等待 SSH 主机重新上线")
+				p.stage("reconnecting", i18n.NewError("backend.sshWaitingOnline"))
 				if sleep(p.ctx, time.Second) {
 					continue
 				}
 				return
 			}
-			p.stage("failed", err.Error())
+			p.stage("failed", err)
 			select {
 			case <-p.ctx.Done():
 				return
@@ -202,7 +224,7 @@ func (p *Process) run(options Options) {
 			p.code = code
 			return
 		}
-		p.stage("reconnecting", "原 SSH 通道已关闭，正在重新连接")
+		p.stage("reconnecting", i18n.NewError("backend.sshReconnecting"))
 		if !sleep(p.ctx, time.Second) {
 			return
 		}

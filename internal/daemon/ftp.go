@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/ssh/credentials"
@@ -52,7 +53,7 @@ func (d *Daemon) ftpWorkspace(hostID string, preferred *terminal) (*ftpWorkspace
 		return workspace, err
 	}
 	if host.TransferConfig() != config {
-		return nil, errors.New("FTP 配置已改变，请重试")
+		return nil, i18n.NewError("backend.ftpConfigChangedRetry")
 	}
 	workspace = &ftpWorkspace{config: config, password: password}
 	var bastion *transport.Options
@@ -62,7 +63,7 @@ func (d *Daemon) ftpWorkspace(hostID string, preferred *terminal) (*ftpWorkspace
 			var chain []model.SSHHost
 			for current := host; current != nil; current = d.state.SSHHost(current.JumpID) {
 				if !current.HasSSH() || len(chain) == 8 {
-					return nil, errors.New("FTP 的 SSH 堡垒机链配置无效")
+					return nil, i18n.NewError("backend.ftpBastionChainInvalid")
 				}
 				chain = append(chain, *current)
 			}
@@ -111,11 +112,11 @@ func (d *Daemon) cachedFTPWorkspace(hostID string) (*ftpWorkspace, *model.SSHHos
 	}
 	host := d.state.SSHHost(hostID)
 	if host == nil {
-		return nil, nil, errors.New("主机不存在")
+		return nil, nil, i18n.NewError("backend.hostMissing")
 	}
 	config := host.TransferConfig()
 	if !config.Enabled || (config.Protocol != model.FTP && config.Protocol != model.FTPS) {
-		return nil, nil, errors.New("FTP 配置已改变")
+		return nil, nil, i18n.NewError("backend.ftpConfigChanged")
 	}
 	if existing := d.ftpFiles[hostID]; existing != nil {
 		term := existing.terminal
@@ -190,5 +191,9 @@ func (w *ftpWorkspace) invoke(ctx context.Context, req ipc.Control) (ipc.Result,
 	default:
 		return ipc.Result{}, ipc.ErrProtocol
 	}
-	return ipc.Result{Transfers: w.files.Transfers(), Inspect: &ipc.InspectionResult{SFTP: &ipc.SFTPStatus{Ready: true, Polished: true}}}, nil
+	language := req.Settings.Language
+	if language == i18n.System {
+		language = i18n.Chinese
+	}
+	return ipc.Result{Transfers: w.files.TransfersFor(language), Inspect: &ipc.InspectionResult{SFTP: &ipc.SFTPStatus{Ready: true, Polished: true}}}, nil
 }

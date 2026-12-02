@@ -37,11 +37,6 @@ func testChatInSplit(t *testing.T, root string, profile ipc.Profile, remote *cli
 		}
 		return result
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = remote.Call(ctx, ipc.Control{Op: "shutdownAll"}, nil)
-	})
 	hold := filepath.Join(root, "hold-terminal")
 	if err := os.WriteFile(hold, nil, 0600); err != nil {
 		t.Fatal(err)

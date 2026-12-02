@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 const (
@@ -165,5 +167,5 @@ func terminalTOTPParameter(value string, fallback, minimum, maximum int) (int, e
 }
 
 func invalidTerminalTOTPConfiguration() error {
-	return fmt.Errorf("无效的 TOTP 配置")
+	return i18n.NewError("backend.totpInvalid")
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type configValue struct {
@@ -46,7 +47,10 @@ func (o configOption) current() string {
 
 func (o configOption) choices() []agent.ComposerOption {
 	if o.Type == "boolean" && o.Category == "speed" {
-		return []agent.ComposerOption{{ID: "fast", Label: "快速"}, {ID: agent.StandardSpeed, Label: "标准"}}
+		return []agent.ComposerOption{
+			agent.LocalizedComposerOption("fast", "backend.composerFast", false),
+			agent.LocalizedComposerOption(agent.StandardSpeed, "backend.composerStandard", false),
+		}
 	}
 	var result []agent.ComposerOption
 	for _, group := range o.Options {
@@ -188,7 +192,7 @@ func (s *session) setComposerValue(ctx context.Context, category, selected, curr
 	s.mutex.Unlock()
 	if option.ID != "" {
 		if _, ok := agent.ComposerOptionByID(option.choices(), selected); !ok {
-			return fmt.Errorf("ACP 设置 %q 的值 %q 已不可用", option.ID, selected)
+			return i18n.NewError("backend.acpValueUnavailable", "setting", fmt.Sprintf("%q", option.ID), "value", fmt.Sprintf("%q", selected))
 		}
 		params := map[string]any{"sessionId": s.id, "configId": option.ID, "value": selected}
 		if option.Type == "boolean" {
@@ -202,7 +206,7 @@ func (s *session) setComposerValue(ctx context.Context, category, selected, curr
 		s.composer.ConfigOptions = updated.ConfigOptions
 		s.mutex.Unlock()
 		if updated.option(category).current() != selected {
-			return fmt.Errorf("ACP 未确认 %s 设置", category)
+			return i18n.NewError("backend.acpSettingUnconfirmed", "category", category)
 		}
 		return nil
 	}

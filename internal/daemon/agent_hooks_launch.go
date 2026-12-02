@@ -17,6 +17,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agenthook"
 	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
@@ -113,7 +114,7 @@ func (d *Daemon) codexHookControl(request ipc.Control) ipc.Result {
 		return d.saveCodexHookConsent("")
 	}
 	if runtime.GOOS == "windows" {
-		return fail(errors.New("当前平台使用 Codex 通知链"))
+		return fail(i18n.NewError("backend.codexHookUsesNotify"))
 	}
 	dir, err := sessionDirectory(request.Dir)
 	if err != nil {
@@ -143,7 +144,7 @@ func (d *Daemon) codexHookControl(request ipc.Control) ipc.Result {
 		return result
 	}
 	if request.Name != fingerprint {
-		return fail(errors.New("Codex 提醒钩子声明有变化，请重新预览"))
+		return fail(i18n.NewError("backend.codexHookChanged"))
 	}
 	return d.saveCodexHookConsent(fingerprint)
 }

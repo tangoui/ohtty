@@ -97,22 +97,7 @@ func isolatedAgentFixture(t *testing.T, root, binary, server string, provider ag
 	if err := service.Start(); err != nil {
 		t.Fatal(err)
 	}
-	stopped := make(chan struct{})
-	go func() { _ = service.Wait(); close(stopped) }()
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if control, err := client.Dial(ctx, profile); err == nil {
-			_ = control.Call(ctx, ipc.Control{Op: "shutdownAll"}, nil)
-			control.Close()
-		}
-		select {
-		case <-stopped:
-		case <-ctx.Done():
-			_ = service.Process.Kill()
-			<-stopped
-		}
-	})
+	reapFixtureDaemon(t, service, profile)
 	var remote *client.Client
 	waitT34(t, "isolated daemon", func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)

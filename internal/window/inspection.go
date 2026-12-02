@@ -7,10 +7,13 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	editortheme "github.com/tangoui/tango/ui/editor/theme"
+	"github.com/tangoui/tango/ui/icon"
+	"github.com/tangoui/tango/ui/layout"
 )
 
 const (
@@ -201,10 +204,10 @@ func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspe
 	go func() {
 		defer cancel()
 		reply := inspectionReply{}
-		conn, err := client.Dial(ctx, profile)
+		conn, err := client.DialWindow(ctx, profile)
 		if err == nil {
 			if conn.Welcome.Instance != remote.Welcome.Instance {
-				err = errors.New("后台服务已重启")
+				err = errors.New(i18n.Text("remote.serviceRestarted"))
 			} else {
 				var result ipc.Result
 				if req.Op == "discoverGit" {
@@ -244,8 +247,19 @@ func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspe
 	}()
 }
 
+// inspectionEmpty is an inline status line. It never shrinks below its text,
+// so it cannot collapse and paint over neighbouring headers or rows.
 func inspectionEmpty(c *ui.Context, label string) {
-	ui.Text(c, label).Secondary()
+	ui.Text(c, label).Secondary().Layout(layout.Shrink(0), layout.MinW(0), layout.PadVH(6, 12))
+}
+
+// inspectionPlaceholder fills the remaining space of a list or preview pane
+// with a centred icon and caption.
+func inspectionPlaceholder(c *ui.Context, glyph *icon.Icon, label string) {
+	ui.Column(c, func() {
+		ui.Icon(c, glyph).Size(28).Color(c.Theme.TextQuaternary)
+		ui.Text(c, label).Size(c.Theme.FontSizeSM).Secondary()
+	}, layout.Fill(), layout.MinH(0), layout.Center(), layout.Gap(8))
 }
 
 func inspectionEditorTheme(c *ui.Context) *editortheme.Theme {

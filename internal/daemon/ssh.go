@@ -3,13 +3,13 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/shellintegration"
@@ -39,21 +39,21 @@ func startRemoteProcess(profile ipc.Profile, spec hostConfig) *transport.Process
 
 func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string, restoring bool, palette *ipc.TerminalPalette, command ...string) (model.Pane, *terminal, error) {
 	if !d.hosted {
-		return model.Pane{}, nil, errors.New("SSH 需要独立终端宿主")
+		return model.Pane{}, nil, i18n.NewError("backend.sshNeedsHostProcess")
 	}
 	chain := []model.SSHHost{}
 	seen := map[string]bool{}
 	for id := hostID; id != ""; {
 		p := s.SSHHost(id)
 		if p == nil || !p.HasSSH() || seen[id] || len(chain) >= 8 {
-			return model.Pane{}, nil, errors.New("主机不存在或跳板链配置无效")
+			return model.Pane{}, nil, i18n.NewError("backend.sshHostChainInvalid")
 		}
 		seen[id] = true
 		chain = append(chain, *p)
 		id = p.JumpID
 	}
 	if len(chain) == 0 {
-		return model.Pane{}, nil, errors.New("请选择 SSH 主机")
+		return model.Pane{}, nil, i18n.NewError("backend.sshHostRequired")
 	}
 	target := chain[0]
 	if dir == "" {
@@ -79,13 +79,15 @@ func (d *Daemon) sshControl(r ipc.Control) ipc.Result {
 		d.mu.Lock()
 		term := d.terminals[r.PaneID]
 		pane := d.state.Session(r.SessionID).Pane(r.PaneID)
+		language := d.state.Settings.Language
 		d.mu.Unlock()
 		if term == nil || !term.ssh || pane == nil || term.host == nil {
-			return fail(errors.New("SSH 分屏未连接"))
+			return fail(i18n.NewError("backend.sshPaneDisconnected"))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		var reply ipc.Result
+		r.Settings.Language = i18n.Resolve(language)
 		if err := term.host.client.Call(ctx, r, &reply); err != nil {
 			return fail(err)
 		}
@@ -116,6 +118,7 @@ func (d *Daemon) sshControl(r ipc.Control) ipc.Result {
 		if err != nil {
 			return fail(err)
 		}
+		language := d.language()
 		hosts := make([]model.SSHHost, 0, len(profiles))
 		ids := make(map[string]string, len(profiles))
 		for _, p := range profiles {
@@ -129,7 +132,7 @@ func (d *Daemon) sshControl(r ipc.Control) ipc.Result {
 			if p.ProxyJump != "" {
 				host.JumpID = ids[p.ProxyJump]
 				if host.JumpID == "" {
-					warnings = append(warnings, "未能解析 "+p.Alias+" 的跳板别名 "+p.ProxyJump)
+					warnings = append(warnings, i18n.T(language, "backend.sshImportUnknownJump", "alias", p.Alias, "jump", p.ProxyJump))
 					continue
 				}
 			}
@@ -153,7 +156,7 @@ func (d *Daemon) testSSHHost(r ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	if !host.HasSSH() {
-		return fail(errors.New("该主机未配置 SSH"))
+		return fail(i18n.NewError("backend.hostHasNoSSH"))
 	}
 	d.mu.Lock()
 	state := d.state.Clone()
@@ -163,7 +166,7 @@ func (d *Daemon) testSSHHost(r ipc.Control) ipc.Result {
 	for id := host.JumpID; id != ""; {
 		jump := state.SSHHost(id)
 		if jump == nil || seen[id] || len(chain) >= 8 {
-			return fail(errors.New("跳板链无效"))
+			return fail(i18n.NewError("backend.jumpChainInvalid"))
 		}
 		seen[id] = true
 		chain = append(chain, *jump)
@@ -202,7 +205,7 @@ func (d *Daemon) saveSSHHost(next *model.State, r ipc.Control) error {
 	for i, entry := range next.SSHHosts {
 		if entry.ID == host.ID {
 			if entry.Host != host.Host || entry.Port != host.Port || entry.User != host.User || entry.Auth != host.Auth || entry.IdentityFile != host.IdentityFile {
-				return errors.New("变更连接身份时请新建主机配置")
+				return i18n.NewError("backend.hostIdentityChanged")
 			}
 			next.SSHHosts[i] = host
 			goto validated
@@ -216,20 +219,20 @@ validated:
 	seen := make(map[string]bool)
 	for current := next.SSHHost(host.ID); current != nil; current = next.SSHHost(current.JumpID) {
 		if seen[current.ID] || len(seen) >= 8 {
-			return errors.New("跳板链存在循环或过长")
+			return i18n.NewError("backend.jumpChainLoopOrLong")
 		}
 		seen[current.ID] = true
 	}
 	if (r.SSHSecret != "" || r.SSHTOTP != "" || r.FTPSecret != "") && !d.hosted {
-		return errors.New("凭据保存需要后台宿主")
+		return i18n.NewError("backend.credentialsNeedHostProcess")
 	}
 	if r.FTPSecret != "" {
 		config := host.TransferConfig()
 		if config.Protocol != model.FTP && config.Protocol != model.FTPS {
-			return errors.New("请选择 FTP 或显式 FTPS，再保存文件传输密码")
+			return i18n.NewError("backend.ftpPasswordNeedsProtocol")
 		}
 		if strings.ContainsAny(r.FTPSecret, "\x00\r\n") {
-			return errors.New("FTP 密码含有无效字符")
+			return i18n.NewError("backend.ftpPasswordInvalid")
 		}
 		if err := credentials.System(d.profile.Root).Save(config.CredentialID(host.ID), r.FTPSecret); err != nil {
 			return err

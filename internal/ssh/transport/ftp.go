@@ -3,8 +3,6 @@ package transport
 import (
 	"context"
 	"crypto/tls"
-	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jlaffaye/ftp"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
@@ -75,7 +74,7 @@ func (c ftpDialConn) RemoteAddr() net.Addr { return c.address }
 
 func openFTP(ctx context.Context, config model.FileTransferConfig, password string, dial fileDial, tlsConfig *tls.Config) (*ftpFiles, error) {
 	if strings.ContainsAny(config.User+password, "\r\n\x00") {
-		return nil, errors.New("FTP 登录凭据含有无效字符")
+		return nil, i18n.NewError("backend.ftpCredentialsInvalid")
 	}
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: ftpDialTimeout}).DialContext
@@ -133,12 +132,12 @@ func openFTP(ctx context.Context, config model.FileTransferConfig, password stri
 	server, err := ftp.Dial(net.JoinHostPort(config.Host, port), options...)
 	if err != nil {
 		files.Close()
-		return nil, fmt.Errorf("FTP 连接失败：%w", err)
+		return nil, i18n.WrapError(err, "backend.ftpConnectFailed", "error", err)
 	}
 	if err := server.Login(config.User, password); err != nil {
 		files.Close()
 		// Authentication replies may echo credentials.
-		return nil, errors.New("FTP 登录失败，请检查用户名和密码")
+		return nil, i18n.NewError("backend.ftpCheckCredentials")
 	}
 	files.server = server
 	files.metadata = func() (*ftpMetadata, error) {
@@ -210,7 +209,7 @@ func (c *ftpFiles) Close() error {
 
 func checkedFTPPath(name string) error {
 	if strings.ContainsAny(name, "\r\n\x00") {
-		return errors.New("FTP 路径含有无效字符")
+		return i18n.NewError("backend.ftpPathInvalid")
 	}
 	return nil
 }
@@ -229,7 +228,7 @@ func (c *ftpFiles) ResolveDir(name string) (string, error) {
 		return "", err
 	}
 	if !path.IsAbs(resolved) || checkedFTPPath(resolved) != nil {
-		return "", errors.New("FTP 服务器返回无效目录")
+		return "", i18n.NewError("backend.ftpDirectoryInvalid")
 	}
 	return path.Clean(resolved), nil
 }
@@ -240,7 +239,7 @@ func (c *ftpFiles) RealPath(name string) (string, error) {
 		return "", err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("FTP 无法解析符号链接")
+		return "", i18n.NewError("backend.ftpSymlinkUnresolved")
 	}
 	if info.IsDir() {
 		return c.ResolveDir(name)

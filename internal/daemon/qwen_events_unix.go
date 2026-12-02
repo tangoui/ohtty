@@ -37,6 +37,7 @@ func attachQwenEvents(profile ipc.Profile, pane string, config *hostConfig) func
 	}
 	pipe := os.NewFile(uintptr(fd), path)
 	config.Options.Args = append(config.Options.Args, "--json-file", path)
+	config.Options.Env = append(config.Options.Env, "OHTTY_QWEN_MANAGED_RESULT=1")
 	session, instance := config.Session, config.Instance
 	go func() {
 		scanner := bufio.NewScanner(pipe)

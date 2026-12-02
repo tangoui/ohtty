@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type Adapter struct{}
@@ -147,7 +148,7 @@ func openRun(ctx context.Context, request agent.StartRequest, process rpcTranspo
 		err = errors.New("Codex returned a different conversation ID")
 	}
 	if err == nil && shared && state.Thread.Status.Type == "active" {
-		err = errors.New("原对话还在运行，请等这一轮结束后再接管")
+		err = i18n.NewError("backend.codexOriginalBusy")
 	}
 	if err != nil {
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)

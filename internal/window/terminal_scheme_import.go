@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tailscale/hujson"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/ui/theme"
 	"howett.net/plist"
 )
@@ -37,7 +38,7 @@ func readTerminalSchemes(path string) ([]terminalScheme, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxTerminalSchemeBytes {
-		return nil, errors.New("请选择不超过 1 MiB 的普通主题文件")
+		return nil, errors.New(i18n.Text("scheme.pickSmallFile"))
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxTerminalSchemeBytes+1))
 	if err != nil {
@@ -48,7 +49,7 @@ func readTerminalSchemes(path string) ([]terminalScheme, error) {
 
 func parseTerminalSchemes(name string, data []byte) ([]terminalScheme, error) {
 	if len(data) > maxTerminalSchemeBytes {
-		return nil, errors.New("主题文件超过 1 MiB")
+		return nil, errors.New(i18n.Text("scheme.fileTooLarge"))
 	}
 	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
 	title := strings.TrimSuffix(name, filepath.Ext(name))
@@ -63,16 +64,16 @@ func parseTerminalSchemes(name string, data []byte) ([]terminalScheme, error) {
 		candidates, err = parseGhosttyScheme(title, data)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("无法读取主题：%w", err)
+		return nil, i18n.WrapError(err, "scheme.readError", "error", err)
 	}
 	if len(candidates) == 0 || len(candidates) > 256 {
-		return nil, errors.New("文件必须包含 1–256 套主题")
+		return nil, errors.New(i18n.Text("scheme.themeCount"))
 	}
 	schemes := make([]terminalScheme, 0, len(candidates))
 	for _, candidate := range candidates {
 		scheme, err := candidate.normalized()
 		if err != nil {
-			return nil, fmt.Errorf("%s：%w", candidate.name, err)
+			return nil, i18n.WrapError(err, "scheme.namedImportError", "name", candidate.name, "error", err)
 		}
 		schemes = append(schemes, scheme)
 	}
@@ -82,7 +83,7 @@ func parseTerminalSchemes(name string, data []byte) ([]terminalScheme, error) {
 func (candidate importedScheme) normalized() (terminalScheme, error) {
 	bg, foreground := candidate.background, candidate.foreground
 	if bg == "" || foreground == "" {
-		return terminalScheme{}, errors.New("主题缺少背景或文字颜色")
+		return terminalScheme{}, errors.New(i18n.Text("scheme.missingColors"))
 	}
 	background, err := importedHex(bg)
 	if err != nil {
@@ -93,9 +94,10 @@ func (candidate importedScheme) normalized() (terminalScheme, error) {
 	if dark {
 		result = builtinTerminalSchemes[1]
 	}
+	result.nameKey = ""
 	result.ID, result.Name, result.Dark = "custom-"+rand.Text(), strings.TrimSpace(candidate.name), dark
 	if result.Name == "" {
-		result.Name = "导入的配色"
+		result.Name = i18n.Text("scheme.importDefault")
 	}
 	name := []rune(result.Name)
 	result.Name = string(name[:min(len(name), 64)])
@@ -122,7 +124,7 @@ func importedHex(value string) (string, error) {
 	if color, ok := parseSchemeColor(value); ok {
 		return strings.ToLower(theme.HexString(color)), nil
 	}
-	return "", fmt.Errorf("无效 RGB 色值 %q", value)
+	return "", errors.New(i18n.Text("scheme.invalidRGB", "value", strconv.Quote(value)))
 }
 
 func darkSchemeBackground(bg theme.Color) bool {
@@ -158,10 +160,10 @@ func parseITermScheme(title string, data []byte) ([]importedScheme, error) {
 			case int64:
 				value = float64(n)
 			default:
-				return nil, fmt.Errorf("%s 缺少 %s", key, component)
+				return nil, errors.New(i18n.Text("scheme.missingComponent", "color", key, "component", component))
 			}
 			if math.IsNaN(value) || value < 0 || value > 1 {
-				return nil, fmt.Errorf("%s 的 %s 超出范围", key, component)
+				return nil, errors.New(i18n.Text("scheme.componentRange", "color", key, "component", component))
 			}
 			channels[i] = byte(math.Round(value * 255))
 		}
@@ -188,14 +190,14 @@ func parseGhosttyScheme(title string, data []byte) ([]importedScheme, error) {
 		key, value = strings.TrimSpace(key), strings.Trim(strings.TrimSpace(value), "\"'")
 		if target := fields[key]; target != nil {
 			if value == "" {
-				return nil, fmt.Errorf("%s 缺少色值", key)
+				return nil, errors.New(i18n.Text("scheme.missingColorValue", "key", key))
 			}
 			*target = value
 		} else if key == "palette" {
 			index, color, ok := strings.Cut(value, "=")
 			n, err := strconv.Atoi(strings.TrimSpace(index))
 			if !ok || err != nil || n < 0 || n > 255 || strings.TrimSpace(color) == "" {
-				return nil, errors.New("Ghostty palette 索引或色值无效")
+				return nil, errors.New(i18n.Text("scheme.invalidGhosttyPalette"))
 			}
 			if _, err := importedHex(color); err != nil {
 				return nil, err

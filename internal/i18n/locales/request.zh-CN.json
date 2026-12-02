@@ -1,0 +1,9 @@
+{
+  "request.hostNotFound": "主机不存在",
+  "request.invalidSSHImport": "SSH 导入项目数量无效",
+  "request.hostInUse": "主机仍被 SSH 标签或跳板链使用",
+  "request.sessionNotFound": "会话不存在",
+  "request.sshPaneClosed": "SSH 分屏已关闭",
+  "request.previewToolAgain": "请重新预览并确认工具操作",
+  "request.conversationHeld": "此对话已由另一处持有"
+}

@@ -89,6 +89,7 @@ type CodexHookDeclaration struct {
 }
 
 type Result struct {
+	UpdateProcess      *UpdateProcess         `json:",omitempty"`
 	CodexHooks         []CodexHookDeclaration `json:",omitempty"`
 	Permissions        *permissions.Snapshot  `json:",omitempty"`
 	CodexHookConsent   string                 `json:",omitempty"`
@@ -105,6 +106,7 @@ type Result struct {
 	TabID              string                 `json:",omitempty"`
 	State              *model.State           `json:",omitempty"`
 	Error              string                 `json:",omitempty"`
+	ErrorEnglish       string                 `json:",omitempty"`
 	Code               string                 `json:",omitempty"`
 	Attention          *model.Attention       `json:",omitempty"`
 	Inspect            *InspectionResult      `json:",omitempty"`
@@ -119,6 +121,11 @@ type Result struct {
 	ChatHandoffProblem string                 `json:",omitempty"`
 	ChatAuthRequired   bool                   `json:",omitempty"`
 	ChatCandidates     []ChatCandidate        `json:",omitempty"`
+}
+
+type UpdateProcess struct {
+	PID     int
+	Version string
 }
 
 type AgentInventoryStatus struct {

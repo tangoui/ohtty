@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify release inputs
+        run: |
+          version=$(jq -er .version tan.json)
+          test "v$version" = "$GITHUB_REF_NAME"
+          test -s "docs/releases/$version.md"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build and check the ad-hoc signature
+        run: |
+          tango_version=$(go list -m -f '{{.Version}}' github.com/tangoui/tango)
+          go install "github.com/tangoui/tango/cmd/tan@$tango_version"
+          "$(go env GOPATH)/bin/tan" build -platform darwin/universal -o build
+          app=build/darwin-universal/ohtty.app
+          codesign --verify --deep --strict "$app"
+          for file in "$app/Contents/MacOS/ohtty" \
+            "$app/Contents/Helpers/ohtty.app/Contents/MacOS/ohtty" \
+            "$app/Contents/Frameworks/libtango-app.dylib"; do
+            archs=" $(lipo -archs "$file") "
+            [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
+          done
+      - name: Package macOS
+        run: |
+          app=build/darwin-universal/ohtty.app
+          name="ohtty-$VERSION-macos-universal"
+          mkdir -p release "$RUNNER_TEMP/ohtty-dmg"
+          ditto -c -k --norsrc --keepParent "$app" "release/$name.zip"
+          ditto "$app" "$RUNNER_TEMP/ohtty-dmg/ohtty.app"
+          ln -s /Applications "$RUNNER_TEMP/ohtty-dmg/Applications"
+          hdiutil create -quiet -fs HFS+ -format UDZO -volname ohtty \
+            -srcfolder "$RUNNER_TEMP/ohtty-dmg" "release/$name.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    # Add future platform package jobs here and include their assets in the signed manifest.
+    needs: macos
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: release
+      - name: Sign latest.json
+        env:
+          TANGO_UPDATE_KEY: ${{ secrets.TANGO_UPDATE_KEY }}
+        run: |
+          version=$(jq -er .version tan.json)
+          archive="release/ohtty-$version-macos-universal.zip"
+          mkdir signed-app
+          ditto -x -k "$archive" signed-app
+          codesign --verify --deep --strict signed-app/ohtty.app
+          go run ./internal/update/releasecmd -version "$version" \
+            -zip "$archive" -bundle signed-app/ohtty.app \
+            -notes "docs/releases/$version.md" -out release/latest.json \
+            -base "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
+      - name: Publish GitHub Release
+        run: |
+          version=$(jq -er .version tan.json)
+          flags=(--latest)
+          case "$version" in *-*) flags=(--prerelease --latest=false) ;; esac
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
+            --title "ohtty $version" --notes-file "docs/releases/$version.md" "${flags[@]}"

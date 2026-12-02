@@ -4,10 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type Profile struct {
@@ -132,7 +133,7 @@ func checkProfileCreation(p Profile) error {
 		return nil
 	}
 	if _, err := os.Lstat(legacy); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("请先启动 ohtty 后台服务迁移 %s", legacy)
+		return i18n.NewError("system.startMigration", "path", legacy)
 	}
 	return nil
 }

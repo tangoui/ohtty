@@ -17,6 +17,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agenthook"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/store"
@@ -49,6 +50,7 @@ type Daemon struct {
 	chatJournal       *store.ChatJournal
 	listener          net.Listener
 	instance          string
+	version           string
 	eventSeq          atomic.Uint64
 	stopOnce          sync.Once
 	stopping, done    chan struct{}
@@ -270,7 +272,7 @@ func (d *Daemon) handle(conn net.Conn) {
 				return
 			}
 			if err == nil && !automaticFocusInput(f.Payload) {
-				d.acknowledgeTerminalInput(t)
+				d.acknowledgeTerminalInput(streamKey{p, f.Stream}, t)
 			}
 		default:
 			return
@@ -286,6 +288,8 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		return fail(ipc.ErrProtocol)
 	}
 	switch r.Op {
+	case "updateProcess":
+		return ipc.Result{UpdateProcess: &ipc.UpdateProcess{PID: os.Getpid(), Version: d.version}}
 	case "macOSPermissions", "requestMacOSNotifications":
 		return d.permissionControl(r.Op)
 	case "remoteAgentInventory", "remoteToolPreview", "remoteAgentTerminal":
@@ -472,11 +476,15 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 	}
 }
 
+// SetVersion is called before Serve starts accepting connections.
+func (d *Daemon) SetVersion(version string) { d.version = version }
+
 func fail(err error) ipc.Result {
 	if err == nil {
 		return ipc.Result{}
 	}
-	return ipc.Result{Error: err.Error()}
+	message := i18n.Versions(err)
+	return ipc.Result{Error: message.Original, ErrorEnglish: message.English}
 }
 
 func (d *Daemon) mutate(r ipc.Control) ipc.Result {
@@ -517,33 +525,33 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 	case "saveSSHHostAppearance":
 		host := next.SSHHost(r.SSHHost.ID)
 		if host == nil {
-			return fail(errors.New("主机不存在"))
+			return fail(i18n.NewError("request.hostNotFound"))
 		}
 		host.Color, host.Production, host.TerminalScheme = r.SSHHost.Color, r.SSHHost.Production, r.SSHHost.TerminalScheme
 		err = d.saveSSHHost(&next, ipc.Control{SSHHost: *host})
 	case "saveSSHImport":
 		if len(r.SSHImport) == 0 || len(r.SSHImport) > 200 {
-			return fail(errors.New("SSH 导入项目数量无效"))
+			return fail(i18n.NewError("request.invalidSSHImport"))
 		}
 		next.SSHHosts = append(next.SSHHosts, r.SSHImport...)
 		err = next.Validate()
 	case "deleteSSHHost":
 		position := slices.IndexFunc(next.SSHHosts, func(h model.SSHHost) bool { return h.ID == r.Name })
 		if position < 0 {
-			return fail(errors.New("主机不存在"))
+			return fail(i18n.NewError("request.hostNotFound"))
 		}
 		next.SSHHosts = slices.Delete(next.SSHHosts, position, position+1)
 		if err := next.Validate(); err != nil {
-			return fail(errors.New("主机仍被 SSH 标签或跳板链使用"))
+			return fail(i18n.NewError("request.hostInUse"))
 		}
 	case "createSSHTab":
 		if session == nil {
 			if r.SessionID != "" {
-				return fail(errors.New("会话不存在"))
+				return fail(i18n.NewError("request.sessionNotFound"))
 			}
 			host := next.SSHHost(r.Name)
 			if host == nil {
-				return fail(errors.New("主机不存在"))
+				return fail(i18n.NewError("request.hostNotFound"))
 			}
 			next.Sessions = append(next.Sessions, model.Session{ID: rand.Text(), Name: host.Name, NameMode: "auto", HostID: "local", Dir: d.store.Directory(), GroupID: model.Ungrouped})
 			session = &next.Sessions[len(next.Sessions)-1]
@@ -779,7 +787,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			pane, added, err = d.launchSSH(next, session.ID, tab.HostID, directory, "", false, r.TerminalPalette)
 		} else {
 			if r.TabKind == model.SSHTab {
-				return fail(errors.New("SSH 分屏已关闭"))
+				return fail(i18n.NewError("request.sshPaneClosed"))
 			}
 			if directory == "" {
 				directory = session.Dir
@@ -838,7 +846,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			return fail(errors.New("terminal cannot be restarted"))
 		}
 		if pane.Command.Kind == model.ToolOperation {
-			return fail(errors.New("请重新预览并确认工具操作"))
+			return fail(i18n.NewError("request.previewToolAgain"))
 		}
 		interruptedAt := pane.InterruptedAt
 		name := pane.Name
@@ -862,7 +870,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 				}
 				if conversation.ID != "" {
 					if conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != pane.ID {
-						return fail(errors.New("此对话已由另一处持有"))
+						return fail(i18n.NewError("request.conversationHeld"))
 					}
 					key, cwd = conversation.Key, conversation.CWD
 				}
@@ -894,8 +902,11 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			added.emulator.Write([]byte("\x1b[90m             ─── ↺ 恢复 " + time.Now().Format("01/02 15:04") + " ───\x1b[0m\r\n\r\n"))
 		}
 		removed = d.terminals[r.PaneID]
+	case "setLanguage":
+		next.Settings.Language = i18n.Preference(r.Settings.Language)
 	case "settings":
 		next.Settings = r.Settings
+		next.Settings.Language = d.state.Settings.Language
 		if next.Settings.NewTabAction == "" {
 			next.Settings.NewTabAction = d.state.Settings.NewTabAction
 		}
@@ -1115,6 +1126,13 @@ func (d *Daemon) shutdown(endSessions bool) {
 	}
 	d.mu.Unlock()
 	var retired sync.WaitGroup
+	if endSessions {
+		for _, conversation := range next.Conversations {
+			if conversation.Owner.Surface == "chat" {
+				retired.Go(func() { d.stopChatOnShutdown(conversation) })
+			}
+		}
+	}
 	for _, t := range terminals {
 		retired.Go(func() {
 			if !endSessions && t.host != nil {

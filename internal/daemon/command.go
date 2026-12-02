@@ -17,6 +17,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -266,11 +267,11 @@ func commandOptionsWithPath(dir string, command model.Command, preferred string)
 			}
 		}
 		if preferred != "" && preferred != inventory.GUI.Path && preferred != inventory.Login.Path {
-			return pty.Options{}, "", errors.New("所选 CLI 路径已变化，请在 AI 工具中重新检测")
+			return pty.Options{}, "", i18n.NewError("backend.selectedCLIPathChanged")
 		}
 		inventory.Preferred = preferred
 		if inventory.Selected().Path == "" {
-			return pty.Options{}, "", fmt.Errorf("%s 未安装或未加入 PATH", inventory.Tool.Name)
+			return pty.Options{}, "", i18n.NewError("backend.cliMissing", "name", inventory.Tool.Name)
 		}
 		spec, err := agent.TerminalLaunch(inventory.Selected(), agent.LaunchOptions{Directory: dir, Model: command.Model, Effort: command.Effort})
 		if err != nil {
@@ -300,7 +301,7 @@ func commandOptionsWithPath(dir string, command model.Command, preferred string)
 			}
 		}
 		if err != nil {
-			return pty.Options{}, "", fmt.Errorf("%s 未安装或未加入登录 shell 的 PATH。请安装 %s CLI，并确认在终端运行 %s --version 成功", name, name, name)
+			return pty.Options{}, "", i18n.NewError("backend.cliMissingFromLoginPath", "name", name)
 		}
 		opts.Path, opts.Args = binary, []string{binary}
 		return opts, name, nil

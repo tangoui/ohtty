@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 // DevelopmentCommand recognizes package-manager dev tasks without displaying arbitrary arguments.
@@ -38,7 +40,7 @@ func DefaultSessionName(dir string, command Command, sessions []Session) string 
 		}
 	}
 	if base == "." || base == "" {
-		base = "本机会话"
+		base = i18n.T(i18n.Chinese, "backend.localSessionName")
 	}
 	taken := make(map[string]bool, len(sessions))
 	for _, session := range sessions {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -53,7 +54,7 @@ func TestT41RemoteFilesViews(t *testing.T) {
 				if _, ok := files.A11yFind(a11y.RoleButton, "新建文件夹"); !ok {
 					t.Fatal("missing new folder action")
 				}
-				_, warning := files.FindText(ftpWarning)
+				_, warning := files.FindText(i18n.Text("remote.ftpWarning"))
 				if warning != (host.ID == "ftp") {
 					t.Fatalf("%s warning visibility = %v", host.ID, warning)
 				}
@@ -61,10 +62,10 @@ func TestT41RemoteFilesViews(t *testing.T) {
 			}
 
 			w.beginSSHHost(ftpHost)
-			w.sshForm.page = "文件传输"
+			w.sshForm.page = "fileTransfer"
 			drawer := ui.NewDriver(w.sshHostDrawer, options)
 			drawer.Settle()
-			if _, ok := drawer.FindText(ftpWarning); !ok {
+			if _, ok := drawer.FindText(i18n.Text("remote.ftpWarning")); !ok {
 				t.Fatal("FTP settings warning is missing")
 			}
 			writeRemoteToolsEvidence(t, "host-file-transfer-"+mode, drawer)
@@ -86,8 +87,9 @@ func TestT41RemoteFilesViews(t *testing.T) {
 			}
 			menu.Click(geom.Pt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2))
 			menu.Settle()
-			if _, ok := menu.FindText(remoteFilesEntry.Label); !ok {
-				t.Fatalf("missing %q in terminal menu", remoteFilesEntry.Label)
+			label := localizedRemoteFilesEntry().Label
+			if _, ok := menu.FindText(label); !ok {
+				t.Fatalf("missing %q in terminal menu", label)
 			}
 			writeRemoteToolsEvidence(t, "terminal-menu-"+mode, menu)
 		})

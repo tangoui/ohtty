@@ -7,6 +7,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type keychain struct {
@@ -41,7 +43,7 @@ func (k migratingKeychain) Read(id string) (string, error) {
 	}
 	value, err = k.legacy.Read(id)
 	if errors.Is(err, ErrAccess) {
-		return "", errors.New("请在 macOS 钥匙串提示中允许 ohtty 读取旧 SSH 凭据")
+		return "", i18n.NewError("backend.keychainLegacyPrompt")
 	}
 	if err != nil {
 		return "", err
@@ -104,7 +106,7 @@ func (k keychain) Save(id, value string) error {
 		return ErrUnavailable
 	}
 	if strings.ContainsRune(value, 0) || len(value) > 8192 {
-		return errors.New("凭据包含不可用字符或过长")
+		return i18n.NewError("backend.credentialInvalid")
 	}
 	var item uintptr
 	status := api.find(k.ref, uint32(len(k.name)), k.name, uint32(len(id)), id, nil, nil, &item)

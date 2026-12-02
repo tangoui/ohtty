@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -42,6 +43,13 @@ func (w *Window) composerState(view *chatView) *agent.ComposerState {
 }
 
 func composerModelLabel(state *agent.ComposerState, id string) string {
+	if name := composerModelName(state, id); name != "" {
+		return name
+	}
+	return i18n.Text("chat.cliDefault")
+}
+
+func composerModelName(state *agent.ComposerState, id string) string {
 	if state != nil {
 		if id == "" {
 			id = state.Default.Model
@@ -54,7 +62,7 @@ func composerModelLabel(state *agent.ComposerState, id string) string {
 		}
 	}
 	if id == "" || id == "default" {
-		return "CLI 默认"
+		return ""
 	}
 	return agent.ComposerModelName(id)
 }
@@ -87,11 +95,11 @@ func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversat
 		w.composerModels(c, view, state, selection, narrow)
 		w.composerSend(c, conversation, view, state)
 	}, layout.H(34), layout.Shrink(0), layout.Middle(), layout.Gap(5), layout.PadVH(0, 3)).
-		Semantics(a11y.RoleGroup, "消息工具")
+		Semantics(a11y.RoleGroup, i18n.Text("chat.messageTools"))
 }
 
 func (w *Window) composerAttachments(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor, state *agent.ComposerState, selection agent.ComposerSelection) {
-	items := []ui.MenuItem{{Key: "file", Label: "@ 引用文件", Icon: lucide.FileText}, {Key: "terminal", Label: "引用终端输出", Icon: lucide.Terminal}}
+	items := []ui.MenuItem{{Key: "file", Label: i18n.Text("chat.quoteFile"), Icon: lucide.FileText}, {Key: "terminal", Label: i18n.Text("chat.quoteTerminal"), Icon: lucide.Terminal}}
 	images := provider.ID == "codex"
 	if state != nil {
 		if model, ok := state.Model(selection.Model); ok {
@@ -99,10 +107,10 @@ func (w *Window) composerAttachments(c *ui.Context, conversation model.Conversat
 		}
 	}
 	if images {
-		items = append(items, ui.MenuItem{Key: "image", Label: "添加图片", Icon: lucide.Image})
+		items = append(items, ui.MenuItem{Key: "image", Label: i18n.Text("chat.addImage"), Icon: lucide.Image})
 	}
 	switch dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart), func() {
-		ui.IconButton(c, lucide.Plus, "附件").Size(30, 16)
+		ui.IconButton(c, lucide.Plus, i18n.Text("chat.attachments")).Size(30, 16)
 	}).Clicked() {
 	case "file":
 		w.pickChatReference(conversation, view)
@@ -126,7 +134,7 @@ func (w *Window) composerModels(c *ui.Context, view *chatView, state *agent.Comp
 		ui.Text(c, label).Secondary().Size(12).NoWrap().Ellipsis().Layout(layout.MinW(0))
 		return
 	}
-	const name = "模型和推理强度"
+	name := i18n.Text("chat.modelAndEffort")
 	var button *ui.ButtonW
 	if narrow {
 		button = ui.Button(c, "").Small().Text().Icon(lucide.SlidersHorizontal).A11yLabel(name)
@@ -151,7 +159,7 @@ func (w *Window) composerModelPicker(c *ui.Context, conversation model.Conversat
 	if !view.composer.modelsOpen || state == nil {
 		return
 	}
-	const label = "模型和推理强度"
+	label := i18n.Text("chat.modelAndEffort")
 	anchor, _ := c.RectOf(view.composer.modelTrigger)
 	popupBackdrop(c, anchor)
 	panel := ui.Overlay(c, ui.OverlayOptions{Anchor: view.composer.modelTrigger, Place: ui.TopEnd, Offset: 6}, func() {
@@ -178,7 +186,7 @@ func (w *Window) composerModelPanel(c *ui.Context, conversation model.Conversati
 	var search *ui.InputW
 	ui.Row(c, func() {
 		ui.Icon(c, lucide.Search).Size(14).Color(c.Theme.TextSecondary)
-		search = ui.Input(c, &view.composer.search).Borderless().Placeholder("搜索模型…").A11yLabel("搜索模型").Size(ui.Small)
+		search = ui.Input(c, &view.composer.search).Borderless().Placeholder(i18n.Text("chat.searchModelsPlaceholder")).A11yLabel(i18n.Text("chat.searchModels")).Size(ui.Small)
 		search.Layout(layout.Grow(1), layout.MinW(0), layout.H(32))
 	}, layout.H(38), layout.Middle(), layout.PadVH(0, 12))
 	if view.composer.focusSearch {
@@ -191,9 +199,9 @@ func (w *Window) composerModelPanel(c *ui.Context, conversation model.Conversati
 	pickerDivider(c)
 
 	type row struct{ id, label, detail string }
-	rows := []row{{"", "CLI 默认", composerModelLabel(state, "")}}
-	if rows[0].detail == "CLI 默认" {
-		rows[0].detail = "沿用 CLI 设置"
+	rows := []row{{"", i18n.Text("chat.cliDefault"), composerModelName(state, "")}}
+	if rows[0].detail == "" {
+		rows[0].detail = i18n.Text("chat.useCLISettings")
 	}
 	for _, model := range state.Models {
 		if model.ID == "default" && model.ID == state.Default.Model {
@@ -210,7 +218,7 @@ func (w *Window) composerModelPanel(c *ui.Context, conversation model.Conversati
 		return !strings.Contains(strings.ToLower(e.label+" "+e.detail+" "+e.id), filter)
 	})
 	if len(rows) == 0 {
-		ui.Text(c, "没有匹配的模型").Size(12).Secondary().Layout(layout.PadVH(10, 12))
+		ui.Text(c, i18n.Text("chat.noMatchingModels")).Size(12).Secondary().Layout(layout.PadVH(10, 12))
 	} else {
 		if search.Focused() {
 			for _, key := range c.KeysFor(search.ID()) {
@@ -255,7 +263,7 @@ func (w *Window) composerModelPanel(c *ui.Context, conversation model.Conversati
 	}
 	active, hasModel := state.Model(selection.Model)
 	if selection.Model != "" && !hasModel {
-		ui.Text(c, "已保存的模型不可用，请重新选择").Size(11).Secondary().Layout(layout.PadVH(4, 12))
+		ui.Text(c, i18n.Text("chat.savedModelUnavailable")).Size(11).Secondary().Layout(layout.PadVH(4, 12))
 	}
 	if len(active.Efforts) != 0 || len(active.Speeds) != 0 || state.SpeedProblem != "" {
 		pickerDivider(c)
@@ -300,7 +308,7 @@ func composerModelRow(c *ui.Context, label, detail string, selected, highlighted
 func (w *Window) composerEffort(c *ui.Context, conversation model.Conversation, view *chatView, selection agent.ComposerSelection, state *agent.ComposerState, efforts []agent.ComposerOption) {
 	fallback := composerDefaultEffort(state, selection.Model)
 	if _, ok := agent.ComposerOptionByID(efforts, fallback); !ok {
-		efforts = append([]agent.ComposerOption{{Label: "自动"}}, efforts...)
+		efforts = append([]agent.ComposerOption{{Label: i18n.Text("chat.effortAuto")}}, efforts...)
 		fallback = ""
 	}
 	current := selection.Effort
@@ -308,7 +316,7 @@ func (w *Window) composerEffort(c *ui.Context, conversation model.Conversation, 
 		current = fallback
 	}
 	ui.Row(c, func() {
-		ui.Text(c, "推理强度").Size(12).Secondary().Layout(layout.Grow(1))
+		ui.Text(c, i18n.Text("chat.reasoningEffort")).Size(12).Secondary().Layout(layout.Grow(1))
 		ui.Row(c, func() {
 			for _, option := range efforts {
 				ui.Key(c, "effort-"+option.ID, func() {
@@ -383,14 +391,14 @@ func (w *Window) composerSpeed(c *ui.Context, conversation model.Conversation, v
 		current = state.Default.Speed
 	}
 	ui.Row(c, func() {
-		ui.Text(c, "速度").Size(12).Secondary().Layout(layout.Grow(1))
+		ui.Text(c, i18n.Text("chat.speed")).Size(12).Secondary().Layout(layout.Grow(1))
 		standard, hasStandard := agent.ComposerOptionByID(speeds, agent.StandardSpeed)
 		if len(speeds) == 2 && hasStandard {
 			fast := speeds[0]
 			if fast.ID == standard.ID {
 				fast = speeds[1]
 			}
-			if composerOptionButton(c, "快速", lucide.Zap, current == fast.ID, true, view.sending) {
+			if composerOptionButton(c, i18n.Text("chat.fast"), lucide.Zap, current == fast.ID, true, view.sending) {
 				selection.Speed = fast.ID
 				if current == fast.ID {
 					selection.Speed = standard.ID
@@ -424,17 +432,17 @@ func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversat
 		}
 		return nil
 	}
-	items := []ui.MenuItem{{Key: "default", Label: "CLI 默认", Icon: check(""), Disabled: view.sending}}
+	items := []ui.MenuItem{{Key: "default", Label: i18n.Text("chat.cliDefault"), Icon: check(""), Disabled: view.sending}}
 	for _, option := range state.Permissions {
 		items = append(items, ui.MenuItem{Key: "mode-" + option.ID, Label: option.Label, Danger: option.Dangerous,
 			Icon: check(option.ID), Disabled: view.sending})
 	}
 	if option, ok := agent.ComposerOptionByID(state.Permissions, state.Current.Permission); ok {
-		items = []ui.MenuItem{{Label: "当前 · " + option.Label, Group: true, Children: items}}
+		items = []ui.MenuItem{{Label: i18n.Text("chat.currentPermission", "mode", option.Label), Group: true, Children: items}}
 	}
 	choice := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).
 		MinWidth(permissionWidth.fit(c.Size().W)).MaxHeight(panelBodyHeight(c.Size().H, 0)), func() {
-		ui.IconButton(c, lucide.Shield, "权限模式").Size(30, 16)
+		ui.IconButton(c, lucide.Shield, i18n.Text("chat.permissionMode")).Size(30, 16)
 	}).Clicked()
 	if choice == "default" {
 		selection.Permission = ""
@@ -450,9 +458,9 @@ func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversat
 	}
 	if view.composer.confirmOpen {
 		option, _ := agent.ComposerOptionByID(state.Permissions, view.composer.permission)
-		dialog := adaptiveModal(c, &view.composer.confirmOpen, "确认更改对话权限", confirmWidth).OkText("确认切换").CancelText("取消").Danger()
+		dialog := adaptiveModal(c, &view.composer.confirmOpen, i18n.Text("chat.confirmPermission"), confirmWidth).OkText(i18n.Text("chat.confirmSwitch")).CancelText(i18n.Text("chat.cancel")).Danger()
 		scrollModalBody(c, dialog, true, func() {
-			ui.Text(c, "此对话的下一轮将使用「"+option.Label+"」。")
+			ui.Text(c, i18n.Text("chat.nextTurnPermission", "mode", option.Label))
 		})
 		if dialog.Ok() && option.ID != "" {
 			selection.Permission = option.ID
@@ -508,14 +516,14 @@ func (w *Window) composerSend(c *ui.Context, conversation model.Conversation, vi
 }
 
 func composerSendButton(c *ui.Context, stopping, disabled bool) bool {
-	label := "发送"
+	label := i18n.Text("chat.send")
 	bg, ink := c.Theme.Text, c.Theme.BgElevated
 	if stopping || disabled {
 		bg = theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.07)
 		ink = c.Theme.Text
 	}
 	if stopping {
-		label = "停止"
+		label = i18n.Text("chat.stop")
 	}
 	if disabled {
 		ink = c.Theme.TextDisabled
@@ -556,13 +564,16 @@ var localComposerComputerName = sync.OnceValue(func() string {
 	if name := strings.TrimSuffix(hostname, ".local"); name != "" {
 		return name
 	}
-	return "本机"
+	return ""
 })
 
 func (w *Window) composerStatus(c *ui.Context, conversation model.Conversation) {
 	host := conversation.Key.HostID
 	if host == "local" || host == "" {
 		host = localComposerComputerName()
+		if host == "" {
+			host = i18n.Text("picker.local")
+		}
 	} else if known := w.state.SSHHost(host); known != nil && known.Name != "" {
 		host = known.Name
 	}

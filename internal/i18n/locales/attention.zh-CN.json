@@ -1,0 +1,9 @@
+{
+  "attention.externalTitle": "外部终端 · {source}",
+  "attention.reason.answer": "等回答",
+  "attention.reason.approval": "等审批",
+  "attention.reason.done": "跑完",
+  "attention.reason.failure": "失败",
+  "attention.reason.inferred": "可能在等审批",
+  "attention.reason.terminal-notice": "终端提醒"
+}

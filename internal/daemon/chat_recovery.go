@@ -10,12 +10,14 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/acp"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
 func (d *Daemon) reconcileChatHandoffs() {
-	for _, conversation := range d.State().Conversations {
+	state := d.State()
+	for _, conversation := range state.Conversations {
 		if conversation.PendingHandoff.ID == "" {
 			continue
 		}
@@ -27,10 +29,10 @@ func (d *Daemon) reconcileChatHandoffs() {
 			if err == nil && result.ChatHost != nil {
 				d.finishChatHandoff(conversation, "", "")
 			} else {
-				d.finishChatHandoff(conversation, "ownership-unknown", "重启后尚未确认目标进程")
+				d.finishChatHandoff(conversation, "ownership-unknown", i18n.T(state.Settings.Language, "backend.targetProcessUnconfirmedAfterRestart"))
 			}
 		case "releasing":
-			d.finishChatHandoff(conversation, "ownership-unknown", "重启前的退出状态待确认")
+			d.finishChatHandoff(conversation, "ownership-unknown", i18n.T(state.Settings.Language, "backend.exitUnconfirmedBeforeRestart"))
 		}
 	}
 }
@@ -56,11 +58,14 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	retryNew := conversation.ChatAuthRequired && conversation.Key.NativeID == "" && conversation.Trusted
 	if !exists || conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation ||
 		!confirmTrust && !retryNew && !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) && !(restartForBypass && conversation.Key.NativeID == "") {
-		return fail(errors.New("对话缺少可验证的恢复身份"))
+		return fail(i18n.NewError("backend.chatRecoveryIdentityMissing"))
+	}
+	if conversation.PendingHandoff.Stage == "starting" || conversation.PendingHandoff.Stage == "releasing" {
+		return fail(i18n.NewError("backend.chatHandoffInProgress"))
 	}
 	profileID, err := chatIdentity(conversation.Key.AgentID)
 	if err != nil || profileID != conversation.Key.ProfileID {
-		return fail(errors.New("厂商登录目录已变化，请使用原账号恢复"))
+		return fail(i18n.NewError("backend.providerLoginDirChanged"))
 	}
 	lock := ""
 	if conversation.Key.NativeID != "" {
@@ -82,7 +87,7 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	}
 	if !waitChatUnlock(ctx, filepath.Join(endpoint.Root, endpoint.Socket+".lock")) ||
 		lock != "" && !waitChatUnlock(ctx, lock) || detachedChatProcess(endpoint, conversation.Owner.Instance) {
-		return fail(errors.New("原进程仍然存在或归属待确认"))
+		return fail(i18n.NewError("backend.originalProcessStillOwned"))
 	}
 	command, err := d.chatCommand(conversation.Key.AgentID, conversation.CWD, conversation.Key.NativeID, conversation.Trusted || confirmTrust)
 	if err != nil {
@@ -93,12 +98,12 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	entry := next.Conversations[conversation.ID]
 	if restartForBypass && !confirmedClaudeBypass(entry, request.Chat) {
 		d.mu.Unlock()
-		return fail(errors.New("Claude 权限选择已变化"))
+		return fail(i18n.NewError("backend.claudePermissionChanged"))
 	}
 	command.ClaudeAllowBypass = restartForBypass
 	if entry.Owner != conversation.Owner || entry.PendingHandoff != conversation.PendingHandoff {
 		d.mu.Unlock()
-		return fail(errors.New("对话归属已变化"))
+		return fail(i18n.NewError("backend.chatOwnershipChanged"))
 	}
 	entry.Owner.Instance = rand.Text()
 	entry.Owner.Generation++
@@ -114,7 +119,7 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	}
 	config := chatHostConfig{ConversationID: entry.ID, Instance: entry.Owner.Instance, Generation: entry.Owner.Generation,
 		Token: rand.Text(), Start: command, WriterLock: lock, Key: entry.Key}
-	snapshot, err := launchChatHost(d.profile, config)
+	snapshot, err := launchChatHost(d.profile, config, d.language())
 	if errors.Is(err, acp.ErrAuthenticationRequired) {
 		entry.Trusted = entry.Trusted || confirmTrust
 		if err := d.recordChatAuthenticationRequired(entry); err != nil {
@@ -124,7 +129,7 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	}
 	if err != nil && !errors.Is(err, os.ErrProcessDone) {
 		err = codexOperationError(err)
-		d.finishChatHandoff(entry, "target-failed", err.Error())
+		d.finishChatHandoff(entry, "target-failed", i18n.ErrorText(d.language(), err))
 		return fail(err)
 	}
 	d.setChatSharedServer(entry, snapshot.SharedServer)
@@ -150,7 +155,7 @@ func (d *Daemon) recordChatAuthenticationRequired(conversation model.Conversatio
 	next := d.state.Clone()
 	entry := next.Conversations[conversation.ID]
 	if entry.Owner != conversation.Owner || entry.PendingHandoff != conversation.PendingHandoff {
-		return errors.New("对话归属已变化")
+		return i18n.NewError("backend.chatOwnershipChanged")
 	}
 	entry.Trusted = conversation.Trusted
 	entry.ChatAuthRequired = true

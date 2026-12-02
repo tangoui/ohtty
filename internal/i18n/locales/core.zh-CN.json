@@ -1,0 +1,8 @@
+{
+  "common.cancel": "取消",
+  "settings.language": "语言",
+  "settings.languageSaveFailed": "保存语言设置失败 · {error}",
+  "settings.languageSystem": "跟随系统",
+  "settings.languageChinese": "简体中文",
+  "settings.languageEnglish": "English"
+}

@@ -48,7 +48,7 @@ func (a statusAppearance) sidebarProblem() bool {
 }
 
 func (a statusAppearance) sidebarDone() bool {
-	return a.tag == "success" || a.label == "已退出"
+	return a.tag == "success" || a.exited
 }
 
 func (w *Window) terminalStatusDot(c *ui.Context, status statusAppearance, hostID string) {

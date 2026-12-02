@@ -2,6 +2,7 @@ package window
 
 import (
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
@@ -18,8 +19,8 @@ const workspaceAgentIconSize = 16
 func (w *Window) agentContentHeader(c *ui.Context, id agent.ID, directory, modelName string, name func(),
 	surface string, blocked bool, hint string, toggle, actions func()) {
 	location := homePath(w.home, directory)
-	meta := compactDirectoryLabel(location) + " · " + modelName + " · 当前 CLI 登录"
-	workspaceContentHeader(c, "Agent 对话顶栏", func() {
+	meta := compactDirectoryLabel(location) + " · " + modelName + " · " + i18n.Text("chat.currentCLILogin")
+	workspaceContentHeader(c, i18n.Text("chat.agentHeader"), func() {
 		agentBadge(c, id, workspaceAgentIconSize)
 		name()
 		ui.Tooltip(c, location, func() {
@@ -35,15 +36,15 @@ func (w *Window) agentContentHeader(c *ui.Context, id agent.ID, directory, model
 func agentSurfaceSwitch(c *ui.Context, surface string, blocked bool, hint string, compact bool, toggle func()) {
 	value := surface
 	options := []ui.Option{
-		{Label: "终端", Value: "terminal", Disabled: blocked && surface == "chat"},
-		{Label: "聊天", Value: "chat", Disabled: blocked && surface == "terminal"},
+		{Label: i18n.Text("chat.surfaceTerminal"), Value: "terminal", Disabled: blocked && surface == "chat"},
+		{Label: i18n.Text("chat.surfaceChat"), Value: "chat", Disabled: blocked && surface == "terminal"},
 	}
 	padding := float32(10)
-	label := "对话形态"
+	label := i18n.Text("chat.surface")
 	if compact {
-		padding, label = 5, "分屏对话形态"
+		padding, label = 5, i18n.Text("chat.splitSurface")
 	}
-	tips := []string{"切换到终端（⌘⇧J）", "切换到聊天（⌘⇧J）"}
+	tips := []string{i18n.Text("chat.switchTerminalTooltip"), i18n.Text("chat.switchChatTooltip")}
 	if hint != "" {
 		tips[1] = hint
 	}
@@ -76,18 +77,18 @@ func (w *Window) toolOperationHeader(c *ui.Context, tab *model.Tab) bool {
 			continue
 		}
 		job := w.agentTools.operations[pane.ID]
-		title := pane.Command.Text
+		title := agentToolTitle(pane.Command.ToolOperationRequest(), pane.Command.Text)
 		if pane.Status == model.Running {
-			title = "正在" + title
+			title = i18n.Text("chat.runningToolAction", "action", title)
 		}
-		workspaceContentHeader(c, "AI 工具操作顶栏", func() {
+		workspaceContentHeader(c, i18n.Text("chat.toolActionHeader"), func() {
 			agentBadge(c, pane.Command.AgentName, workspaceAgentIconSize)
 			ui.Text(c, title).Size(13).Weight(text.Weight(560)).NoWrap().Ellipsis().Layout(layout.MinW(0))
 			ui.Div(c, layout.Grow(1))
-			if pane.Status == model.Running && ui.Button(c, "查看 AI 工具").Small().Icon(lucide.Settings2).Clicked() {
+			if pane.Status == model.Running && ui.Button(c, i18n.Text("chat.viewAITools")).Small().Icon(lucide.Settings2).Clicked() {
 				w.openToolOperationSettings(w.view.session, tab, job.picker)
 			}
-			if ui.Button(c, "返回新建选择").Small().Icon(lucide.ArrowLeft).Clicked() {
+			if ui.Button(c, i18n.Text("chat.returnToPicker")).Small().Icon(lucide.ArrowLeft).Clicked() {
 				if job.picker != nil {
 					w.returnToAgentPicker(job.picker)
 				} else {
@@ -101,7 +102,7 @@ func (w *Window) toolOperationHeader(c *ui.Context, tab *model.Tab) bool {
 }
 
 func (w *Window) openToolOperationSettings(session string, tab *model.Tab, picker *agentPicker) {
-	w.openSettingsSection("AI 工具")
+	w.openSettingsSection(agentToolsSection)
 	w.agentTools.returnPicker = picker
 	if tab.Kind == model.SSHTab {
 		w.selectAgentToolHost(tab.HostID, session, tab.ID)

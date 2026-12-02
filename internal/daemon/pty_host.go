@@ -15,6 +15,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/appenv"
 	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/ssh/transport"
@@ -272,7 +273,11 @@ func (h *ptyHost) serve(conn net.Conn) {
 			if request.Op == "sshRetry" {
 				h.ssh.Retry(request.Active)
 			}
-			status := h.ssh.Status()
+			language := request.Settings.Language
+			if language == i18n.System {
+				language = i18n.Chinese
+			}
+			status := h.ssh.StatusFor(language)
 			reply := fail(operationErr)
 			reply.SSH = &status
 			if !peer.Send(ipc.Marshal(ipc.Response, frame.ID, 0, 0, reply)) {

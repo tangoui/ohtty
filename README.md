@@ -2,7 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-ohtty is a desktop terminal workspace for running coding agents side by side, built with Go and [Tango](https://github.com/tangoui/tango).
+**A lightweight agent platform: any agent, one terminal.**
+
+ohtty brings any CLI coding agent — Claude Code, Codex, Gemini CLI, OpenCode and more — into one native terminal. It tells you when an agent needs you, lets the same conversation continue in terminal or chat, and keeps every session alive through window close and upgrades. Built with Go and [Tango](https://github.com/tangoui/tango).
 
 ![Light workspace with Claude Code, Codex, and shell splits](docs/public/screenshots/hero-light.webp)
 

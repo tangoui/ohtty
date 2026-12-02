@@ -3,11 +3,11 @@ package codex
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 )
 
 type modelListEntry struct {
@@ -72,7 +72,7 @@ func (r *run) discoverComposer(ctx context.Context) {
 		var page modelListPage
 		if err := r.call(ctx, "model/list", params, &page); err != nil {
 			r.mutex.Lock()
-			r.composer.state.Problem = "Codex 模型列表暂不可用"
+			r.composer.state.SetProblem(i18n.NewError("backend.codexModelsUnavailable"))
 			r.mutex.Unlock()
 			return
 		}
@@ -110,7 +110,7 @@ func (r *run) setComposerModels(list []modelListEntry, perTurn bool) {
 			}
 		}
 		if len(model.Speeds) > 0 {
-			model.Speeds = append(model.Speeds, agent.ComposerOption{ID: agent.StandardSpeed, Label: "标准"})
+			model.Speeds = append(model.Speeds, agent.LocalizedComposerOption(agent.StandardSpeed, "backend.composerStandard", false))
 		}
 		models = append(models, model)
 		if row.IsDefault && r.composer.state.Default.Model == "" {
@@ -133,12 +133,12 @@ func (r *run) setComposerPermissions(approvals, sandboxes []string) {
 	r.composer.permissions = make(map[string]codexPermission)
 	available := func(values []string, value string) bool { return values == nil || slices.Contains(values, value) }
 	for _, preset := range []struct {
-		id, label, approval, mode, sandboxType string
-		dangerous                              bool
+		id, labelKey, approval, mode, sandboxType string
+		dangerous                                 bool
 	}{
-		{"read-only", "只读 · 按需审批", "on-request", "read-only", "readOnly", false},
-		{"workspace-write", "工作区写入 · 按需审批", "on-request", "workspace-write", "workspaceWrite", false},
-		{"full-access", "完全访问 · 无审批", "never", "danger-full-access", "dangerFullAccess", true},
+		{"read-only", "backend.codexReadOnly", "on-request", "read-only", "readOnly", false},
+		{"workspace-write", "backend.codexWorkspaceWrite", "on-request", "workspace-write", "workspaceWrite", false},
+		{"full-access", "backend.codexFullAccess", "never", "danger-full-access", "dangerFullAccess", true},
 	} {
 		if !available(approvals, preset.approval) || !available(sandboxes, preset.mode) {
 			continue
@@ -153,7 +153,7 @@ func (r *run) setComposerPermissions(approvals, sandboxes []string) {
 			}
 		}
 		r.composer.permissions[preset.id] = codexPermission{approval, sandbox}
-		r.composer.state.Permissions = append(r.composer.state.Permissions, agent.ComposerOption{ID: preset.id, Label: preset.label, Dangerous: preset.dangerous})
+		r.composer.state.Permissions = append(r.composer.state.Permissions, agent.LocalizedComposerOption(preset.id, preset.labelKey, preset.dangerous))
 	}
 }
 
@@ -178,7 +178,7 @@ func (r *run) composerTurnParams(params map[string]any, selection agent.Composer
 	if model == "" && c.applied.Model != "" {
 		model = c.state.Default.Model
 		if model == "" {
-			return errors.New("Codex 未回报默认模型")
+			return i18n.NewError("backend.codexDefaultModelMissing")
 		}
 	}
 	if model != "" {
@@ -194,7 +194,7 @@ func (r *run) composerTurnParams(params map[string]any, selection agent.Composer
 			effort = target.DefaultEffort
 		}
 		if effort == "" && c.applied.Effort != "" {
-			return errors.New("Codex 未回报可恢复的默认推理强度")
+			return i18n.NewError("backend.codexDefaultEffortMissing")
 		}
 	}
 	if effort != "" {

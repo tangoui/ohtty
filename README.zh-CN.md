@@ -2,7 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-ohtty 是一个用 Go 和 Tango 构建的桌面终端工作区，可以分屏并行运行多个编程 Agent。[Tango](https://github.com/tangoui/tango)
+**轻量级 Agent 平台：任何 Agent，一个终端。**
+
+ohtty 不绑定任何一家 AI：Claude Code、Codex、Gemini CLI、OpenCode 等命令行 Agent 都能接进同一个原生终端里运行和管理。谁停下来等你立刻提醒，终端和聊天共用同一个对话，关窗口、升级都不会中断。用 Go 和 [Tango](https://github.com/tangoui/tango) 构建。
 
 ![浅色工作区，包含 Claude Code、Codex 和 Shell 分屏](docs/public/screenshots/hero-light.webp)
 

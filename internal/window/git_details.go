@@ -3,6 +3,7 @@ package window
 import (
 	"bytes"
 	"fmt"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ func (w *Window) gitCommitDetail(c *ui.Context) {
 		return
 	}
 	if g.commit == nil {
-		inspectionEmpty(c, "正在读取提交…")
+		inspectionEmpty(c, i18n.Text("git.loadingCommit"))
 		return
 	}
 	commit := g.commit
@@ -95,29 +96,33 @@ func (w *Window) gitCommitDetail(c *ui.Context) {
 		added += change.Added
 		removed += change.Removed
 	}
-	ui.Text(c, commit.Subject).Size(16).Weight(text.Medium)
-	ui.Text(c, commit.Author+" · "+time.Unix(commit.UnixTime, 0).Local().Format("2006-01-02 15:04")).Secondary()
-	ui.Text(c, commit.ID).Secondary().Size(12)
+	countStyle := c.TextStyle(c.Theme.FontSizeSM, text.Regular)
+	countWidth := max(float32(36), text.Width(fmt.Sprintf("+%d", added), countStyle), text.Width(fmt.Sprintf("−%d", removed), countStyle)) + 2
 	ui.Scroll(c, func() {
+		ui.Column(c, func() {
+			ui.Text(c, commit.Subject).Size(16).Weight(text.Medium)
+			ui.Text(c, commit.Author+" · "+time.Unix(commit.UnixTime, 0).Local().Format("2006-01-02 15:04")).Secondary().Ellipsis()
+			ui.Text(c, commit.ID).Secondary().Size(12).Ellipsis()
+		}, layout.Gap(6), layout.Shrink(0))
 		if commit.Message != "" && commit.Message != commit.Subject {
-			ui.Text(c, commit.Message)
+			ui.Text(c, commit.Message).Layout(layout.Shrink(0))
 		}
 		ui.Row(c, func() {
-			ui.Text(c, fmt.Sprintf("%d 个文件", len(g.changes))).Weight(text.Medium)
+			ui.Text(c, i18n.Count("git.fileCount", len(g.changes))).Weight(text.Medium).NoWrap().Layout(layout.Shrink(0))
 			gitLineCounts(c, added, removed)
-		}, layout.Gap(8), layout.Middle(), layout.PadVH(5, 0))
+		}, layout.Gap(10), layout.Middle(), layout.PadVH(5, 0), layout.Shrink(0))
 		for _, change := range g.changes {
 			if len(g.historyPath) != 0 && !bytes.Equal(change.Path, g.historyPath) && !bytes.Equal(change.Previous, g.historyPath) {
 				continue
 			}
 			ui.Row(c, func() {
-				if ui.Button(c, inspectLabel(string(change.Path))).Icon(lucide.FileDiff).Small().Text().Layout(layout.Grow(1), layout.MinW(0)).Clicked() {
+				if gitTextButton(c, inspectLabel(string(change.Path)), lucide.FileDiff) {
 					w.selectGit(makeGitFileRow(change, change.Index, ipc.CommitDiff, commit.ID).selection)
 				}
-				gitLineCounts(c, change.Added, change.Removed)
-			}, layout.Middle(), layout.Gap(6))
+				gitLineCountColumns(c, change.Added, change.Removed, countWidth)
+			}, layout.H(32), layout.Shrink(0), layout.Middle(), layout.Gap(8), layout.PadSE(0, 0, 4))
 		}
-	}, layout.Fill())
+	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.PadSE(0, 0, 12))
 }
 
 func (w *Window) gitAllChanges(c *ui.Context) {
@@ -129,8 +134,8 @@ func (w *Window) gitAllChanges(c *ui.Context) {
 		g.allClosed = make(map[string]bool)
 	}
 	ui.Row(c, func() {
-		toolButton(c, lucide.ArrowLeft, "返回改动列表", false, func() { g.allChanges = false })
-		ui.Text(c, fmt.Sprintf("全部改动 · %d 个文件", g.count)).Weight(text.Medium)
+		toolButton(c, lucide.ArrowLeft, i18n.Text("git.backToList"), false, func() { g.allChanges = false })
+		ui.Text(c, i18n.Count("git.allFileCount", g.count)).Weight(text.Medium)
 	}, layout.Middle(), layout.Gap(8))
 	// Keep the number of diff requests bounded while allowing the user to
 	// scroll the file headers immediately.
@@ -176,7 +181,7 @@ func (w *Window) gitAllChanges(c *ui.Context) {
 					})
 				}
 				if view == nil || view.diff == nil && view.diffError == "" {
-					inspectionEmpty(c, "正在读取差异…")
+					inspectionEmpty(c, i18n.Text("git.loadingDiff"))
 				} else if view.diffError != "" {
 					inspectionEmpty(c, view.diffError)
 				} else {

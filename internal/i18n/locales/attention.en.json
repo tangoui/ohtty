@@ -1,0 +1,9 @@
+{
+  "attention.externalTitle": "External terminal · {source}",
+  "attention.reason.answer": "Waiting for an Answer",
+  "attention.reason.approval": "Waiting for Approval",
+  "attention.reason.done": "Completed",
+  "attention.reason.failure": "Failed",
+  "attention.reason.inferred": "May Need Approval",
+  "attention.reason.terminal-notice": "Terminal Alert"
+}

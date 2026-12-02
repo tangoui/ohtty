@@ -1,8 +1,7 @@
 package window
 
 import (
-	"fmt"
-
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/geom"
@@ -35,34 +34,35 @@ type statusAppearance struct {
 	label, tag         string
 	shape              markerShape
 	attention, waiting bool
+	exited             bool
 	priority           int
 }
 
 func paneAppearance(p model.Pane, activity activityState) statusAppearance {
 	switch activity {
 	case activityApproval:
-		return statusAppearance{label: "等审批", tag: "error", attention: true, waiting: true, priority: 100}
+		return statusAppearance{label: i18n.Text("sidebar.awaitingApproval"), tag: "error", attention: true, waiting: true, priority: 100}
 	case activityAnswer:
-		return statusAppearance{label: "等回答", tag: "warning", attention: true, waiting: true, priority: 90}
+		return statusAppearance{label: i18n.Text("sidebar.awaitingReply"), tag: "warning", attention: true, waiting: true, priority: 90}
 	case activityInferred:
-		return statusAppearance{label: "可能在等审批", tag: "purple", attention: true, waiting: true, priority: 80}
+		return statusAppearance{label: i18n.Text("sidebar.possiblyAwaitingApproval"), tag: "purple", attention: true, waiting: true, priority: 80}
 	case activityDone:
-		return statusAppearance{label: "跑完", tag: "success", attention: true, priority: 70}
+		return statusAppearance{label: i18n.Text("sidebar.done"), tag: "success", attention: true, priority: 70}
 	case activityIdle:
-		return statusAppearance{label: "空闲"}
+		return statusAppearance{label: i18n.Text("sidebar.idle")}
 	}
 	switch p.Status {
 	case model.Running:
-		return statusAppearance{label: "运行中", tag: "processing", priority: 30}
+		return statusAppearance{label: i18n.Text("sidebar.running"), tag: "processing", priority: 30}
 	case model.Interrupted:
-		return statusAppearance{label: "已中断", shape: markerRing, priority: 40}
+		return statusAppearance{label: i18n.Text("sidebar.interrupted"), shape: markerRing, priority: 40}
 	case model.Exited:
 		if p.ExitCode != 0 {
-			return statusAppearance{label: fmt.Sprintf("失败 · 退出 %d", p.ExitCode), tag: "error", shape: markerSquare, priority: 50}
+			return statusAppearance{label: i18n.Text("sidebar.exitCode", "code", p.ExitCode), tag: "error", shape: markerSquare, priority: 50}
 		}
-		return statusAppearance{label: "已退出", priority: 10}
+		return statusAppearance{label: i18n.Text("sidebar.exited"), exited: true, priority: 10}
 	default:
-		return statusAppearance{label: "空闲"}
+		return statusAppearance{label: i18n.Text("sidebar.idle")}
 	}
 }
 

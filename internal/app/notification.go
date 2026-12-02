@@ -1,10 +1,8 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"log"
-	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/daemon"
@@ -54,22 +52,24 @@ func notificationData(target notificationTarget) []byte {
 
 type nativeNotifier struct {
 	app        *tango.App
+	permission *notificationAuthorization
+	send       func(notify.Message) (string, error)
 	authorized bool
 }
 
-func (n *nativeNotifier) Send(title string, e model.AttentionEvent, silent bool) (string, error) {
-	if permissions.Available {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		status := permissions.NotificationStatus(ctx)
-		cancel()
-		// Tango sends an implicit authorization request on its first Send.
-		// Only use it once macOS reports an existing full grant.
+func (n *nativeNotifier) Send(title, subtitle string, e model.AttentionEvent, silent bool) (string, error) {
+	if p := n.permission; p != nil {
+		status := p.currentStatus()
 		if status != permissions.Allowed {
 			n.authorized = false
+			if status == permissions.Undetermined {
+				_ = p.requestUndetermined(false)
+			}
 			return "", nil
 		}
 		if !n.authorized {
-			granted, err := notify.RequestPermission(n.app)
+			// Refresh Tango's authorization cache after a grant in System Settings.
+			granted, err := p.request()
 			if err != nil || !granted {
 				return "", err
 			}
@@ -77,8 +77,8 @@ func (n *nativeNotifier) Send(title string, e model.AttentionEvent, silent bool)
 		}
 	}
 	data := notificationData(targetForEvent(e))
-	return notify.Send(n.app, notify.Message{
-		Title: title, Subtitle: e.Reason.Label(), Body: e.Summary, Silent: silent, Data: string(data),
+	return n.send(notify.Message{
+		Title: title, Subtitle: subtitle, Body: e.Summary, Silent: silent, Data: string(data),
 	})
 }
 func (n *nativeNotifier) Remove(id string) error { return notify.RemoveDelivered(n.app, id) }
@@ -96,7 +96,7 @@ func routeNotification(app *tango.App, d *daemon.Daemon, profile ipc.Profile, st
 	}
 	if target.Session == "" {
 		if err := openExternalTerminal(target.TerminalHost); err != nil {
-			log.Printf("打开外部终端: %v", err)
+			log.Printf("open external terminal: %v", err)
 		}
 		return
 	}
@@ -109,7 +109,7 @@ func routeNotification(app *tango.App, d *daemon.Daemon, profile ipc.Profile, st
 		args = append(args, "--pane", pane)
 	}
 	if err := appctl.LaunchMain(args...); err != nil {
-		log.Printf("打开通知窗口: %v", err)
+		log.Printf("open notification window: %v", err)
 	}
 }
 
@@ -122,7 +122,7 @@ func openPane(profile ipc.Profile, session, pane string, settings bool) {
 		args = append(args, "--settings")
 	}
 	if err := appctl.LaunchMain(args...); err != nil {
-		log.Printf("打开窗口: %v", err)
+		log.Printf("open window: %v", err)
 	}
 }
 

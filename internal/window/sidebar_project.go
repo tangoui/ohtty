@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
@@ -56,7 +57,7 @@ func sidebarProjectBranch(root string) string {
 	}
 	if len(head) == 40 || len(head) == 64 {
 		if _, err := hex.DecodeString(head); err == nil {
-			return "分离 HEAD"
+			return i18n.Text("sidebar.detachedHead")
 		}
 	}
 	return ""

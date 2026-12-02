@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/dialog"
@@ -43,20 +44,20 @@ func (w *Window) defaultDirectory() string {
 
 func (w *Window) createMenuItems() []ui.MenuItem {
 	items := []ui.MenuItem{
-		{Key: "shell", Label: "新建 Shell"},
-		{Key: "directory", Label: "选择目录新建…"},
-		{Key: "custom", Label: "自定义命令…"},
-		{Key: "group", Label: "新建分组…"},
+		{Key: "shell", Label: i18n.Text("create.newShell")},
+		{Key: "directory", Label: i18n.Text("create.chooseDirectory")},
+		{Key: "custom", Label: i18n.Text("picker.customCommand")},
+		{Key: "group", Label: i18n.Text("create.newGroup")},
 	}
 	if w.supportsSSH() {
-		items = append(items, ui.MenuItem{Key: "remote", Label: "在主机上新建", Children: w.sshMenuItems("ssh-session:")})
+		items = append(items, ui.MenuItem{Key: "remote", Label: i18n.Text("create.newOnHost"), Children: w.sshMenuItems("ssh-session:")})
 	}
 	disabled := w.client == nil || w.busy
 	for i := range items {
 		items[i].Disabled = disabled
 	}
 	if len(w.state.Settings.Recents) != 0 {
-		recent := ui.MenuItem{Label: "最近目录", Group: true}
+		recent := ui.MenuItem{Label: i18n.Text("create.recentDirectories"), Group: true}
 		for i, dir := range w.state.Settings.Recents {
 			recent.Children = append(recent.Children, ui.MenuItem{
 				Key: "recent:" + strconv.Itoa(i), Label: homePath(w.home, dir), Disabled: disabled,
@@ -96,7 +97,7 @@ func (w *Window) pickCreateDirectory() {
 	}
 	w.manager.app.Post(func() {
 		paths, err := dialog.Open(w.manager.app, dialog.FileOptions{
-			Parent: w.surface, Title: "选择工作目录", PickFolders: true, Directory: w.defaultDirectory(),
+			Parent: w.surface, Title: i18n.Text("create.chooseWorkingDirectory"), PickFolders: true, Directory: w.defaultDirectory(),
 		})
 		if err == nil && len(paths) > 0 {
 			w.openCreateAt(paths[0])
@@ -109,21 +110,21 @@ func (w *Window) customCreate(c *ui.Context) {
 		return
 	}
 	ui.Row(c, func() {
-		field := ui.Input(c, &w.customCommand).A11yLabel("自定义命令").Placeholder("输入命令").Layout(layout.Fill(), layout.MinW(0))
+		field := ui.Input(c, &w.customCommand).A11yLabel(i18n.Text("create.customCommand")).Placeholder(i18n.Text("create.enterCommand")).Layout(layout.Fill(), layout.MinW(0))
 		if w.customFocus {
 			field.Focus()
 			w.customFocus = false
 		}
 		command := model.Command{Kind: model.Custom, Text: strings.TrimSpace(w.customCommand)}
 		submitted := field.Submitted()
-		if ui.Button(c, "创建").Small().Disabled(!command.Valid() || w.busy).Clicked() || submitted && command.Valid() {
+		if ui.Button(c, i18n.Text("create.create")).Small().Disabled(!command.Valid() || w.busy).Clicked() || submitted && command.Valid() {
 			if w.customTab {
 				w.createTab(command)
 			} else {
 				w.createSession(w.defaultDirectory(), command)
 			}
 		}
-		if ui.IconButton(c, icon.Close, "取消自定义命令").Size(22, 12).Clicked() {
+		if ui.IconButton(c, icon.Close, i18n.Text("create.cancelCustomCommand")).Size(22, 12).Clicked() {
 			w.customOpen = false
 		}
 		for _, key := range c.KeysFor(field.ID()) {

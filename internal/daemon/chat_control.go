@@ -13,6 +13,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/acp"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
@@ -91,7 +92,7 @@ func (d *Daemon) createChat(request ipc.Control) ipc.Result {
 		return fail(errors.New("confirm the workspace before opening this agent chat"))
 	}
 	if len(request.Chat.Text)+len(request.Chat.Context) > 64<<10 {
-		return fail(errors.New("草稿超过 64 KiB"))
+		return fail(i18n.NewError("backend.chatDraftTooLong"))
 	}
 	var command agent.StartRequest
 	if !waitForTrust {
@@ -156,13 +157,13 @@ func (d *Daemon) openChat(sessionID, cwd string, key model.ConversationKey, comm
 		return ipc.Result{SessionID: sessionID, TabID: tabID, State: new(d.State())}
 	}
 	config := chatHostConfig{ConversationID: id, Instance: instance, Generation: 1, Token: rand.Text(), Start: command, Key: key}
-	snapshot, err := launchChatHost(d.profile, config)
+	snapshot, err := launchChatHost(d.profile, config, d.language())
 	if errors.Is(err, acp.ErrAuthenticationRequired) {
 		if err := d.recordChatAuthenticationRequired(conversation); err != nil {
 			return fail(err)
 		}
 	} else if err != nil {
-		_, _ = d.chatJournal.Append(id, []agent.ChatEvent{{ID: rand.Text(), Kind: "error", Text: err.Error()}})
+		_, _ = d.chatJournal.Append(id, []agent.ChatEvent{{ID: rand.Text(), Kind: "error", Text: i18n.ErrorText(d.language(), err)}})
 	} else {
 		d.syncChatIdentity(conversation, snapshot)
 	}
@@ -177,13 +178,13 @@ func (d *Daemon) syncChatIdentity(conversation model.Conversation, snapshot ipc.
 	defer d.mu.Unlock()
 	current, known := d.state.Conversations[conversation.ID]
 	if !known || current.Owner != conversation.Owner {
-		return errors.New("对话归属已变化")
+		return i18n.NewError("backend.chatOwnershipChanged")
 	}
 	if current.Key.NativeID == snapshot.NativeID {
 		return nil
 	}
 	if current.Key.NativeID != "" {
-		return errors.New("厂商对话 ID 已变化")
+		return i18n.NewError("backend.vendorChatIDChanged")
 	}
 	next := d.state.Clone()
 	current.Key.NativeID = snapshot.NativeID
@@ -194,6 +195,7 @@ func (d *Daemon) syncChatIdentity(conversation model.Conversation, snapshot ipc.
 func (d *Daemon) chatOperation(request ipc.Control) ipc.Result {
 	d.mu.Lock()
 	conversation, known := d.state.Conversations[request.Chat.ConversationID]
+	language := d.state.Settings.Language
 	d.mu.Unlock()
 	if !known {
 		return fail(errors.New("chat no longer exists"))
@@ -205,7 +207,9 @@ func (d *Daemon) chatOperation(request ipc.Control) ipc.Result {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
 		defer cancel()
-		snapshot, err := callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "snapshot"})
+		snapshot, err := callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{
+			Op: "snapshot", Settings: model.Settings{Language: i18n.Resolve(language)},
+		})
 		if err == nil && snapshot.ChatHost != nil {
 			result.ChatHost = snapshot.ChatHost
 			d.syncChatIdentity(conversation, *snapshot.ChatHost)
@@ -227,7 +231,7 @@ func (d *Daemon) chatOperation(request ipc.Control) ipc.Result {
 		if conversation.Title == "" {
 			title = model.ChatTitle(request.Chat.Text)
 			if title == "" {
-				title = "附件"
+				title = i18n.T(language, "backend.chatAttachmentTitle")
 			}
 		}
 		if request.Chat.Context != "" {

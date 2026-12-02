@@ -200,6 +200,7 @@ func TestChatResponsiveLayout(t *testing.T) {
 			w.showSession(session.ID)
 			w.client = &client.Client{Welcome: ipc.Welcome{Capabilities: ipc.ChatComposerV1}}
 			view := w.chatView(conversation.ID)
+			view.historyClient, view.historyOwner = w.client, conversation.Owner
 			view.next = time.Now().Add(time.Hour)
 			view.host = &ipc.ChatHostSnapshot{Composer: &agent.ComposerState{
 				Models:      []agent.ComposerModel{{ID: "opus", Label: "Opus 5.5"}},

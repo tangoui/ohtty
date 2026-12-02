@@ -64,7 +64,7 @@ func TestAgentPickerGroupsAndSearch(t *testing.T) {
 func TestAgentPickerSSHRows(t *testing.T) {
 	hosts := []model.SSHHost{{ID: "staging", Name: "Staging box", User: "alice", Host: "example.test"}}
 	p := agentPicker{scope: pickerScope{Host: "local"}}
-	if !slices.ContainsFunc(p.rows("zsh", hosts, true, true), func(row agentPickerRow) bool { return row.key == "ssh-hosts" && row.group == "其他" }) {
+	if !slices.ContainsFunc(p.rows("zsh", hosts, true, true), func(row agentPickerRow) bool { return row.key == "ssh-hosts" && row.group == pickerOtherGroup }) {
 		t.Fatal("missing SSH entry in the Other section")
 	}
 	p.query = "STAGING"
@@ -87,7 +87,7 @@ func TestAgentPickerSSHRows(t *testing.T) {
 func TestAgentPickerSSHOpensAddHostWhenEmpty(t *testing.T) {
 	w := Window{agentPicker: agentPicker{open: true}}
 	w.activatePickerRow(&w.agentPicker, agentPickerRow{key: "ssh-hosts"}, false)
-	if w.agentPicker.open || !w.settingsOpen || w.settingsSection != "主机" || !w.sshForm.open || w.sshForm.host.ID != "" {
+	if w.agentPicker.open || !w.settingsOpen || w.settingsSection != hostsSection || !w.sshForm.open || w.sshForm.host.ID != "" {
 		t.Fatal("SSH entry did not open the Add Host drawer")
 	}
 }

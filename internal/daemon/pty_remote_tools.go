@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -77,5 +78,9 @@ func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {
 	default:
 		return fail(ipc.ErrProtocol)
 	}
-	return ipc.Result{Transfers: h.ssh.Transfers(), Inspect: &ipc.InspectionResult{SFTP: &ipc.SFTPStatus{Ready: h.ssh.Status().Stage == "ready", Polished: true}}}
+	language := request.Settings.Language
+	if language == i18n.System {
+		language = i18n.Chinese
+	}
+	return ipc.Result{Transfers: h.ssh.TransfersFor(language), Inspect: &ipc.InspectionResult{SFTP: &ipc.SFTPStatus{Ready: h.ssh.Status().Stage == "ready", Polished: true}}}
 }

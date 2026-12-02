@@ -1,0 +1,9 @@
+{
+  "request.hostNotFound": "Host not found",
+  "request.invalidSSHImport": "Invalid number of SSH hosts to import",
+  "request.hostInUse": "This host is still used by an SSH tab or jump host chain",
+  "request.sessionNotFound": "Session not found",
+  "request.sshPaneClosed": "The SSH pane has closed",
+  "request.previewToolAgain": "Preview and confirm the tool operation again",
+  "request.conversationHeld": "This conversation is open elsewhere"
+}
