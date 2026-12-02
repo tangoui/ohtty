@@ -130,11 +130,11 @@ func (s *Stream) Request(ctx context.Context, op string, g ipc.Grid) error {
 func (s *Stream) Resize(g ipc.Grid) error { return s.report("viewport", g) }
 func (s *Stream) Focus() error            { return s.report("focus", ipc.Grid{}) }
 
-func (s *Stream) ReportAttentionFocus(active bool) {
+func (s *Stream) ReportAttentionFocus(active, preserveUnread bool) {
 	if s.client.Welcome.Capabilities&ipc.AttentionV1 == 0 {
 		return
 	}
-	s.client.peer.Send(ipc.Marshal(ipc.Request, s.client.next.Add(1), 0, 0, ipc.Control{Op: "attentionFocus", StreamID: s.ID, Active: active}))
+	s.client.peer.Send(ipc.Marshal(ipc.Request, s.client.next.Add(1), 0, 0, ipc.Control{Op: "attentionFocus", StreamID: s.ID, Active: active, PreserveUnread: preserveUnread}))
 }
 
 func (s *Stream) Close() error {

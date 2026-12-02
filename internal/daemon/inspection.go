@@ -38,7 +38,7 @@ func (d *Daemon) inspectWithGitProgress(ctx context.Context, req ipc.Control, pr
 		return fail(os.ErrClosed)
 	}
 	switch req.Op {
-	case "openRemoteTab", "remoteFileList", "remoteFileRead", "remoteFileNavigate", "remoteFileTerminal", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "remoteTransferClear", "gitStatus", "gitLog", "gitCommitFiles", "gitDiff":
+	case "openRemoteTab", "remoteFileList", "remoteFileRead", "remoteFileChange", "remoteFileNavigate", "remoteFileTerminal", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "remoteTransferClear", "gitStatus", "gitLog", "gitCommitFiles", "gitDiff":
 		remote, hostID, directory := d.findRemoteHost(req)
 		if hostID != "" {
 			return d.remoteInspection(ctx, req, remote, hostID, directory)

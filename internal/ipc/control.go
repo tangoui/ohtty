@@ -24,6 +24,7 @@ type Start struct {
 }
 
 type HookReport struct {
+	TerminalHost                       model.TerminalHost `json:",omitzero"`
 	Agent                              model.CommandKind
 	AgentID, TurnID, Instance, Summary string
 	Reason                             model.Reason
@@ -42,6 +43,7 @@ type Control struct {
 	SSHImport       []model.SSHHost  `json:",omitempty"`
 	SSHHost         model.SSHHost    `json:",omitzero"`
 	SSHTOTP         string           `json:",omitempty"`
+	FTPSecret       string           `json:",omitempty"`
 	SSHSecret       string           `json:",omitempty"`
 	SSHAnswers      []string         `json:",omitempty"`
 	Op              string
@@ -64,6 +66,7 @@ type Control struct {
 	LiveOnly        bool              `json:",omitempty"`
 	Settings        model.Settings    `json:",omitzero"`
 	Sequence        uint64            `json:",omitempty"`
+	PreserveUnread  bool              `json:",omitempty"`
 	Active          bool              `json:",omitempty"`
 	Hook            HookReport        `json:",omitzero"`
 	Inspect         InspectionRequest `json:",omitzero"`
@@ -107,6 +110,7 @@ type Result struct {
 	Chat               *ChatResult            `json:",omitempty"`
 	ChatHost           *ChatHostSnapshot      `json:",omitempty"`
 	ToolQueued         bool                   `json:",omitempty"`
+	ChatHandoffProblem string                 `json:",omitempty"`
 	ChatCandidates     []ChatCandidate        `json:",omitempty"`
 }
 

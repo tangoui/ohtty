@@ -181,6 +181,8 @@ func RunPTYHost(args []string, stdin io.Reader) error {
 }
 
 type ptyHost struct {
+	ftpMu            sync.Mutex
+	ftp              *ftpWorkspace
 	ssh              *transport.Process
 	mu               sync.Mutex
 	config           hostConfig

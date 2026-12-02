@@ -11,6 +11,9 @@ func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {
 	if h.ssh == nil {
 		return fail(ipc.ErrProtocol)
 	}
+	if request.SSHHost.FileTransfer != nil {
+		return h.ftpTool(request)
+	}
 	switch request.Op {
 	case "sshTool":
 		if request.Name == "agentInventory" {

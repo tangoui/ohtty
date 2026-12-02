@@ -106,7 +106,10 @@ func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 		w.rememberPane(id)
 		c.Invalidate()
 	}
-	view.source.setFocused(focused && w.inputFocused)
+	if focused && id != w.notificationFocus {
+		w.notificationFocus = ""
+	}
+	view.source.setFocused(focused && w.inputFocused, id == w.notificationFocus)
 	w.terminalContextMenu(c, id, widget)
 	if view.find {
 		w.terminalFindBar(c, id, view, widget)

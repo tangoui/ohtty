@@ -179,6 +179,9 @@ func (s State) Clone() State {
 	s.SSHHosts = slices.Clone(s.SSHHosts)
 	for i := range s.SSHHosts {
 		s.SSHHosts[i].ForwardRules = slices.Clone(s.SSHHosts[i].ForwardRules)
+		if files := s.SSHHosts[i].FileTransfer; files != nil {
+			s.SSHHosts[i].FileTransfer = new(*files)
+		}
 	}
 	s.Conversations = maps.Clone(s.Conversations)
 	s.Attention = s.Attention.Clone()

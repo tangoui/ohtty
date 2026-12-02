@@ -22,7 +22,7 @@ func TestAgentPickerGroupsAndSearch(t *testing.T) {
 	}
 	keys := func() []string {
 		var result []string
-		for _, row := range p.rows("zsh") {
+		for _, row := range p.rows("zsh", nil, false, false) {
 			result = append(result, row.key)
 		}
 		return result
@@ -33,6 +33,37 @@ func TestAgentPickerGroupsAndSearch(t *testing.T) {
 	p.query = "co"
 	if got := keys(); !slices.Equal(got, []string{"codex", "claude", "copilot"}) {
 		t.Fatalf("search rows: %v", got)
+	}
+}
+
+func TestAgentPickerSSHRows(t *testing.T) {
+	hosts := []model.SSHHost{{ID: "staging", Name: "Staging box", User: "alice", Host: "example.test"}}
+	p := agentPicker{scope: pickerScope{Host: "local"}}
+	if !slices.ContainsFunc(p.rows("zsh", hosts, true, true), func(row agentPickerRow) bool { return row.key == "ssh-hosts" && row.group == "其他" }) {
+		t.Fatal("missing SSH entry in the Other section")
+	}
+	p.query = "STAGING"
+	rows := p.rows("zsh", hosts, true, true)
+	if len(rows) != 1 || rows[0].sshHost != "staging" || rows[0].label != "SSH · Staging box" || rows[0].detail != "alice@example.test" {
+		t.Fatalf("SSH search results = %+v", rows)
+	}
+	p.query, p.scope.Host = "", "staging"
+	rows = p.rows("zsh", hosts, true, true)
+	for _, key := range []string{"remote-files", "remote-git"} {
+		if !slices.ContainsFunc(rows, func(row agentPickerRow) bool { return row.key == key }) {
+			t.Fatalf("remote scope missing %s", key)
+		}
+	}
+	if slices.ContainsFunc(p.rows("zsh", hosts, true, false), func(row agentPickerRow) bool { return row.key == "remote-files" || row.key == "remote-git" }) {
+		t.Fatal("remote inspection rows require daemon support")
+	}
+}
+
+func TestAgentPickerSSHOpensAddHostWhenEmpty(t *testing.T) {
+	w := Window{agentPicker: agentPicker{open: true}}
+	w.activatePickerRow(&w.agentPicker, agentPickerRow{key: "ssh-hosts"}, false)
+	if w.agentPicker.open || !w.settingsOpen || w.settingsSection != "主机" || !w.sshForm.open || w.sshForm.host.ID != "" {
+		t.Fatal("SSH entry did not open the Add Host drawer")
 	}
 }
 

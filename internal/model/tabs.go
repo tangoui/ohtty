@@ -172,3 +172,35 @@ func (s *Session) UnmarshalJSON(b []byte) error {
 	s.ProjectFirstTab()
 	return nil
 }
+
+// MoveTabs moves all physical tabs represented by one visible tab together.
+// The IDs must follow their current order in the workspace.
+func (s *Session) MoveTabs(ids []string, target string) error {
+	if len(ids) == 1 {
+		return s.MoveTab(ids[0], target)
+	}
+	source := slices.IndexFunc(s.Tabs, func(tab Tab) bool { return len(ids) > 0 && tab.ID == ids[0] })
+	destination := slices.IndexFunc(s.Tabs, func(tab Tab) bool { return tab.ID == target })
+	if source < 0 || destination < 0 || slices.Contains(ids, target) {
+		return errors.New("tab no longer exists")
+	}
+	group := make([]Tab, 0, len(ids))
+	remaining := make([]Tab, 0, len(s.Tabs))
+	for _, tab := range s.Tabs {
+		if slices.Contains(ids, tab.ID) {
+			group = append(group, tab)
+		} else {
+			remaining = append(remaining, tab)
+		}
+	}
+	if len(group) != len(ids) {
+		return errors.New("tab no longer exists")
+	}
+	index := slices.IndexFunc(remaining, func(tab Tab) bool { return tab.ID == target })
+	if source < destination {
+		index++
+	}
+	s.Tabs = slices.Insert(remaining, index, group...)
+	s.ProjectFirstTab()
+	return nil
+}

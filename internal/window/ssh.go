@@ -19,6 +19,9 @@ func (w *Window) supportsSSH() bool {
 func (w *Window) sshMenuItems(prefix string) []ui.MenuItem {
 	items := make([]ui.MenuItem, 0, len(w.state.SSHHosts)+1)
 	for _, h := range w.state.SSHHosts {
+		if prefix != "sftp:" && !h.HasSSH() {
+			continue
+		}
 		items = append(items, ui.MenuItem{Key: prefix + h.ID, Label: h.Name, Icon: lucide.Server})
 	}
 	return append(items, ui.MenuItem{Key: "ssh-settings", Label: "管理 SSH 主机…", Icon: lucide.Settings})
@@ -38,6 +41,9 @@ func (w *Window) runSSHEntry(action string) bool {
 		newSession bool
 	}{{"ssh-tab:", false}, {"ssh-session:", true}} {
 		if id, ok := strings.CutPrefix(action, entry.prefix); ok {
+			if host := w.state.SSHHost(id); host == nil || !host.HasSSH() {
+				return true
+			}
 			session := w.view.session
 			directory := ""
 			if entry.newSession {
@@ -61,11 +67,15 @@ func (w *Window) runSSHEntry(action string) bool {
 }
 
 func (w *Window) openSFTPHost(host string) {
-	if !w.remoteToolsAvailable() {
+	if !w.remoteToolsAvailable() || !w.fileTransferEnabled(host) {
+		return
+	}
+	if h := w.state.SSHHost(host); h.TransferConfig().Protocol != model.SFTP {
+		w.openHostFileTab(w.view.session, "", "", host)
 		return
 	}
 	if session := w.state.Session(w.view.session); session != nil {
-		if current := w.currentTab(session); current != nil && current.HostID == host {
+		if current := w.currentTab(session); current != nil && current.Kind == model.SSHTab && current.HostID == host {
 			w.openRemoteTab(model.SFTPTab, nil)
 			return
 		}
@@ -75,8 +85,7 @@ func (w *Window) openSFTPHost(host string) {
 			}
 			for _, pane := range tab.Panes {
 				if pane.Status == model.Running {
-					w.showPane(pane.ID)
-					w.sftpAfterConnect = pane.ID
+					w.openHostFileTab(session.ID, tab.ID, pane.ID, host)
 					return
 				}
 			}

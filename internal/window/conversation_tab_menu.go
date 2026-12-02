@@ -1,0 +1,130 @@
+package window
+
+import (
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/layout"
+)
+
+func (w *Window) conversationMenuItems(session model.Session, entry conversationTab) []ui.MenuItem {
+	group := entry.group
+	conversation := group.conversation
+	pending := conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Problem == ""
+	hasNative := agent.ValidSessionID(group.provider, conversation.Key.NativeID)
+	if group.terminal.pane != nil {
+		hasNative = hasNative || agent.ValidSessionID(group.provider, group.terminal.pane.AgentID)
+	}
+	view := w.chats[conversation.ID]
+	busyChat := view != nil && (view.sending || view.host != nil && (view.host.Working || len(view.host.Pending) > 0))
+	terminal := ui.MenuItem{Key: "terminal", Label: "继续在终端", Icon: lucide.Terminal, Disabled: pending}
+	chat := ui.MenuItem{Key: "chat", Label: "继续用聊天", Icon: lucide.MessageCircle, Disabled: pending}
+	switch conversation.Owner.Surface {
+	case "chat":
+		terminal.Disabled = pending || !hasNative || busyChat
+		if !hasNative {
+			terminal.Label += "（对话尚未保存 ID）"
+		}
+	case "terminal", "":
+		source, pane := w.terminalHandoffSource(conversation)
+		if conversation.Owner.Surface == "" {
+			source, pane = &session, group.terminal.pane
+		}
+		if source == nil || pane == nil {
+			terminal.Disabled, chat.Disabled = true, true
+			break
+		}
+		chat = w.terminalChatMenuItem(*source, *pane, chat.Key, chat.Label, "")
+		chat.Disabled = chat.Disabled || pending || !terminalChatEligible(source.TabForPane(pane.ID), pane)
+	}
+	return []ui.MenuItem{
+		terminal,
+		chat,
+		{Key: "fork", Label: "分叉对话", Icon: lucide.GitFork, Disabled: pending || !hasNative || agent.SessionSupportFor(group.provider).Fork != agent.Supported},
+		{Divider: true},
+		{Key: "close", Label: "关闭当前形态", Icon: lucide.X, Disabled: pending},
+	}
+}
+
+func (w *Window) conversationMenu(c *ui.Context, session model.Session, entry conversationTab, title string, height float32) bool {
+	menu := ui.Dropdown(c, w.conversationMenuItems(session, entry)).Trigger(ui.TriggerClick).Body(func() {
+		ui.Button(c, entry.shape()).Small().Icon(lucide.ChevronDown).
+			A11yLabel(title+" · "+entry.shape()+"形态菜单").Layout(layout.H(height), layout.Shrink(0))
+	})
+	action := menu.Clicked()
+	if action != "" {
+		w.conversationAction(session, entry, action)
+	}
+	return action != ""
+}
+
+func (w *Window) conversationAction(session model.Session, entry conversationTab, action string) {
+	group, conversation := entry.group, entry.group.conversation
+	terminal := group.terminal
+	switch action {
+	case "terminal":
+		if conversation.Owner.Surface == "chat" && group.chat.ID != "" {
+			w.showSession(session.ID)
+			w.continueChatInTerminal(w.chatView(conversation.ID), conversation, group.chat.ID)
+		} else if source, pane := w.terminalHandoffSource(conversation); source != nil {
+			tab := source.TabForPane(pane.ID)
+			if pane.Status != model.Running && pane.Command.Kind != model.Shell {
+				w.showSession(source.ID)
+				w.activateTabLocally(tab.ID)
+				w.restart(pane.ID)
+			} else {
+				w.selectConversationEntry(source.ID, conversationTab{tab: *tab, pane: pane})
+			}
+		} else if terminal.pane != nil {
+			w.selectConversationEntry(session.ID, conversationTab{tab: terminal.tab, pane: terminal.pane})
+		}
+	case "chat":
+		if conversation.Owner.Surface == "chat" && group.chat.ID != "" {
+			w.selectConversationEntry(session.ID, conversationTab{tab: group.chat})
+			return
+		}
+		if source, pane := w.terminalHandoffSource(conversation); source != nil {
+			w.requestTerminalChat(source.ID, pane.ID, "", true)
+		} else if conversation.Owner.Surface == "" && terminal.pane != nil {
+			w.requestTerminalChat(session.ID, terminal.pane.ID, "", true)
+		}
+	case "fork":
+		w.showSession(session.ID)
+		if group.chat.ID != "" && agent.ValidSessionID(group.provider, conversation.Key.NativeID) {
+			w.forkTerminalConversation(ipc.Control{SessionID: session.ID, TabID: group.chat.ID,
+				Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation}})
+		} else if terminal.pane != nil {
+			w.forkTerminalConversation(ipc.Control{SessionID: session.ID, TabID: terminal.tab.ID, PaneID: terminal.pane.ID})
+		}
+	case "close":
+		w.closeConversationEntry(session, entry)
+	}
+}
+
+func (w *Window) closeConversationEntry(session model.Session, entry conversationTab) {
+	w.showSession(session.ID)
+	if entry.pane != nil && len(entry.tab.Panes) > 1 {
+		w.closePane(entry.pane.ID)
+	} else {
+		w.closeTab(entry.tab.ID)
+	}
+}
+
+func (w *Window) conversationStatus(entry conversationTab) statusAppearance {
+	if entry.pane != nil {
+		return w.appearance(*entry.pane)
+	}
+	if entry.tab.Kind == model.ChatTab {
+		status := w.appearance(model.Pane{ID: entry.tab.ID})
+		if status.projectBadge() {
+			return status
+		}
+		if view := w.chats[entry.tab.ConversationID]; view != nil && view.host != nil && view.host.Working {
+			return paneAppearance(model.Pane{Status: model.Running}, 0)
+		}
+		return status
+	}
+	return w.sessionAppearance(model.Session{Panes: entry.tab.Panes})
+}

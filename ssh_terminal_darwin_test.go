@@ -21,6 +21,8 @@ import (
 	"github.com/tangoui/ohtty/internal/client"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/automation"
+	"github.com/tangoui/tango/ui/a11y"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/proxy"
 )
@@ -181,6 +183,11 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 		t.Fatalf("confirmed fingerprint is missing its trust timestamp: %+v", known)
 	}
 	call(probe)
+	if os.Getenv("OHTTY_SSH_PICKER_EVIDENCE") != "" {
+		podman("exec", "--user", host.User, id, "git", "-C", "/home/"+host.User, "init", "-b", "main")
+		verifySSHPicker(t, root, host, call)
+		return
+	}
 	testRemoteAIToolOperation(t, podman, id, created, remote)
 	attach := func() *client.Stream {
 		t.Helper()
@@ -319,6 +326,84 @@ func TestPodmanSSHHostedTerminal(t *testing.T) {
 	state, err := os.ReadFile(filepath.Join(root, "state.json"))
 	if err != nil || strings.Contains(string(state), "fixture-password") {
 		t.Fatal("password was recorded in state")
+	}
+}
+
+func verifySSHPicker(t *testing.T, root string, host model.SSHHost, call func(ipc.Control) ipc.Result) {
+	t.Helper()
+	workspace := call(ipc.Control{Op: "create", Name: "SSH 选择器", Dir: root, Command: model.Command{Kind: model.Shell}})
+	host.Name, host.Production = "Staging fixture", true
+	call(ipc.Control{Op: "saveSSHHost", SSHHost: host})
+	for _, appearance := range []string{"light", "dark"} {
+		app := automation.Launch(t, ".", "--data-dir", root, "--session", workspace.SessionID, "--appearance", appearance)
+		win := ohttyWindow(app)
+		open := func() {
+			win.Find(a11y.RoleButton, "新建标签页选项").Click()
+			win.Find(a11y.RoleTextbox, "搜索 AI 工具").WaitState(a11y.Focused)
+		}
+		save := func(name string) {
+			// Accessibility can publish the modal before its opening animation.
+			time.Sleep(240 * time.Millisecond)
+			win.SaveScreenshot(filepath.Join(os.Getenv("OHTTY_SSH_PICKER_EVIDENCE"), name+"-"+appearance+".png"))
+		}
+		open()
+		win.Find(a11y.RoleButton, "SSH 主机…").Wait()
+		win.Type("ssh 主机")
+		win.Find(a11y.RoleButton, "SSH 主机…").WaitState(a11y.Selected)
+		win.Press("Enter")
+		win.Find(a11y.RoleTextbox, "搜索 SSH 主机").WaitState(a11y.Focused)
+		win.Find(a11y.RoleButton, "SSH · Staging fixture").WaitState(a11y.Selected)
+		save("host-list")
+		win.Press("Escape")
+		win.Find(a11y.RoleDialog, "选择 SSH 主机").WaitGone()
+		open()
+		win.Type("staging fixture")
+		win.Find(a11y.RoleButton, "SSH · Staging fixture").WaitState(a11y.Selected)
+		save("host-search")
+		win.Press("Enter")
+		win.Find(a11y.RoleDialog, "新建标签页").WaitGone()
+		win.Find(a11y.RoleButton, "提交认证").Wait()
+		state := call(ipc.Control{Op: "list"}).State.Session(workspace.SessionID)
+		opened := state.Tab(state.ActiveTab)
+		if opened == nil || opened.Kind != model.SSHTab || opened.HostID != host.ID || len(opened.Panes) == 0 {
+			t.Fatalf("search did not create a workspace SSH tab: %+v", opened)
+		}
+		pane := opened.Panes[0].ID
+		request := ipc.Control{Op: "sshStatus", SessionID: workspace.SessionID, PaneID: pane}
+		status := call(request).SSH
+		request.Op, request.Sequence, request.SSHAnswers = "sshAnswer", status.PromptID, []string{"fixture-password"}
+		call(request)
+		for deadline := time.Now().Add(6 * time.Second); ; {
+			status = call(ipc.Control{Op: "sshStatus", SessionID: workspace.SessionID, PaneID: pane}).SSH
+			if status.Stage == "ready" {
+				break
+			}
+			if status.Stage == "failed" || time.Now().After(deadline) {
+				t.Fatalf("SSH picker connection did not become ready: %+v", status)
+			}
+			time.Sleep(35 * time.Millisecond)
+		}
+		open()
+		win.Type("远程")
+		win.Find(a11y.RoleButton, "远程文件").Wait()
+		win.Find(a11y.RoleButton, "远程 Git").Wait()
+		save("remote-actions")
+		win.Find(a11y.RoleButton, "远程 Git").Click()
+		win.FindContains(a11y.RoleTab, "Git · ").WaitState(a11y.Selected)
+		open()
+		win.Type("远程文件")
+		win.Find(a11y.RoleButton, "远程文件").WaitState(a11y.Selected)
+		win.Press("Enter")
+		win.FindContains(a11y.RoleTab, "远程文件 · ").WaitState(a11y.Selected)
+		app.Quit()
+		updated := call(ipc.Control{Op: "list"}).State.Session(workspace.SessionID)
+		var tabs []string
+		for _, tab := range updated.Tabs {
+			if tab.HostID == host.ID {
+				tabs = append(tabs, tab.ID)
+			}
+		}
+		call(ipc.Control{Op: "closeTabs", SessionID: workspace.SessionID, IDs: tabs})
 	}
 }
 

@@ -3,6 +3,7 @@ package window
 import (
 	"crypto/rand"
 	"strings"
+	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -57,93 +58,149 @@ func (w *Window) tabChatPane(tab model.Tab) string {
 	return ""
 }
 
+func terminalChatRestriction(pane model.Pane) string {
+	provider := paneConversationProvider(pane)
+	if pane.Status == model.Running && pane.Command.Kind == model.Shell {
+		if running := agent.DetectProgram(pane.Foreground); running != "" {
+			provider = agent.SessionProvider(running)
+		}
+	}
+	if provider == "" {
+		return ""
+	}
+	support := agent.SessionSupportFor(provider)
+	if !support.Chat || support.Resume != agent.Supported {
+		return "此 Agent 不支持按对话 ID 续接"
+	}
+	return ""
+}
+
+func (w *Window) terminalChatTrusted(session model.Session, pane model.Pane) bool {
+	if conversation := w.state.Conversations[pane.ConversationID]; conversation.ID != "" &&
+		conversation.Owner.Surface == "terminal" && conversation.Owner.Instance == pane.ID {
+		return w.chatDirectoryTrusted(conversation.CWD)
+	}
+	if pane.AgentDirectory != "" {
+		return w.chatDirectoryTrusted(pane.AgentDirectory)
+	}
+	if pane.CurrentDir != "" && !pane.CurrentDirRemote {
+		return w.chatDirectoryTrusted(pane.CurrentDir)
+	}
+	return w.chatDirectoryTrusted(session.Dir)
+}
+
+func (w *Window) terminalChatMenuItem(session model.Session, pane model.Pane, key, label, shortcut string) ui.MenuItem {
+	item := ui.MenuItem{Key: key, Label: label, Icon: lucide.MessageCircle, Shortcut: shortcut}
+	if reason := terminalChatRestriction(pane); reason != "" {
+		item.Disabled = true
+		item.Label += "（" + reason + "）"
+	} else if agent.ChatNeedsTrust(paneConversationProvider(pane)) && !w.terminalChatTrusted(session, pane) {
+		item.Label += "（信任目录）"
+	}
+	return item
+}
+
 func (w *Window) confirmTerminalHandoff(paneID string) {
-	w.openTerminalChat(w.view.session, paneID, false)
+	w.requestTerminalChat(w.view.session, paneID, "", false)
 }
 
-func (w *Window) openTerminalChat(sessionID, paneID string, trust bool) {
-	w.openTerminalChatWithID(sessionID, paneID, "", trust)
-}
-
-func (w *Window) openTerminalChatWithID(sessionID, paneID, nativeID string, trust bool) {
-	w.requestTerminalChat(sessionID, paneID, nativeID, "", trust, false)
-}
-
-func (w *Window) requestTerminalChat(sessionID, paneID, nativeID, conversationID string, trust, takeover bool) {
+func (w *Window) requestTerminalChat(sessionID, paneID, nativeID string, trust bool) {
 	session := w.state.Session(sessionID)
-	if !w.canHandoffChat() || session == nil || !terminalChatEligible(session.TabForPane(paneID), session.Pane(paneID)) {
+	if !w.canHandoffChat() || session == nil {
 		return
 	}
 	pane := session.Pane(paneID)
-	if pane.AgentDirectory != "" {
-		trust = trust || w.chatDirectoryTrusted(pane.AgentDirectory)
-	} else if pane.CurrentDir != "" && !pane.CurrentDirRemote {
-		trust = trust || w.chatDirectoryTrusted(pane.CurrentDir)
-	} else {
-		trust = trust || w.chatDirectoryTrusted(session.Dir)
+	if !terminalChatEligible(session.TabForPane(paneID), pane) {
+		return
 	}
-	w.call(ipc.Control{Op: "terminalToChat", SessionID: session.ID, PaneID: paneID,
-		Chat: ipc.ChatRequest{ClientID: rand.Text(), Trusted: trust, DeferTrust: true, NativeID: nativeID, Takeover: takeover, ConversationID: conversationID}}, func(result ipc.Result) {
-		w.openDraftChat(result, "")
+	trust = trust || w.terminalChatTrusted(*session, *pane)
+	request := ipc.ChatRequest{ClientID: rand.Text(), Trusted: trust, DeferTrust: true, NativeID: nativeID, Takeover: true}
+	if current := w.state.Conversations[pane.ConversationID]; current.Owner.Surface == "terminal" && current.Owner.Instance == paneID {
+		request.ConversationID, request.Generation = current.ID, current.Owner.Generation
+	}
+	w.call(ipc.Control{Op: "terminalToChat", SessionID: sessionID, PaneID: paneID, Chat: request}, func(result ipc.Result) {
 		if target := w.state.Session(result.SessionID).Tab(result.TabID); target != nil {
 			view := w.chatView(target.ConversationID)
 			view.handoffCandidates = result.ChatCandidates
+			view.handoffProblem = result.ChatHandoffProblem
+			view.next = time.Time{}
+			if current := w.state.Conversations[target.ConversationID]; current.Owner.Surface == "chat" {
+				if result.ChatHost != nil {
+					view.host = result.ChatHost
+				}
+				view.focusComposer = true
+			}
 		}
+		w.openDraftChat(result, "")
 	})
 }
 
-func (w *Window) chatTerminalBanner(c *ui.Context, conversation model.Conversation) {
-	var sessionID, tabID, title string
-	for _, session := range w.state.Sessions {
-		if tab := session.TabForPane(conversation.Owner.Instance); tab != nil {
-			sessionID, tabID, title = session.ID, tab.ID, w.tabTitle(session, *tab)
-			break
-		}
-	}
-	if conversation.Key.NativeID == "" {
-		w.chatHandoffCandidates(c, conversation, sessionID, tabID)
-		return
-	}
-	message := "对话已移交终端 · 只读历史"
-	if title != "" {
-		message = "对话已在「" + title + "」中继续 · 只读历史"
-	}
-	problem := conversation.PendingHandoff.Problem
-	reopen := conversation.Key.AgentID == "codex" &&
-		(conversation.CodexShared && problem != "" || strings.Contains(problem, "Codex 共享后台"))
-	if reopen {
-		problem = "这个 Codex 是在终端里直接启动的，聊天暂时无法接管。重新打开后会继续同一个对话。"
-	}
-	conversationHandoffBanner(c, lucide.Terminal, message, problem, func() {
-		if tabID != "" {
-			if reopen {
-				if ui.Button(c, "用 ohtty 重新打开").Small().Primary().Disabled(w.busy).Clicked() {
-					w.call(ipc.Control{Op: "reopenChatTerminal", SessionID: sessionID,
-						Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation}}, func(result ipc.Result) {
-						w.showSession(result.SessionID)
-						w.selectTab(result.TabID)
-						w.setPane(result.PaneID)
-					})
-				}
-			} else {
-				label := "在聊天中接管"
-				if agent.ChatNeedsTrust(conversation.Key.AgentID) && !w.chatDirectoryTrusted(conversation.CWD) {
-					label = "信任目录并接管"
-				}
-				if w.busy {
-					label = "正在接管…"
-				}
-				if ui.Button(c, label).Small().Primary().Disabled(w.busy).Clicked() {
-					w.requestTerminalChat(sessionID, conversation.Owner.Instance, "", conversation.ID, true, true)
-				}
-			}
-			if ui.Button(c, "前往终端").Small().Icon(lucide.ArrowRight).Clicked() {
-				w.showSession(sessionID)
-				w.selectTab(tabID)
-				w.setPane(conversation.Owner.Instance)
+func (w *Window) terminalHandoffSource(conversation model.Conversation) (*model.Session, *model.Pane) {
+	if conversation.Owner.Surface == "terminal" {
+		for i := range w.state.Sessions {
+			session := &w.state.Sessions[i]
+			if pane := session.Pane(conversation.Owner.Instance); pane != nil {
+				return session, pane
 			}
 		}
-	})
+	}
+	return nil, nil
+}
+
+func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversation, view *chatView) {
+	source, _ := w.terminalHandoffSource(conversation)
+	problem := view.handoffProblem
+	if problem == "" {
+		problem = conversation.PendingHandoff.Problem
+	}
+	if problem == "" {
+		problem = "请重试切换到聊天"
+		if w.busy {
+			problem = "正在切换到聊天…"
+		}
+	}
+	trust := agent.ChatNeedsTrust(conversation.Key.AgentID) && !w.chatDirectoryTrusted(conversation.CWD)
+	ui.Row(c, func() {
+		ui.Tooltip(c, problem, func() {
+			ui.Text(c, problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		})
+		label := "重试"
+		if trust {
+			label = "信任目录并重试"
+		}
+		if ui.Button(c, label).Small().Text().Disabled(w.busy || source == nil).Clicked() {
+			w.requestTerminalChat(source.ID, conversation.Owner.Instance, "", trust)
+		}
+		if source != nil && conversation.Key.AgentID == "codex" && strings.Contains(problem, "重新打开后") {
+			if ui.Button(c, "用 ohtty 重新打开").Small().Text().Disabled(w.busy).Clicked() {
+				w.call(ipc.Control{Op: "reopenChatTerminal", SessionID: source.ID,
+					Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation}}, func(result ipc.Result) {
+					w.showSession(result.SessionID)
+					w.selectTab(result.TabID)
+					w.setPane(result.PaneID)
+				})
+			}
+		}
+		if conversation.Key.NativeID == "" && len(view.handoffCandidates) > 0 {
+			if ui.Button(c, "从最近对话中选择").Small().Text().Disabled(w.busy || source == nil).Clicked() {
+				view.handoffCandidatesOpen = !view.handoffCandidatesOpen
+			}
+		}
+	}, layout.Middle(), layout.Gap(6))
+	if source != nil && conversation.Key.NativeID == "" && view.handoffCandidatesOpen {
+		for _, item := range view.handoffCandidates {
+			ui.Key(c, item.ID, func() {
+				label := item.Title + " · " + item.Updated.Local().Format("01-02 15:04")
+				if ui.Button(c, label).Small().Text().Disabled(w.busy).Clicked() {
+					w.requestTerminalChat(source.ID, conversation.Owner.Instance, item.ID, trust)
+				}
+			})
+		}
+	}
+	ui.Column(c, func() {
+		ui.TextArea(c, &view.draft).A11yLabel("聊天消息").Disabled(true).Variant("borderless").AutoSize(2, 2).Layout(layout.MinW(0))
+	}, layout.PadVH(6, 9)).Border(1, c.Theme.BorderSecondary).Radius(12)
+	view.composerFocused = false
 }
 
 func conversationHandoffBanner(c *ui.Context, glyph *icon.Icon, message, detail string, actions func()) {
@@ -204,33 +261,20 @@ func (w *Window) terminalChatBanner(c *ui.Context, destination paneChatDestinati
 	})
 }
 
-func (w *Window) chatHandoffCandidates(c *ui.Context, conversation model.Conversation, sessionID, tabID string) {
-	view := w.chatView(conversation.ID)
-	ui.Column(c, func() {
-		ui.Row(c, func() {
-			ui.Text(c, "没找到这个终端的对话").Size(12.5).Secondary().Layout(layout.Grow(1), layout.MinW(0))
-			if tabID != "" && ui.Button(c, "从最近对话中选择").Small().Disabled(w.busy).Clicked() {
-				view.handoffCandidatesOpen = !view.handoffCandidatesOpen
-				if view.handoffCandidatesOpen && len(view.handoffCandidates) == 0 {
-					w.openTerminalChat(sessionID, conversation.Owner.Instance, false)
-				}
-			}
-		}, layout.H(44), layout.Middle(), layout.Gap(8))
-		if view.handoffCandidatesOpen {
-			if len(view.handoffCandidates) == 0 {
-				ui.Text(c, "此目录尚无可续接的已保存对话。").Size(12).Secondary()
-			}
-			for _, item := range view.handoffCandidates {
-				ui.Key(c, item.ID, func() {
-					label := item.Title + " · " + item.Updated.Local().Format("01-02 15:04")
-					if ui.Button(c, label).Small().Text().Disabled(w.busy).Clicked() {
-						w.openTerminalChatWithID(sessionID, conversation.Owner.Instance, item.ID, false)
-					}
-				})
-			}
+func (w *Window) chatTerminalReturnRetry(c *ui.Context, tabID string, conversation model.Conversation, view *chatView) {
+	pending := conversation.PendingHandoff
+	problem := view.problem
+	if problem == "" {
+		problem = pending.Problem
+	}
+	ui.Row(c, func() {
+		ui.Tooltip(c, problem, func() {
+			ui.Text(c, problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		})
+		if ui.Button(c, "重试").Small().Text().Disabled(view.sending || pending.Stage == "releasing").Clicked() {
+			w.continueChatInTerminal(view, conversation, tabID)
 		}
-	}, layout.Gap(4), layout.PadVH(0, 14)).Bg(c.Theme.ItemHoverBg)
-	pickerDivider(c)
+	}, layout.Middle(), layout.Gap(6))
 }
 
 func (w *Window) continueChatInTerminal(view *chatView, conversation model.Conversation, tabID string) {

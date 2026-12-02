@@ -39,27 +39,30 @@ func TestChatComposerAppearance(t *testing.T) {
 				palette = theme.Shadcn(theme.Dark())
 			}
 			w := Window{client: &client.Client{Welcome: ipc.Welcome{Capabilities: ipc.ChatComposerV1}}}
-			conversation := model.Conversation{ID: "fixture", CWD: "/projects/ohtty", Key: model.ConversationKey{AgentID: "codex", HostID: "local"},
-				Owner: model.ConversationOwner{Surface: "chat"}, Composer: agent.ComposerSelection{Model: "model-1", Effort: "medium"}}
-			provider, _ := agent.Lookup("codex")
+			conversation := model.Conversation{ID: "fixture", CWD: "/projects/ohtty", Key: model.ConversationKey{AgentID: "claude", HostID: "local"},
+				Owner: model.ConversationOwner{Surface: "chat"}}
+			provider, _ := agent.Lookup("claude")
 			models := []agent.ComposerModel{
-				{ID: "model-1", Label: "Fixture One", Provider: "OpenAI", ModelID: "fixture-1",
+				{ID: "opus", Label: "Opus 5.5", Provider: "Anthropic", ModelID: "claude-opus-5-5",
 					Efforts: []agent.ComposerOption{{ID: "low", Label: "Low"}, {ID: "medium", Label: "Med"}, {ID: "high", Label: "High"}, {ID: "xhigh", Label: "XHigh"}, {ID: "max", Label: "Max"}},
 					Speeds:  []agent.ComposerOption{{ID: "priority", Label: "快速"}, {ID: agent.StandardSpeed, Label: "标准"}}},
-				{ID: "model-2", Label: "Fixture Two", Provider: "OpenAI", ModelID: "fixture-2"},
-				{ID: "model-3", Label: "Fixture Three", Provider: "OpenAI", ModelID: "fixture-3"},
+				{ID: "fable", Label: "Fable 5", Provider: "Anthropic", ModelID: "claude-fable-5"},
+				{ID: "sonnet", Label: "Sonnet 5", Provider: "Anthropic", ModelID: "claude-sonnet-5"},
+				{ID: "haiku", Label: "Haiku 5.5", Provider: "Anthropic", ModelID: "claude-haiku-5-5"},
 			}
 			view := &chatView{host: &ipc.ChatHostSnapshot{Composer: &agent.ComposerState{Models: models,
-				Default: agent.ComposerSelection{Model: "model-1", Permission: "read-only"},
-				Current: agent.ComposerSelection{Model: "model-1", Permission: "read-only"},
+				Default: agent.ComposerSelection{Model: "opus", Effort: "medium", Permission: "read-only"},
+				Current: agent.ComposerSelection{Model: "opus", Effort: "medium", Permission: "read-only"},
 				Permissions: []agent.ComposerOption{{ID: "read-only", Label: "只读 · 按需审批"},
 					{ID: "workspace-write", Label: "工作区写入 · 按需审批"}, {ID: "full-access", Label: "完全访问 · 无审批", Dangerous: true}}}}}
+			const message = "请检查聊天输入框的模型面板"
+			view.rows = []agent.ChatEvent{{ID: "user", Role: "user", Text: message}}
 			driver := ui.NewDriver(func(c *ui.Context) {
 				ui.Column(c, func() {
-					ui.Column(c, func() {}, layout.Grow(1))
+					w.chatTimeline(c, conversation, view, provider)
 					chatColumn(c, func() { w.chatFooter(c, conversation, view, provider) })
 				}, layout.Fill())
-			}, ui.DriverOptions{Width: 760, Height: 485, Accessibility: true, Theme: palette})
+			}, ui.DriverOptions{Width: 760, Height: 510, Accessibility: true, Theme: palette})
 			driver.Settle()
 			if _, ok := driver.A11yFind(a11y.RoleGroup, name); !ok {
 				t.Fatalf("status line missing computer name %q", name)
@@ -81,19 +84,47 @@ func TestChatComposerAppearance(t *testing.T) {
 				driver.Click(geom.Pt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2))
 				driver.Settle()
 			}
+			send, ok := driver.A11yFind(a11y.RoleButton, "发送")
+			if !ok || send.States&a11y.Disabled == 0 {
+				t.Fatal("empty draft did not disable send")
+			}
 			capture("idle")
+			view.draft = "下一条消息"
+			driver.Frame()
+			driver.Settle()
+			if send, ok := driver.A11yFind(a11y.RoleButton, "发送"); !ok || send.States&a11y.Disabled != 0 {
+				t.Fatal("draft did not enable send")
+			}
+			capture("ready")
+			view.draft = ""
+			driver.Frame()
+			driver.Settle()
 			click(a11y.RoleButton, "模型和推理强度")
 			if _, ok := driver.A11yFind(a11y.RoleTextbox, "搜索模型"); !ok {
 				t.Fatal("model panel failed to open")
 			}
+			panel, panelOK := driver.A11yFind(a11y.RoleDialog, "模型和推理强度")
+			bubble, bubbleOK := driver.A11yFind(a11y.RoleText, message)
+			if !panelOK || !bubbleOK || panel.Bounds.Y < bubble.Bounds.Y+bubble.Bounds.H {
+				t.Fatalf("model panel obscures the user message: panel=%v message=%v", panel.Bounds, bubble.Bounds)
+			}
+			if item, ok := driver.A11yFind(a11y.RoleButton, "CLI 默认"); !ok || item.States&a11y.Selected == 0 {
+				t.Fatal("CLI default model row is not selected")
+			}
+			if item, ok := driver.A11yFind(a11y.RoleButton, "Med"); !ok || item.States&a11y.Selected == 0 {
+				t.Fatal("CLI default effort is not selected")
+			}
+			driver.Resize(760, 610)
+			driver.Frame()
+			driver.Settle()
 			capture("models")
 			click(a11y.RoleTextbox, "搜索模型")
-			driver.Type("fixture-2")
+			driver.Type("claude-fable-5")
 			driver.Settle()
-			if _, ok := driver.A11yFind(a11y.RoleButton, "Fixture Two"); !ok {
+			if _, ok := driver.A11yFind(a11y.RoleButton, "Fable 5"); !ok {
 				t.Fatal("missing filtered model")
 			}
-			if _, ok := driver.A11yFind(a11y.RoleButton, "Fixture One"); ok {
+			if _, ok := driver.A11yFind(a11y.RoleButton, "Opus 5.5"); ok {
 				t.Fatal("non-matching model remained")
 			}
 			driver.Click(geom.Pt(15, 40))

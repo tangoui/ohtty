@@ -33,7 +33,8 @@ type launch struct {
 	profile           ipc.Profile
 	daemon, newWindow bool
 	session           string
-	pane              string
+	pane, tab         string
+	notification      bool
 	settings          bool
 	permission        bool
 	appearance        string
@@ -50,6 +51,8 @@ func parseLaunch(args []string, executable string) (launch, error) {
 	root := flags.String("data-dir", "", "")
 	flags.StringVar(&l.session, "session", "", "")
 	flags.StringVar(&l.pane, "pane", "", "")
+	flags.StringVar(&l.tab, "tab", "", "")
+	flags.BoolVar(&l.notification, "notification", false, "")
 	flags.BoolVar(&l.settings, "settings", false, "")
 	flags.BoolVar(&l.permission, "notification-permission", false, "")
 	flags.BoolVar(&l.newWindow, "new-window", false, "")
@@ -162,7 +165,9 @@ func run() error {
 		manager.OnRequestPermission(func() {
 			_ = appctl.LaunchHelper(helperApp, append(roleArgs(helper, cfg.profile), "--notification-permission")...)
 		})
-		openWindow = func(l launch) { manager.OpenTarget(l.session, l.pane, l.newWindow, l.appearance, l.settings) }
+		openWindow = func(l launch) {
+			manager.OpenTarget(l.session, l.tab, l.pane, l.newWindow, l.appearance, l.settings, l.notification)
+		}
 		app.OnReady(func() {
 			m := menu.New()
 			section := m.Submenu(appName)
@@ -178,6 +183,7 @@ func run() error {
 }
 
 func main() {
+	host := notificationHookHost(os.Args)
 	if err := envscrub.ScrubProcess(); err != nil {
 		log.Print(err)
 		os.Exit(1)
@@ -238,10 +244,10 @@ func main() {
 			}
 			return
 		case "notify":
-			agenthook.Run(os.Args[2:], os.Stdin, os.LookupEnv)
+			agenthook.Run(os.Args[2:], os.Stdin, os.LookupEnv, host)
 			return
 		case "notify-chain":
-			os.Exit(notifyChain(os.Args[2:]))
+			os.Exit(notifyChain(os.Args[2:], host))
 		}
 	}
 	if err := run(); err != nil {

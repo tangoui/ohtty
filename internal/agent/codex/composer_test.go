@@ -27,7 +27,7 @@ func TestCodexComposerKeepsConfiguredSandbox(t *testing.T) {
 
 func TestCodexComposerModelListAndTurn(t *testing.T) {
 	var listed modelListPage
-	if err := json.Unmarshal([]byte(`{"nextCursor":"next","data":[{"id":"one","model":"open-one","displayName":"One","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"low"}],"serviceTiers":[{"id":"priority","name":"Fast"}],"inputModalities":["image"]},{"id":"two","model":"open-two","displayName":"Two","supportedReasoningEfforts":[{"reasoningEffort":"high"}]}]}`), &listed); err != nil {
+	if err := json.Unmarshal([]byte(`{"nextCursor":"next","data":[{"id":"one","model":"open-one","displayName":"One","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"low"}],"serviceTiers":[{"id":"priority","name":"Fast"}],"inputModalities":["image"]},{"id":"two","model":"open-two","displayName":"One","supportedReasoningEfforts":[{"reasoningEffort":"high"}]}]}`), &listed); err != nil {
 		t.Fatal(err)
 	}
 	base := threadResult{Model: "open-one", ModelProvider: "test", ReasoningEffort: "low", ApprovalPolicy: json.RawMessage(`"on-request"`), Sandbox: json.RawMessage(`{"type":"readOnly","networkAccess":false}`)}
@@ -36,6 +36,12 @@ func TestCodexComposerModelListAndTurn(t *testing.T) {
 	r.setComposerModels(listed.Data, true)
 	if len(r.ComposerState().Models) != 2 || listed.NextCursor != "next" {
 		t.Fatal("model catalog or pagination missing")
+	}
+	for id, want := range map[string]string{"open-one": "Open One", "open-two": "Open Two"} {
+		model, _ := r.ComposerState().Model(id)
+		if model.ModelID != id || model.Label != want {
+			t.Errorf("model %q = %+v, want label %q", id, model, want)
+		}
 	}
 	first := map[string]any{}
 	request := agent.ComposerSelection{Effort: "low", Speed: "priority"}

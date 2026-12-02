@@ -416,6 +416,24 @@ func (w *Window) alertSettings(c *ui.Context) {
 			})
 		},
 	)
+	external, deduplicate := !settings.ExternalDisabled, !settings.RepeatHostAlerts
+	settingsGroup(c, "外部终端",
+		func() {
+			settingsRow(c, "也提醒 ohtty 以外终端里的 AI", "Orca 等终端已有自己的提醒，同时开启时可能收到两条通知", func() {
+				if ui.Switch(c, &external).A11yLabel("也提醒 ohtty 以外终端里的 AI").Changed() {
+					settings.ExternalDisabled = !external
+				}
+			})
+		},
+		func() {
+			settingsRow(c, "宿主自带提醒时不重复", "检测到 Orca 时，由 Orca 发送提醒", func() {
+				if ui.Switch(c, &deduplicate).A11yLabel("宿主自带提醒时不重复").Disabled(!external).Changed() {
+					settings.RepeatHostAlerts = !deduplicate
+				}
+			})
+		},
+	)
+
 	var reasons []func()
 	for _, reason := range []model.Reason{model.Approval, model.Answer, model.Inferred, model.Failure, model.Done} {
 		reasons = append(reasons, func() {

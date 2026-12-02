@@ -85,7 +85,7 @@ func (d *Daemon) readAttention(pane string, seq uint64) error {
 	return d.saveAttention(next, true)
 }
 
-func (d *Daemon) setAttentionFocus(key streamKey, t *terminal, active bool) error {
+func (d *Daemon) setAttentionFocus(key streamKey, t *terminal, active, preserveUnread bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.terminals[t.paneID] != t {
@@ -96,6 +96,9 @@ func (d *Daemon) setAttentionFocus(key streamKey, t *terminal, active bool) erro
 		return nil
 	}
 	d.attentionFocus[key] = t.paneID
+	if preserveUnread {
+		return nil
+	}
 	next := d.state.Clone()
 	if next.Attention.Read(t.paneID, 0) {
 		return d.saveAttention(next, true)
@@ -154,7 +157,7 @@ func (d *Daemon) attentionControl(p *ipc.Peer, streams map[uint64]*terminal, r i
 		if t == nil {
 			return fail(ipc.ErrProtocol)
 		}
-		return fail(d.setAttentionFocus(streamKey{p, r.StreamID}, t, r.Active))
+		return fail(d.setAttentionFocus(streamKey{p, r.StreamID}, t, r.Active, r.PreserveUnread))
 	}
 	return fail(ipc.ErrProtocol)
 }

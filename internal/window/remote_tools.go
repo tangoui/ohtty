@@ -19,10 +19,21 @@ func (w *Window) isRemoteInspectionTab() bool {
 }
 
 func (w *Window) openRemoteTab(kind model.TabKind, relative []byte) {
+	w.openRemoteTabFrom(kind, relative, w.view.tab)
+}
+
+func (w *Window) openRemoteTabFrom(kind model.TabKind, relative []byte, tabID string) {
 	if !w.remoteToolsAvailable() {
 		return
 	}
-	w.requestInspection("tabs:remote", ipc.Control{Op: "openRemoteTab", TabKind: kind, PaneID: w.view.pane, Inspect: ipc.InspectionRequest{Path: relative}}, func(reply inspectionReply) {
+	if kind == model.SFTPTab {
+		if session := w.state.Session(w.view.session); session != nil {
+			if tab := session.Tab(tabID); tab != nil && tab.HostID != "" && !w.fileTransferEnabled(tab.HostID) {
+				return
+			}
+		}
+	}
+	w.requestInspection("tabs:remote", ipc.Control{Op: "openRemoteTab", TabKind: kind, TabID: tabID, PaneID: w.view.pane, Inspect: ipc.InspectionRequest{Path: relative}}, func(reply inspectionReply) {
 		if reply.err != nil {
 			w.problem = reply.err.Error()
 			return

@@ -218,6 +218,11 @@ func (w *Window) sshHostRow(c *ui.Context, host model.SSHHost) {
 	if status == "重连中" {
 		address += " · 重连中"
 	}
+	if !host.HasSSH() {
+		f := host.TransferConfig()
+		address = fmt.Sprintf("%s · %s@%s:%d", fileProtocolName(f.Protocol), f.User, f.Host, f.Port)
+		status = "文件主机"
+	}
 	ui.Row(c, func() {
 		color := c.Theme.TextTertiary
 		if status == "已连接" {
@@ -230,6 +235,10 @@ func (w *Window) sshHostRow(c *ui.Context, host model.SSHHost) {
 			ui.Text(c, host.Name).Weight(text.Medium).NoWrap().Ellipsis()
 			ui.Text(c, address).Secondary().Size(c.Theme.FontSizeSM).NoWrap().Ellipsis()
 		}, layout.Grow(1), layout.MinW(0), layout.Gap(3))
+		if ui.Button(c, "文件").Text().Small().Icon(lucide.FolderOpen).A11yLabel("文件 " + host.Name).Disabled(!w.remoteToolsAvailable()).Clicked() {
+			w.closeSettings()
+			w.openSFTPHost(host.ID)
+		}
 		if ui.Button(c, "编辑").Text().Small().IconRight(lucide.ChevronRight).A11yLabel("编辑 " + host.Name).Clicked() {
 			w.beginSSHHost(host)
 		}

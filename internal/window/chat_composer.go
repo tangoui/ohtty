@@ -3,6 +3,7 @@ package window
 import (
 	"context"
 	"crypto/rand"
+	"image/color"
 	"os"
 	"os/exec"
 	"runtime"
@@ -21,13 +22,15 @@ import (
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
-	"github.com/tangoui/tango/ui/text"
+	"github.com/tangoui/tango/ui/paint"
+	"github.com/tangoui/tango/ui/theme"
 )
 
 type composerView struct {
 	modelsOpen, confirmOpen bool
 	search, permission      string
 	searchIndex             int
+	modelTrigger            ui.ID
 	focusSearch             bool
 }
 
@@ -39,12 +42,34 @@ func (w *Window) composerState(view *chatView) *agent.ComposerState {
 }
 
 func composerModelLabel(state *agent.ComposerState, id string) string {
-	if state != nil && id != "" {
-		if model, ok := state.Model(id); ok {
+	if state != nil {
+		if id == "" {
+			id = state.Default.Model
+			if id == "" {
+				id = state.Current.Model
+			}
+		}
+		if model, ok := state.Model(id); ok && model.Label != "" {
 			return model.Label
 		}
 	}
-	return chatModelLabel(id)
+	if id == "" || id == "default" {
+		return "CLI 默认"
+	}
+	return agent.ComposerModelName(id)
+}
+
+func composerDefaultEffort(state *agent.ComposerState, id string) string {
+	if state == nil {
+		return ""
+	}
+	if id == "" || id == state.Default.Model {
+		if state.Default.Effort != "" {
+			return state.Default.Effort
+		}
+	}
+	model, _ := state.Model(id)
+	return model.DefaultEffort
 }
 
 func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
@@ -59,7 +84,7 @@ func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversat
 			w.composerPermissions(c, conversation, view, state)
 		}
 		ui.Row(c, func() {}, layout.Grow(1), layout.MinW(0))
-		w.composerModels(c, conversation, view, state, selection)
+		w.composerModels(c, view, state, selection)
 		w.composerSend(c, conversation, view, state)
 	}, layout.Middle(), layout.Gap(5), layout.PadVH(0, 3))
 }
@@ -87,66 +112,98 @@ func (w *Window) composerAttachments(c *ui.Context, conversation model.Conversat
 	}
 }
 
-func (w *Window) composerModels(c *ui.Context, conversation model.Conversation, view *chatView, state *agent.ComposerState, selection agent.ComposerSelection) {
+func (w *Window) composerModels(c *ui.Context, view *chatView, state *agent.ComposerState, selection agent.ComposerSelection) {
 	label := composerModelLabel(state, selection.Model)
-	if selection.Effort != "" {
-		label += " · " + agent.EffortLabel(selection.Effort)
+	effort := selection.Effort
+	if effort == "" {
+		effort = composerDefaultEffort(state, selection.Model)
+	}
+	if effort != "" {
+		label += " " + agent.EffortLabel(effort)
 	}
 	if state == nil {
 		ui.Text(c, label).Secondary().Size(12)
 		return
 	}
-	var trigger ui.ID
-	popover := ui.Popover(c).Trigger("click").Placement("top-end").Width(max(180, min(360, c.Size().W-32))).
-		NoArrow().NoPadding().Open(&view.composer.modelsOpen).Content(func() {
-		w.composerModelPanel(c, conversation, view, state, selection)
-	})
-	popover.Body(func() {
-		button := ui.Button(c, label).Small().Text().IconRight(lucide.ChevronDown).A11yLabel("模型和推理强度")
-		button.Layout(layout.MinW(0), layout.MaxW(195))
-		trigger = button.ID()
-	})
-	if popover.OpenChanged() {
-		view.composer.search, view.composer.searchIndex = "", 0
+	button := ui.Button(c, label).Small().Text().IconRight(lucide.ChevronDown).A11yLabel("模型和推理强度")
+	button.Layout(layout.MinW(0), layout.MaxW(195))
+	view.composer.modelTrigger = button.ID()
+	if view.composer.modelsOpen {
+		c.Semantics(button.ID(), a11y.RoleButton, "模型和推理强度", a11y.Expanded)
+	}
+	if button.Clicked() {
+		view.composer.modelsOpen = !view.composer.modelsOpen
+		view.composer.search, view.composer.searchIndex = "", -1
 		view.composer.focusSearch = view.composer.modelsOpen
-		if !view.composer.modelsOpen {
-			c.SetFocus(trigger)
-		}
+		c.Invalidate()
 	}
 }
 
+func (w *Window) composerModelPicker(c *ui.Context, conversation model.Conversation, view *chatView) {
+	state := w.composerState(view)
+	if !view.composer.modelsOpen || state == nil {
+		return
+	}
+	const label = "模型和推理强度"
+	ui.Row(c, func() {
+		panel := ui.Column(c, func() {
+			w.composerModelPanel(c, conversation, view, state, conversation.Composer)
+		}, layout.Grow(1), layout.MaxW(376), layout.MinW(0)).
+			Bg(c.Theme.BgElevated).Radius(10).Border(1, c.Theme.BorderSecondary).
+			Shadow([]paint.Shadow{{Y: 9, Blur: 24, Color: color.NRGBA{A: 40}}}).
+			Semantics(a11y.RoleDialog, label)
+		escape := c.EscapeAt(panel.ID())
+		if escape || c.PressedOutside(panel.ID(), view.composer.modelTrigger) {
+			view.composer.modelsOpen = false
+			if escape {
+				c.SetFocus(view.composer.modelTrigger)
+			}
+			c.Invalidate()
+		}
+	}, layout.End())
+}
+
+const composerModelRowHeight = 43
+
 func (w *Window) composerModelPanel(c *ui.Context, conversation model.Conversation, view *chatView, state *agent.ComposerState, selection agent.ComposerSelection) {
-	ui.Column(c, func() {
-		search := ui.Input(c, &view.composer.search).Prefix(lucide.Search).Placeholder("搜索模型…").A11yLabel("搜索模型").Size(ui.Small)
-		search.Layout(layout.MinW(0), layout.H(30))
-		if view.composer.focusSearch {
-			c.SetFocus(search.ID())
-			view.composer.focusSearch = false
+	var search *ui.InputW
+	ui.Row(c, func() {
+		ui.Icon(c, lucide.Search).Size(14).Color(c.Theme.TextSecondary)
+		search = ui.Input(c, &view.composer.search).Borderless().Placeholder("搜索模型…").A11yLabel("搜索模型").Size(ui.Small)
+		search.Layout(layout.Grow(1), layout.MinW(0), layout.H(32))
+	}, layout.H(38), layout.Middle(), layout.PadVH(0, 12))
+	if view.composer.focusSearch {
+		c.SetFocus(search.ID())
+		view.composer.focusSearch = false
+	}
+	if search.Changed() {
+		view.composer.searchIndex = 0
+	}
+	pickerDivider(c)
+
+	type row struct{ id, label, detail string }
+	rows := []row{{"", "CLI 默认", composerModelLabel(state, "")}}
+	if rows[0].detail == "CLI 默认" {
+		rows[0].detail = "沿用 CLI 设置"
+	}
+	for _, model := range state.Models {
+		if model.ID == "default" && model.ID == state.Default.Model {
+			continue
 		}
-		if search.Changed() {
-			view.composer.searchIndex = 0
+		detail := model.ModelID
+		if model.Provider != "" {
+			detail = model.Provider + " · " + detail
 		}
-		pickerDivider(c)
-		type row struct {
-			id, label, detail string
-		}
-		rows := []row{{"", "CLI 默认", "沿用当前 CLI 的默认模型"}}
-		for _, model := range state.Models {
-			if model.ID == "default" && model.ID == state.Default.Model {
-				continue
-			}
-			detail := model.ModelID
-			if model.Provider != "" {
-				detail = model.Provider + " · " + detail
-			}
-			rows = append(rows, row{model.ID, model.Label, detail})
-		}
-		filter := strings.ToLower(strings.TrimSpace(view.composer.search))
-		rows = slices.DeleteFunc(rows, func(e row) bool { return !strings.Contains(strings.ToLower(e.label+" "+e.detail), filter) })
-		if len(rows) == 0 {
-			ui.Text(c, "没有匹配的模型").Size(12).Secondary().Layout(layout.PadVH(7, 8))
-		}
-		if search.Focused() && len(rows) > 0 {
+		rows = append(rows, row{model.ID, model.Label, detail})
+	}
+	filter := strings.ToLower(strings.TrimSpace(view.composer.search))
+	rows = slices.DeleteFunc(rows, func(e row) bool {
+		return !strings.Contains(strings.ToLower(e.label+" "+e.detail+" "+e.id), filter)
+	})
+	if len(rows) == 0 {
+		ui.Text(c, "没有匹配的模型").Size(12).Secondary().Layout(layout.PadVH(10, 12))
+	} else {
+		if search.Focused() {
 			for _, key := range c.KeysFor(search.ID()) {
 				if !key.Down {
 					continue
@@ -157,75 +214,143 @@ func (w *Window) composerModelPanel(c *ui.Context, conversation model.Conversati
 				case input.KeyDown:
 					view.composer.searchIndex = min(len(rows)-1, view.composer.searchIndex+1)
 				case input.KeyEnter:
-					w.chooseComposerModel(conversation, view, state, selection, rows[min(view.composer.searchIndex, len(rows)-1)].id)
+					index := view.composer.searchIndex
+					if index >= 0 && index < len(rows) {
+						w.chooseComposerModel(conversation, view, state, selection, rows[index].id)
+					}
 				}
 			}
 		}
-		if len(rows) > 0 {
+		listHeight := min(float32(len(rows))*composerModelRowHeight, max(composerModelRowHeight, min(5*composerModelRowHeight, c.Size().H-350)))
+		ui.Column(c, func() {
 			list := ui.Scroll(c, func() {
 				ui.Column(c, func() {
 					for index, item := range rows {
 						ui.Key(c, "model-"+item.id, func() {
-							if composerModelRow(c, item.label, item.detail, selection.Model == item.id, search.Focused() && view.composer.searchIndex == index) {
+							selected := selection.Model == item.id
+							highlighted := search.Focused() && view.composer.searchIndex == index
+							if composerModelRow(c, item.label, item.detail, selected, highlighted) {
 								w.chooseComposerModel(conversation, view, state, selection, item.id)
 							}
 						})
 					}
-				}, layout.Fill(), layout.Gap(2))
-			}, layout.H(min(float32(len(rows))*41, max(40, min(206, c.Size().H-200)))), layout.MinW(0))
-			if search.Focused() {
-				list.Reveal(float64(view.composer.searchIndex*41), 41)
+				}, layout.Fill())
+			}, layout.H(listHeight), layout.MinW(0))
+			if search.Focused() && view.composer.searchIndex >= 0 {
+				list.Reveal(float64(view.composer.searchIndex*composerModelRowHeight), composerModelRowHeight)
 			}
-		}
-		if state.Problem != "" {
-			ui.Text(c, state.Problem).Size(11).Secondary().Layout(layout.PadVH(0, 5))
-		}
-		active, hasModel := state.Model(selection.Model)
-		if selection.Model != "" && !hasModel {
-			ui.Text(c, "已保存的模型不可用，请重新选择").Size(11).Secondary()
-		}
-		if len(active.Efforts) != 0 {
-			pickerDivider(c)
-			ui.Text(c, "推理强度").Size(11).Secondary().Layout(layout.PadVH(0, 4))
-			effort := selection.Effort
-			options := []ui.Option{{Value: "", Label: "默认"}}
-			for _, option := range active.Efforts {
-				options = append(options, ui.Option{Value: option.ID, Label: option.Label})
+		}, layout.PadVH(4, 4))
+	}
+	if state.Problem != "" {
+		ui.Text(c, state.Problem).Size(11).Secondary().Layout(layout.PadVH(4, 12))
+	}
+	active, hasModel := state.Model(selection.Model)
+	if selection.Model != "" && !hasModel {
+		ui.Text(c, "已保存的模型不可用，请重新选择").Size(11).Secondary().Layout(layout.PadVH(4, 12))
+	}
+	if len(active.Efforts) != 0 || len(active.Speeds) != 0 || state.SpeedProblem != "" {
+		pickerDivider(c)
+		ui.Column(c, func() {
+			if len(active.Efforts) != 0 {
+				w.composerEffort(c, conversation, view, selection, state, active.Efforts)
 			}
-			if ui.Segmented(c, &effort, options).Size(ui.Small).Block().A11yLabel("推理强度").Disabled(view.sending).Changed() {
-				selection.Effort = effort
-				w.saveComposer(conversation, view, selection, false)
+			if len(active.Speeds) != 0 {
+				w.composerSpeed(c, conversation, view, selection, state, active.Speeds)
+			} else if state.SpeedProblem != "" {
+				ui.Text(c, state.SpeedProblem).Size(11).Secondary()
 			}
-		}
-		if len(active.Speeds) != 0 {
-			w.composerSpeed(c, conversation, view, selection, state, active.Speeds)
-		} else if state.SpeedProblem != "" {
-			ui.Text(c, state.SpeedProblem).Size(11).Secondary()
-		}
-	}, layout.Fill(), layout.MinW(0), layout.PadVH(8, 9), layout.Gap(5))
+		}, layout.PadVH(6, 12), layout.Gap(4))
+	}
 }
 
 func composerModelRow(c *ui.Context, label, detail string, selected, highlighted bool) bool {
 	row := ui.Row(c, func() {
-		if selected {
-			ui.Icon(c, lucide.Check).Size(14)
-		} else {
-			ui.Row(c, func() {}, layout.W(14))
-		}
 		ui.Column(c, func() {
-			ui.Text(c, label).Weight(text.Medium).Size(12).NoWrap().Ellipsis()
+			ui.Text(c, label).Size(13).NoWrap().Ellipsis()
 			ui.Text(c, detail).Secondary().Size(11).NoWrap().Ellipsis()
 		}, layout.Grow(1), layout.MinW(0))
-	}, layout.Fill(), layout.H(39), layout.Middle(), layout.PadVH(0, 7), layout.Gap(6)).
-		Radius(5).Semantics(a11y.RoleButton, label)
+		if selected {
+			ui.Icon(c, lucide.Check).Size(14).Color(c.Theme.TextSecondary)
+		}
+	}, layout.Fill(), layout.H(composerModelRowHeight), layout.Middle(), layout.PadVH(0, 8), layout.Gap(6)).
+		Radius(7).Semantics(a11y.RoleButton, label)
 	interaction := row.Focusable(input.CursorPointer)
-	if selected || interaction.Hovered || interaction.FocusVisible || highlighted {
-		row.Bg(c.Theme.ItemHoverBg)
+	switch {
+	case selected:
+		row.A11yState(a11y.Selected)
+		row.Bg(theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.12))
+	case interaction.Hovered || interaction.FocusVisible || highlighted:
+		row.Bg(theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.05))
 	}
 	if interaction.FocusVisible {
-		row.Border(1, c.Theme.Primary.Base)
+		row.Border(1, c.Theme.TextSecondary)
 	}
 	return interaction.Clicked
+}
+
+func (w *Window) composerEffort(c *ui.Context, conversation model.Conversation, view *chatView, selection agent.ComposerSelection, state *agent.ComposerState, efforts []agent.ComposerOption) {
+	fallback := composerDefaultEffort(state, selection.Model)
+	if _, ok := agent.ComposerOptionByID(efforts, fallback); !ok {
+		efforts = append([]agent.ComposerOption{{Label: "自动"}}, efforts...)
+		fallback = ""
+	}
+	current := selection.Effort
+	if current == "" {
+		current = fallback
+	}
+	ui.Row(c, func() {
+		ui.Text(c, "推理强度").Size(12).Secondary().Layout(layout.Grow(1))
+		ui.Row(c, func() {
+			for _, option := range efforts {
+				ui.Key(c, "effort-"+option.ID, func() {
+					label := option.Label
+					if label == "" {
+						label = agent.EffortLabel(option.ID)
+					}
+					if composerOptionButton(c, label, nil, option.ID == current, false, view.sending) {
+						selection.Effort = option.ID
+						if option.ID == fallback {
+							selection.Effort = ""
+						}
+						w.saveComposer(conversation, view, selection, false)
+					}
+				})
+			}
+		}, layout.WrapItems(), layout.End(), layout.Gap(2), layout.MinW(0))
+	}, layout.Middle(), layout.Gap(6))
+}
+
+func composerOptionButton(c *ui.Context, label string, glyph *icon.Icon, selected, outline, disabled bool) bool {
+	ink := c.Theme.TextSecondary
+	if selected {
+		ink = c.Theme.Text
+	}
+	button := ui.Row(c, func() {
+		if glyph != nil {
+			ui.Icon(c, glyph).Size(13).Color(ink)
+		}
+		ui.Text(c, label).Size(12).Color(ink).NoWrap()
+	}, layout.H(24), layout.PadVH(0, 7), layout.Middle(), layout.Gap(5)).Radius(6)
+	button.Semantics(a11y.RoleButton, label)
+	if outline {
+		button.Border(1, c.Theme.BorderSecondary)
+	}
+	if selected {
+		button.A11yState(a11y.Selected)
+		button.Bg(theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.12))
+	}
+	if disabled {
+		button.A11yState(a11y.Disabled)
+		return false
+	}
+	action := button.Focusable(input.CursorPointer)
+	if !selected && action.Hovered {
+		button.Bg(theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.05))
+	}
+	if action.FocusVisible {
+		button.Border(1, c.Theme.TextSecondary)
+	}
+	return action.Clicked
 }
 
 func (w *Window) chooseComposerModel(conversation model.Conversation, view *chatView, state *agent.ComposerState, selection agent.ComposerSelection, id string) {
@@ -244,38 +369,42 @@ func (w *Window) chooseComposerModel(conversation model.Conversation, view *chat
 }
 
 func (w *Window) composerSpeed(c *ui.Context, conversation model.Conversation, view *chatView, selection agent.ComposerSelection, state *agent.ComposerState, speeds []agent.ComposerOption) {
+	current := selection.Speed
+	if current == "" {
+		current = state.Default.Speed
+	}
 	ui.Row(c, func() {
-		ui.Text(c, "速度").Size(11).Secondary().Layout(layout.Grow(1))
-		fastID := ""
-		for _, option := range speeds {
-			if option.ID != agent.StandardSpeed {
-				fastID = option.ID
-				break
+		ui.Text(c, "速度").Size(12).Secondary().Layout(layout.Grow(1))
+		standard, hasStandard := agent.ComposerOptionByID(speeds, agent.StandardSpeed)
+		if len(speeds) == 2 && hasStandard {
+			fast := speeds[0]
+			if fast.ID == standard.ID {
+				fast = speeds[1]
 			}
-		}
-		if len(speeds) == 2 && fastID != "" {
-			fast := selection.Speed == fastID || selection.Speed == "" && state.Default.Speed == fastID
-			ui.Text(c, "快速").Size(12)
-			if ui.Switch(c, &fast).Size(ui.Small).A11yLabel("快速").Disabled(view.sending).Changed() {
-				selection.Speed = agent.StandardSpeed
-				if fast {
-					selection.Speed = fastID
+			if composerOptionButton(c, "快速", lucide.Zap, current == fast.ID, true, view.sending) {
+				selection.Speed = fast.ID
+				if current == fast.ID {
+					selection.Speed = standard.ID
+				}
+				if selection.Speed == state.Default.Speed || selection.Speed == standard.ID && state.Default.Speed == "" {
+					selection.Speed = ""
 				}
 				w.saveComposer(conversation, view, selection, false)
 			}
-		} else {
-			for _, option := range speeds {
-				if ui.Button(c, option.Label).Small().Text().Disabled(view.sending || selection.Speed == option.ID).Clicked() {
+			return
+		}
+		for _, option := range speeds {
+			ui.Key(c, "speed-"+option.ID, func() {
+				if composerOptionButton(c, option.Label, nil, option.ID == current, true, view.sending) {
 					selection.Speed = option.ID
+					if option.ID == state.Default.Speed {
+						selection.Speed = ""
+					}
 					w.saveComposer(conversation, view, selection, false)
 				}
-			}
+			})
 		}
-		if selection.Speed != "" && ui.Button(c, "默认").Small().Text().Disabled(view.sending).Clicked() {
-			selection.Speed = ""
-			w.saveComposer(conversation, view, selection, false)
-		}
-	}, layout.Middle(), layout.Gap(6), layout.PadVH(0, 4))
+	}, layout.Middle(), layout.Gap(6), layout.WrapItems())
 }
 
 func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversation, view *chatView, state *agent.ComposerState) {
@@ -334,7 +463,7 @@ func (w *Window) saveComposer(conversation model.Conversation, view *chatView, s
 func (w *Window) composerSend(c *ui.Context, conversation model.Conversation, view *chatView, state *agent.ComposerState) {
 	if view.host != nil && view.host.Working {
 		view.submit = false
-		if ui.Button(c, "").Icon(lucide.Square).A11yLabel("停止").Small().Circle().Disabled(view.sending).Clicked() {
+		if composerSendButton(c, true, view.sending) {
 			w.operateChat(view, conversation, "chatInterrupt", ipc.ChatRequest{}, nil)
 		}
 		return
@@ -347,7 +476,7 @@ func (w *Window) composerSend(c *ui.Context, conversation model.Conversation, vi
 			blocked = true
 		}
 	}
-	clicked := ui.Button(c, "").Icon(lucide.ArrowUp).A11yLabel("发送").Small().Circle().Primary().Disabled(blocked).Clicked()
+	clicked := composerSendButton(c, false, blocked)
 	if (clicked || view.submit) && !blocked {
 		draft, quoted := view.draft, view.context
 		request := ipc.ChatRequest{ClientID: rand.Text(), Text: draft, Context: quoted, Images: view.images}
@@ -366,6 +495,41 @@ func (w *Window) composerSend(c *ui.Context, conversation model.Conversation, vi
 		})
 	}
 	view.submit = false
+}
+
+func composerSendButton(c *ui.Context, stopping, disabled bool) bool {
+	label := "发送"
+	bg, ink := c.Theme.Text, c.Theme.BgElevated
+	if stopping || disabled {
+		bg = theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.07)
+		ink = c.Theme.Text
+	}
+	if stopping {
+		label = "停止"
+	}
+	if disabled {
+		ink = c.Theme.TextDisabled
+	}
+	button := ui.Row(c, func() {
+		if stopping {
+			ui.Row(c, func() {}, layout.W(10), layout.H(10)).Bg(ink).Radius(2)
+		} else {
+			ui.Icon(c, lucide.ArrowUp).Size(16).Color(ink)
+		}
+	}, layout.W(30), layout.H(30), layout.Center(), layout.Middle()).Bg(bg).Radius(15).
+		Semantics(a11y.RoleButton, label)
+	if disabled {
+		button.A11yState(a11y.Disabled)
+		return false
+	}
+	action := button.Focusable(input.CursorPointer)
+	if action.Hovered {
+		button.Bg(theme.Mix(bg, ink, 0.1))
+	}
+	if action.FocusVisible {
+		button.Border(1, c.Theme.TextSecondary)
+	}
+	return action.Clicked
 }
 
 var localComposerComputerName = sync.OnceValue(func() string {

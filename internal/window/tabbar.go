@@ -30,8 +30,9 @@ type tabDrag struct {
 }
 
 type tabBounds struct {
-	id   string
-	rect geom.Rect
+	id      string
+	rect    geom.Rect
+	members []string
 }
 
 func (w *Window) tabbar(c *ui.Context) *model.Session {
@@ -43,10 +44,12 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 	var session *model.Session
 	ui.Row(c, func() {
 		session = w.state.Session(w.view.session)
+		var entries []conversationTab
 		var titles map[string]string
 		if session != nil {
 			w.syncInspection(session, w.currentTab(session))
-			titles = w.tabTitles(*session)
+			entries = w.conversationEntries(*session)
+			titles = w.visibleTabTitles(*session, entries, false)
 		}
 		if w.sidebarCollapsed {
 			if windowAppearance().TitleBar != 0 {
@@ -63,10 +66,8 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 		}}).Body(func() {
 			tabs = ui.ScrollH(c, func() {
 				ui.Row(c, func() {
-					for _, id := range slices.Clone(w.tabs.ids) {
-						if tab := session.Tab(id); tab != nil {
-							ui.Key(c, id, func() { bounds = append(bounds, w.drawTab(c, *session, *tab, titles[id])) })
-						}
+					for _, entry := range entries {
+						ui.Key(c, entry.id, func() { bounds = append(bounds, w.drawTab(c, *session, entry, titles[entry.id])) })
 					}
 				}, layout.H(workspaceTitleHeight-inset), layout.Middle(), layout.Gap(3))
 			}, layout.Fill(), layout.H(workspaceTitleHeight), layout.MinW(0),
@@ -192,22 +193,33 @@ func uniqueTabTitles(session model.Session, titleFor func(model.Session, model.T
 	return titles
 }
 
-func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title string) tabBounds {
-	state := w.sessionAppearance(model.Session{Panes: entry.Panes})
+func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversationTab, title string) tabBounds {
+	entry := projection.tab
+	state := w.conversationStatus(projection)
 	chatPane := w.tabChatPane(entry)
 	movedToChat := slices.ContainsFunc(entry.Panes, func(pane model.Pane) bool {
 		_, moved := w.paneChatDestination(pane)
 		return moved
 	})
 	id := entry.ID
-	editing := w.renameTabID == id
-	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.MinW(72), layout.MaxW(164), layout.Shrink(0), layout.Middle(), layout.Gap(6))
+	rename := entry
+	if projection.group != nil && projection.group.chat.ID != "" {
+		rename = projection.group.chat
+	}
+	editing := w.renameTabID == id || w.renameTabID == rename.ID
+	cap := float32(164)
+	if projection.group != nil {
+		cap = 220
+	}
+	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.MinW(72), layout.MaxW(cap), layout.Shrink(0), layout.Middle(), layout.Gap(6))
 	if !editing {
 		tab.Style(layout.PadVH(0, 10))
 	}
 	tab.Semantics(a11y.RoleTab, title).A11yState(a11y.Selectable)
 	tab.A11y(func(node *a11y.Node) {
-		if entry.Kind == model.SSHTab {
+		if projection.group != nil {
+			node.Description = projection.shape() + " · " + state.label
+		} else if entry.Kind == model.SSHTab {
 			for _, pane := range entry.Panes {
 				if view := w.sshPanes[pane.ID]; view != nil && view.state.Stage != "ready" {
 					node.Description = view.state.Message
@@ -234,13 +246,19 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 	if w.tabDrag.id == id && c.Dragging(tab.ID()) && math.Abs(float64(pointer.X-w.tabDrag.start.X)) > ui.DragSlop {
 		w.tabDrag.moving = true
 	}
-	close := false
+	close, menuAction := false, false
 	tab.Body(func() {
 		if editing {
-			w.tabRenameInput(c, s, entry, title)
+			w.tabRenameInput(c, s, rename, title)
 			return
 		}
-		ui.Icon(c, tabKindIcon(entry.Kind)).Size(14).Color(c.Theme.TextSecondary)
+		if projection.group != nil {
+			agentBadge(c, projection.group.provider, 14)
+		} else if id := w.tabBrandAgent(s, entry); id != "" {
+			agentBadge(c, id, 14)
+		} else {
+			ui.Icon(c, tabKindIcon(entry.Kind)).Size(14).Color(c.Theme.TextSecondary)
+		}
 		w.sshHostDot(c, entry.HostID)
 		// Center the x-height within the pill instead of the font line box.
 		label := ui.Text(c, title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
@@ -253,7 +271,11 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		if state.projectBadge() {
 			state.marker(c)
 		}
-		if movedToChat {
+		if projection.group != nil {
+			menuAction = w.conversationMenu(c, s, projection, title, 20)
+		} else if entry.Kind == model.SSHTab && w.remoteToolsAvailable() {
+			menuAction = w.sshFileMenu(c, s, entry, title, true)
+		} else if movedToChat {
 			ui.Tooltip(c, "已转到聊天", func() {
 				ui.Icon(c, lucide.ArrowUpRight).Size(12).Color(c.Theme.Primary.Base)
 			})
@@ -278,7 +300,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		if w.tabs.active == id {
 			tab.A11yState(a11y.Selected)
 		}
-		return tabBounds{id: id, rect: bounds}
+		return tabBounds{id: id, rect: bounds, members: projection.members()}
 	}
 	switch {
 	case w.tabs.active == id:
@@ -316,7 +338,13 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			{Key: "locate", Label: "在侧栏中定位会话"},
 			{Key: "copyDirectory", Label: "复制标签目录", Disabled: directory == "" || w.manager == nil},
 		}
-		if pane := s.Pane(chatPane); pane != nil {
+		if entry.Kind == model.SSHTab && w.remoteToolsAvailable() {
+			items = append([]ui.MenuItem{remoteFilesEntry, {Divider: true}}, items...)
+		}
+		if projection.group != nil {
+			items = slices.DeleteFunc(items, func(item ui.MenuItem) bool { return item.Key == "close" })
+			items = append(append(w.conversationMenuItems(s, projection), ui.MenuItem{Divider: true}), items...)
+		} else if pane := s.Pane(chatPane); pane != nil {
 			provider := agent.ID(pane.Agent)
 			if provider == "" {
 				provider = agent.ID(pane.Command.AgentKind())
@@ -324,25 +352,34 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			items = append([]ui.MenuItem{{Key: "fork", Label: "分叉对话", Icon: lucide.GitFork,
 				Disabled: agent.SessionSupportFor(provider).Fork != agent.Supported}}, items...)
 		}
-		if chatPane != "" {
+		if projection.group == nil && chatPane != "" {
 			items = append([]ui.MenuItem{
-				{Key: "chat", Label: "在聊天中继续", Icon: lucide.MessageCircle, Shortcut: "⌘⇧J"},
+				w.terminalChatMenuItem(s, *s.Pane(chatPane), "chat", "在聊天中继续", "⌘⇧J"),
 				{Key: "quote", Label: "引用到新聊天…", Icon: lucide.Quote},
 				{Divider: true},
 			}, items...)
+		} else if projection.group == nil && entry.Kind == model.TerminalTab && len(entry.Panes) == 1 &&
+			terminalChatRestriction(entry.Panes[0]) != "" {
+			items = append([]ui.MenuItem{w.terminalChatMenuItem(s, entry.Panes[0], "chat", "在聊天中继续", "")}, items...)
 		}
 		ui.ContextMenuAt(c, tab.ID(), point, items, func(key string) {
+			if projection.group != nil && (key == "fork" || key == "chat" || key == "terminal") {
+				w.conversationAction(s, projection, key)
+				return
+			}
 			switch key {
+			case "openRemoteFiles":
+				w.openSSHTabFiles(s, entry, "")
 			case "fork":
 				w.forkTerminalConversation(ipc.Control{SessionID: s.ID, TabID: id, PaneID: chatPane})
 			case "chat":
-				w.confirmTerminalHandoff(chatPane)
+				w.requestTerminalChat(s.ID, chatPane, "", true)
 			case "quote":
 				if draft, ok := w.terminalContextQuote(chatPane, title, ""); ok {
 					w.openChatContext("", chatPane, s.Dir, "", draft)
 				}
 			case "rename":
-				w.beginTabRename(id, title)
+				w.beginTabRename(rename.ID, title)
 			case "duplicate":
 				w.call(ipc.Control{Op: "duplicateTab", SessionID: s.ID, TabID: id}, func(r ipc.Result) {
 					w.activateTabLocally(r.TabID)
@@ -365,14 +402,14 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 	}
 	if close || c.MiddlePressed(tab.ID()) {
 		w.closeTab(id)
-	} else if interaction.Clicked && !w.tabDrag.moving {
+	} else if interaction.Clicked && !w.tabDrag.moving && !menuAction {
 		if interaction.Clicks == 2 {
-			w.beginTabRename(id, title)
+			w.beginTabRename(rename.ID, title)
 		} else if w.tabs.active != id {
 			w.selectTab(id)
 		}
 	}
-	return tabBounds{id: id, rect: bounds}
+	return tabBounds{id: id, rect: bounds, members: projection.members()}
 }
 
 func (w *Window) tabDirectory(session model.Session, tab model.Tab) string {
@@ -432,7 +469,13 @@ func (w *Window) finishTabDrag(c *ui.Context, scroll *ui.ScrollBox, bounds []tab
 		for _, tab := range bounds {
 			if tab.rect.Contains(event.Pos) {
 				if drag.id != tab.id {
-					w.call(ipc.Control{Op: "moveTab", SessionID: w.view.session, TabID: drag.id, NodeID: tab.id}, nil)
+					for _, source := range bounds {
+						if source.id == drag.id {
+							w.call(ipc.Control{Op: "moveTab", SessionID: w.view.session,
+								TabID: source.members[0], NodeID: tab.members[0], IDs: source.members}, nil)
+							break
+						}
+					}
 				}
 				return
 			}
@@ -450,7 +493,7 @@ func (w *Window) scrollActiveTab(scroll *ui.ScrollBox, bounds []tabBounds) {
 		return
 	}
 	for _, tab := range bounds {
-		if tab.id != target || tab.rect.W == 0 {
+		if (tab.id != target && !slices.Contains(tab.members, target)) || tab.rect.W == 0 {
 			continue
 		}
 		offset, _ := scroll.PaintedOffset()
@@ -534,11 +577,10 @@ func (w *Window) tabOverflow(c *ui.Context) {
 	items := make([]ui.MenuItem, 0, len(w.tabs.ids))
 	session := w.state.Session(w.view.session)
 	if session != nil {
-		titles := w.tabTitles(*session)
-		for _, id := range w.tabs.ids {
-			if entry := session.Tab(id); entry != nil {
-				items = append(items, ui.MenuItem{Key: id, Label: titles[id], Icon: tabKindIcon(entry.Kind)})
-			}
+		entries := w.conversationEntries(*session)
+		titles := w.visibleTabTitles(*session, entries, false)
+		for _, entry := range entries {
+			items = append(items, ui.MenuItem{Key: entry.tab.ID, Label: titles[entry.id], Icon: tabKindIcon(entry.tab.Kind)})
 		}
 	}
 	selection := ui.Dropdown(c, items).Trigger(ui.TriggerClick).MaxHeight(max(100, c.Size().H-workspaceTitleHeight-24)).Body(func() {
@@ -669,8 +711,7 @@ func (w *Window) closePane(pane string) {
 	if session == nil {
 		return
 	}
-	active := w.currentTab(session)
-	if active != nil && len(active.Panes) == 1 {
+	if active := session.TabForPane(pane); active != nil && len(active.Panes) == 1 {
 		w.closeTab(active.ID)
 		return
 	}
@@ -683,5 +724,24 @@ func (w *Window) closePane(pane string) {
 }
 
 func (w *Window) closePaneNow(pane string) {
-	w.call(ipc.Control{Op: "closePane", SessionID: w.view.session, PaneID: pane}, func(ipc.Result) { w.focusPending = true })
+	session := w.state.Session(w.view.session)
+	if session == nil {
+		return
+	}
+	fallback := ""
+	if w.view.pane == pane {
+		for _, entry := range w.conversationEntries(*session) {
+			for _, child := range entry.children {
+				if child.pane != nil && child.pane.ID == pane && child.group != nil {
+					fallback = child.group.chat.ID
+				}
+			}
+		}
+	}
+	w.call(ipc.Control{Op: "closePane", SessionID: session.ID, PaneID: pane, NodeID: fallback}, func(result ipc.Result) {
+		w.focusPending = true
+		if result.TabID != "" && w.view.session == session.ID {
+			w.activateTabLocally(result.TabID)
+		}
+	})
 }

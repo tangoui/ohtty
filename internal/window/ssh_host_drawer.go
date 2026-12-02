@@ -19,6 +19,9 @@ import (
 type sshEditor struct {
 	host               model.SSHHost
 	port, secret, totp string
+	fileConfig         model.FileTransferConfig
+	ftpPort, ftpSecret string
+	fileChanged        bool
 	page, message      string
 	open, busy, failed bool
 	appearanceOnly     bool
@@ -36,7 +39,12 @@ func (w *Window) beginSSHHost(host model.SSHHost) {
 		host.Port, host.Auth, host.IntegrateShell = 22, "agent", true
 	}
 	host.ForwardRules = slices.Clone(host.ForwardRules)
-	w.sshForm = sshEditor{host: host, port: strconv.Itoa(host.Port), page: "连接", open: true}
+	f := host.TransferConfig()
+	ftpPort := f.Port
+	if ftpPort == 0 {
+		ftpPort = 21
+	}
+	w.sshForm = sshEditor{host: host, port: strconv.Itoa(host.Port), page: "连接", open: true, fileConfig: f, ftpPort: strconv.Itoa(ftpPort)}
 }
 
 func (w *Window) sshHostDrawer(c *ui.Context) {
@@ -51,7 +59,7 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 	drawer := ui.Drawer(c, &f.open, title).Size(470).Placement(ui.DrawerRight).MaskClosable(false).Keyboard(!f.busy).Closable(!f.busy)
 	drawer.Footer(func() {
 		ui.Row(c, func() {
-			if !f.appearanceOnly {
+			if !f.appearanceOnly && f.host.HasSSH() {
 				if ui.Button(c, "测试连接").Small().Text().Disabled(f.busy || !w.supportsSSH()).Clicked() {
 					w.submitSSHHost("testSSHHost")
 				}
@@ -80,7 +88,7 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 			w.sshAppearanceSettings(c, &f.host)
 			return
 		}
-		ui.Segmented(c, &f.page, []ui.Option{{Value: "连接", Label: "连接"}, {Value: "认证", Label: "认证"}, {Value: "网络", Label: "网络"}, {Value: "端口转发", Label: "端口转发"}}).
+		ui.Segmented(c, &f.page, []ui.Option{{Value: "连接", Label: "连接"}, {Value: "认证", Label: "认证"}, {Value: "网络", Label: "网络"}, {Value: "端口转发", Label: "端口转发"}, {Value: "文件传输", Label: "文件传输"}}).
 			Block().A11yLabel("主机设置分类").Changed()
 		ui.Div(c, layout.H(14))
 		switch f.page {
@@ -90,6 +98,8 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 			w.sshNetworkSettings(c)
 		case "端口转发":
 			w.sshForwardSettings(c)
+		case "文件传输":
+			w.sshFileSettings(c)
 		default:
 			w.sshConnectionSettings(c)
 		}
@@ -346,6 +356,22 @@ func (w *Window) submitSSHHost(op string) {
 		req.Op = "saveSSHHostAppearance"
 		req.SSHHost = model.SSHHost{ID: host.ID, Color: host.Color, Production: host.Production, TerminalScheme: host.TerminalScheme}
 	} else if op != "deleteSSHHost" {
+		if !host.HasSSH() && host.FileTransfer != nil {
+			host.Port, host.Auth = 0, ""
+		}
+		if f.fileChanged || host.FileTransfer != nil {
+			config := f.fileConfig
+			config.Host, config.User = strings.TrimSpace(config.Host), strings.TrimSpace(config.User)
+			config.TLSServerName = strings.TrimSpace(config.TLSServerName)
+			if config.Protocol == model.FTP || config.Protocol == model.FTPS {
+				config.Port, _ = strconv.Atoi(strings.TrimSpace(f.ftpPort))
+				req.FTPSecret = f.ftpSecret
+				if !host.HasSSH() {
+					host.Port, host.Auth = 0, ""
+				}
+			}
+			host.FileTransfer = &config
+		}
 		req.SSHHost, req.SSHSecret, req.SSHTOTP = host, f.secret, f.totp
 	}
 	f.busy, f.failed = true, false

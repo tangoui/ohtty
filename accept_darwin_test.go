@@ -30,6 +30,11 @@ func ohttyWindow(app *automation.App) *automation.Window {
 
 func workspaceFixture(t *testing.T) (string, *daemon.Daemon, *client.Client) {
 	t.Helper()
+	return workspaceFixtureWithState(t, nil)
+}
+
+func workspaceFixtureWithState(t *testing.T, seed func(string) model.State) (string, *daemon.Daemon, *client.Client) {
+	t.Helper()
 	if os.Getenv(automation.EnvE2E) == "" || testing.Short() {
 		t.Skip("set TANGO_E2E=1")
 	}
@@ -49,6 +54,11 @@ func workspaceFixture(t *testing.T) (string, *daemon.Daemon, *client.Client) {
 	db, err := store.Open(filepath.Join(root, "state.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if seed != nil {
+		if err := db.Save(seed(root)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d, err := daemon.Open(db, nil)
 	if err != nil {

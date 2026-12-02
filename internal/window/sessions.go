@@ -34,6 +34,9 @@ func (w *Window) sessionActions(s model.Session) []ui.MenuItem {
 	if w.sessionSSHHost(s) != "" {
 		items = append([]ui.MenuItem{{Key: "hostAppearance", Label: "主机外观…"}}, items...)
 	}
+	if sshSessionTab(s) != nil && w.remoteToolsAvailable() {
+		items = append([]ui.MenuItem{remoteFilesEntry}, items...)
+	}
 	return items
 }
 
@@ -43,6 +46,10 @@ func (w *Window) sessionAction(s model.Session, key string) {
 		return
 	}
 	switch key {
+	case "openRemoteFiles":
+		if tab := sshSessionTab(s); tab != nil {
+			w.openSSHTabFiles(s, *tab, "")
+		}
 	case "hostAppearance":
 		w.openSSHAppearance(w.sessionSSHHost(s))
 	case "newGroup":

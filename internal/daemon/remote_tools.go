@@ -21,11 +21,19 @@ func (d *Daemon) findRemoteHost(request ipc.Control) (*terminal, string, string)
 	defer d.mu.Unlock()
 	session := d.state.Session(request.SessionID)
 	if session == nil {
+		if request.Op == "openRemoteTab" && request.SessionID == "" && request.TabKind == model.SFTPTab {
+			return nil, request.SSHHost.ID, ""
+		}
 		return nil, "", ""
 	}
 	tab := session.Tab(request.TabID)
 	if tab == nil {
 		tab = session.Tab(session.ActiveTab)
+	}
+	if request.Op == "openRemoteTab" && request.TabKind == model.SFTPTab && request.SSHHost.ID != "" {
+		if tab == nil || tab.HostID != request.SSHHost.ID {
+			return nil, request.SSHHost.ID, ""
+		}
 	}
 	if tab == nil || tab.HostID == "" {
 		return nil, "", ""
@@ -57,16 +65,51 @@ func (d *Daemon) findRemoteHost(request ipc.Control) (*terminal, string, string)
 }
 
 func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, terminal *terminal, hostID, directory string) ipc.Result {
-	if terminal == nil {
+	var workspace *ftpWorkspace
+	var tunneledHost *model.SSHHost
+	var ftpPassword string
+	var ftpMode bool
+	if isRemoteFileRequest(request) {
+		d.mu.Lock()
+		host := d.state.SSHHost(hostID)
+		d.mu.Unlock()
+		if host == nil {
+			return fail(errors.New("主机不存在"))
+		}
+		config := host.TransferConfig()
+		if !config.Enabled {
+			return fail(errors.New("文件传输未启用，请先编辑主机连接配置"))
+		}
+		ftpMode = config.Protocol == model.FTP || config.Protocol == model.FTPS
+		if ftpMode {
+			var err error
+			workspace, err = d.ftpWorkspace(hostID, terminal)
+			if err != nil {
+				return fail(err)
+			}
+			if workspace.terminal != nil {
+				terminal, ftpPassword = workspace.terminal, workspace.password
+				tunneledHost = &model.SSHHost{ID: host.ID, FileTransfer: &config}
+				workspace = nil
+			}
+		}
+	}
+	if terminal == nil && workspace == nil {
 		return fail(errors.New("请先连接此主机的 SSH 终端"))
 	}
 	invoke := func(r ipc.Control) (ipc.Result, error) {
+		if workspace != nil {
+			return workspace.invoke(ctx, r)
+		}
 		var res ipc.Result
 		peer, err := dialRemoteTool(ctx, terminal)
 		if err != nil {
 			return res, fmt.Errorf("connect to SSH tools: %w", err)
 		}
 		defer peer.Close()
+		if tunneledHost != nil {
+			r.SSHHost, r.FTPSecret = *tunneledHost, ftpPassword
+		}
 		if err := peer.Call(ctx, r, &res); err != nil {
 			return ipc.Result{}, fmt.Errorf("SSH %s: %w", r.Name, err)
 		}
@@ -88,6 +131,11 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 			return fail(fmt.Errorf("unsupported remote tab kind %q", request.TabKind))
 		}
 		resolved, err := runFile("root", request.Inspect.Path)
+		if err != nil && ftpMode && directory != "" && len(request.Inspect.Path) == 0 {
+			// FTP logins may use a different root from the terminal.
+			directory = ""
+			resolved, err = runFile("root", nil)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -102,6 +150,22 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 			resolved.Root.Path = repo.dir
 		}
 		return d.openRemoteInspectionTab(request, hostID, resolved.Root.Path)
+	case "remoteFileChange":
+		if !ftpMode && terminal.host.client.Welcome.Capabilities&ipc.RemoteFileChangesV1 == 0 {
+			return fail(errors.New("请用新版 SSH 终端打开远程文件以使用此操作"))
+		}
+		switch request.Name {
+		case "mkdir", "rename", "delete", "chmod", "permissions":
+		default:
+			return fail(ipc.ErrProtocol)
+		}
+		answer, err := invoke(ipc.Control{Op: "sshTool", Name: request.Name, RemoteTool: ipc.RemoteTool{
+			Directory: directory, Path: request.RemoteTool.Path, NewName: request.RemoteTool.NewName, Permissions: request.RemoteTool.Permissions,
+		}})
+		if err != nil {
+			return fail(err)
+		}
+		return answer
 	case "remoteFileList", "remoteFileRead":
 		mode := "list"
 		if request.Op == "remoteFileRead" {
@@ -129,6 +193,9 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 		}
 		target := resolved.Inspect.Root.Path
 		if request.Op == "remoteFileTerminal" {
+			if ftpMode {
+				return fail(errors.New("此文件目录属于 FTP 主机"))
+			}
 			result := d.mutateInDirectory(ipc.Control{Op: "split", SessionID: request.SessionID, PaneID: terminal.paneID, Direction: model.Across, TabKind: model.SSHTab}, target)
 			result.Inspect = resolved.Inspect
 			return result
@@ -150,7 +217,7 @@ func (d *Daemon) remoteInspection(ctx context.Context, request ipc.Control, term
 		}
 		return ipc.Result{SessionID: session.ID, TabID: tab.ID, State: new(d.state.Clone()), Inspect: resolved.Inspect}
 	case "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry", "remoteTransferClear":
-		polished := terminal.host.client.Welcome.Capabilities&ipc.SFTPPolishV1 != 0
+		polished := ftpMode || terminal.host.client.Welcome.Capabilities&ipc.SFTPPolishV1 != 0
 		if request.Op == "remoteTransferClear" && !polished {
 			return fail(errors.New("该操作需要新版 SSH 宿主"))
 		}
@@ -214,7 +281,15 @@ func (d *Daemon) openRemoteInspectionTab(request ipc.Control, hostID, directory 
 	next := d.state.Clone()
 	session := next.Session(request.SessionID)
 	if session == nil {
-		return fail(errors.New("会话已关闭"))
+		if request.SessionID != "" || request.TabKind != model.SFTPTab {
+			return fail(errors.New("会话已关闭"))
+		}
+		host := next.SSHHost(hostID)
+		if host == nil {
+			return fail(errors.New("主机不存在"))
+		}
+		next.Sessions = append(next.Sessions, model.Session{ID: rand.Text(), Name: host.Name, NameMode: "auto", HostID: "local", Dir: d.store.Directory(), GroupID: model.Ungrouped})
+		session = &next.Sessions[len(next.Sessions)-1]
 	}
 	id := ""
 	for _, tab := range session.Tabs {

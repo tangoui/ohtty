@@ -57,3 +57,55 @@ func TestAttentionSequenceSurvivesRestart(t *testing.T) {
 		t.Fatalf("attention changed layout revision: %d", rev)
 	}
 }
+
+func TestOpenAttentionResolvesTargetIndependentlyOfReadState(t *testing.T) {
+	for _, tc := range []struct {
+		name, pane, tab, key, wantTab, wantPane string
+		seq, current                            uint64
+		unread, wantUnread                      bool
+	}{
+		{name: "pane", pane: "p", key: "p", seq: 1, current: 1, unread: true, wantTab: "terminal", wantPane: "p"},
+		{name: "SSH pane", pane: "r", tab: "ssh", key: "r", seq: 1, current: 1, unread: true, wantTab: "ssh", wantPane: "r"},
+		{name: "chat", tab: "chat", key: "chat", seq: 1, current: 1, unread: true, wantTab: "chat"},
+		{name: "legacy chat", pane: "chat", key: "chat", seq: 1, current: 1, unread: true, wantTab: "chat"},
+		{name: "already read", pane: "p", key: "p", seq: 1, current: 1, wantTab: "terminal", wantPane: "p"},
+		{name: "expired", pane: "p", key: "p", seq: 1, wantTab: "terminal", wantPane: "p"},
+		{name: "newer event", pane: "p", key: "p", seq: 1, current: 2, unread: true, wantUnread: true, wantTab: "terminal", wantPane: "p"},
+		{name: "invalid sequence", pane: "p", key: "p", seq: 99, current: 2, unread: true, wantUnread: true, wantTab: "terminal", wantPane: "p"},
+		{name: "closed pane", pane: "closed", tab: "terminal", key: "p", seq: 1, current: 1, unread: true, wantUnread: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			db, err := store.Open(filepath.Join(dir, "state.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := model.NewState()
+			p := model.Pane{ID: "p", Command: model.Command{Kind: model.Shell}, Status: model.Exited}
+			state.SSHHosts = []model.SSHHost{{ID: "host", Host: "localhost", Name: "Fixture", User: "test", Port: 22, Auth: "agent"}}
+			state.Conversations = map[string]model.Conversation{"conversation": {
+				ID: "conversation", CWD: dir, Key: model.ConversationKey{AgentID: "codex", HostID: "local", ProfileID: "test"},
+			}}
+			state.Sessions = []model.Session{{ID: "s", Name: "Session", HostID: "local", Dir: dir, ActiveTab: "terminal", Tabs: []model.Tab{
+				{ID: "terminal", Kind: model.TerminalTab, Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{p}},
+				{ID: "chat", Kind: model.ChatTab, ConversationID: "conversation"},
+				{ID: "ssh", Kind: model.SSHTab, HostID: "host", Root: &model.Node{PaneID: "r"}, Panes: []model.Pane{{ID: "r", Status: model.Exited, Command: model.Command{Kind: model.Shell}}}},
+			}}}
+			if tc.current != 0 {
+				state.Attention.Sequence = tc.current
+				state.Attention.Latest = map[string]model.AttentionEvent{tc.key: {SessionID: "s", PaneID: tc.key, Sequence: tc.current, Unread: tc.unread}}
+			}
+			if err := db.Save(state); err != nil {
+				t.Fatal(err)
+			}
+			d := &Daemon{store: db, state: state}
+			session, tab, pane := d.OpenAttention("s", tc.tab, tc.pane, tc.seq)
+			if session != "s" || tab != tc.wantTab || pane != tc.wantPane {
+				t.Fatalf("target = (%q, %q, %q), want (s, %q, %q)", session, tab, pane, tc.wantTab, tc.wantPane)
+			}
+			if unread := d.Attention().Latest[tc.key].Unread; unread != tc.wantUnread {
+				t.Fatalf("unread = %v, want %v", unread, tc.wantUnread)
+			}
+		})
+	}
+}

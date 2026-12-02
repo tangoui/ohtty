@@ -26,12 +26,11 @@ type modelListPage struct {
 }
 
 type composerConfig struct {
-	state         agent.ComposerState
-	baseline      threadResult
-	modelDefaults map[string]string
-	applied       agent.ComposerSelection
-	perTurnSpeed  bool
-	permissions   map[string]codexPermission
+	state        agent.ComposerState
+	baseline     threadResult
+	applied      agent.ComposerSelection
+	perTurnSpeed bool
+	permissions  map[string]codexPermission
 }
 
 type codexPermission struct {
@@ -91,7 +90,6 @@ func (r *run) setComposerModels(list []modelListEntry, perTurn bool) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	r.composer.perTurnSpeed = perTurn
-	r.composer.modelDefaults = make(map[string]string)
 	var models []agent.ComposerModel
 	seen := make(map[string]bool)
 	for _, row := range list {
@@ -99,11 +97,8 @@ func (r *run) setComposerModels(list []modelListEntry, perTurn bool) {
 			continue
 		}
 		seen[row.Model] = true
-		model := agent.ComposerModel{ID: row.Model, ModelID: row.Model, Label: row.DisplayName,
+		model := agent.ComposerModel{ID: row.Model, ModelID: row.Model, Label: row.DisplayName, DefaultEffort: row.DefaultReasoningEffort,
 			Provider: r.composer.baseline.ModelProvider, Images: len(row.InputModalities) == 0 || slices.Contains(row.InputModalities, "image")}
-		if model.Label == "" {
-			model.Label = row.Model
-		}
 		for _, effort := range row.SupportedReasoningEfforts {
 			model.Efforts = append(model.Efforts, agent.ComposerOption{ID: effort.ReasoningEffort, Label: agent.EffortLabel(effort.ReasoningEffort), Detail: effort.Description})
 		}
@@ -117,12 +112,12 @@ func (r *run) setComposerModels(list []modelListEntry, perTurn bool) {
 		if len(model.Speeds) > 0 {
 			model.Speeds = append(model.Speeds, agent.ComposerOption{ID: agent.StandardSpeed, Label: "标准"})
 		}
-		r.composer.modelDefaults[row.Model] = row.DefaultReasoningEffort
 		models = append(models, model)
 		if row.IsDefault && r.composer.state.Default.Model == "" {
 			r.composer.state.Default.Model = row.Model
 		}
 	}
+	agent.NameComposerModels(models)
 	r.composer.state.Models = models
 }
 
@@ -196,7 +191,7 @@ func (r *run) composerTurnParams(params map[string]any, selection agent.Composer
 		}
 		if effort == "" {
 			target, _ := c.state.Model(selection.Model)
-			effort = c.modelDefaults[target.ID]
+			effort = target.DefaultEffort
 		}
 		if effort == "" && c.applied.Effort != "" {
 			return errors.New("Codex 未回报可恢复的默认推理强度")
@@ -228,7 +223,8 @@ func (r *run) markComposerApplied(selection agent.ComposerSelection) {
 	actual := r.composer.state.Default
 	if selection.Model != "" {
 		actual.Model = selection.Model
-		actual.Effort = r.composer.modelDefaults[selection.Model]
+		model, _ := r.composer.state.Model(selection.Model)
+		actual.Effort = model.DefaultEffort
 	}
 	if selection.Effort != "" {
 		actual.Effort = selection.Effort

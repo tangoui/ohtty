@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
@@ -23,6 +24,12 @@ type composerInit struct {
 	Permission string `json:"current_permission_mode"`
 	FastState  string `json:"fast_mode_state"`
 	FastReason string `json:"fast_mode_disabled_reason"`
+	settings   composerSettings
+}
+
+type composerSettings struct {
+	Effective struct{ Model string }
+	Applied   struct{ Model, Effort string }
 }
 
 func (i composerInit) state() agent.ComposerState {
@@ -39,6 +46,7 @@ func (i composerInit) state() agent.ComposerState {
 	if provider == "" || provider == "firstParty" {
 		provider = "Anthropic"
 	}
+	var fallback agent.ComposerModel
 	for _, row := range i.Models {
 		if row.Value == "" {
 			continue
@@ -47,8 +55,10 @@ func (i composerInit) state() agent.ComposerState {
 		if model.ModelID == "" {
 			model.ModelID = model.ID
 		}
-		if model.Label == "" {
-			model.Label = model.ID
+		friendly := agent.ComposerModelName(model.ModelID)
+		// Some CLI versions return only the family name in displayName.
+		if strings.HasPrefix(strings.ToLower(friendly), strings.ToLower(model.Label)+" ") {
+			model.Label = friendly
 		}
 		for _, effort := range row.SupportedEffortLevels {
 			model.Efforts = append(model.Efforts, agent.ComposerOption{ID: effort, Label: agent.EffortLabel(effort)})
@@ -57,10 +67,33 @@ func (i composerInit) state() agent.ComposerState {
 			model.Speeds = []agent.ComposerOption{{ID: "fast", Label: "快速"}, {ID: agent.StandardSpeed, Label: "标准"}}
 		}
 		if row.Value == "default" {
-			state.Default.Model = row.Value
+			fallback = model
+			continue
 		}
 		state.Models = append(state.Models, model)
 	}
+	agent.NameComposerModels(state.Models)
+	actualModel := i.settings.Applied.Model
+	if actualModel == "" {
+		actualModel = fallback.ModelID
+	}
+	if actualModel != "" {
+		for _, model := range state.Models {
+			if model.ModelID == actualModel || model.ID == actualModel {
+				fallback = model
+				break
+			}
+		}
+		if fallback.ID == "default" || fallback.ID == "" {
+			fallback.ModelID = actualModel
+			fallback.Label = agent.ComposerModelName(actualModel)
+			fallback.Provider = provider
+		}
+		fallback.ID = "default"
+		state.Default.Model = fallback.ID
+		state.Models = append([]agent.ComposerModel{fallback}, state.Models...)
+	}
+	state.Default.Effort = i.settings.Applied.Effort
 	if i.FastState == "on" {
 		state.Default.Speed = "fast"
 	}
@@ -152,6 +185,13 @@ func (r *run) discoverComposer(ctx context.Context) {
 	defer cancel()
 	var info composerInit
 	err := r.callComposer(ctx, "initialize", map[string]any{}, &info)
+	if err == nil {
+		// initialize lists the model behind the default alias. get_settings
+		// also reports the active model and effort from the user's CLI settings.
+		settingsCtx, cancel := context.WithTimeout(ctx, time.Second)
+		_ = r.callComposer(settingsCtx, "get_settings", map[string]any{}, &info.settings)
+		cancel()
+	}
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	if err != nil {
@@ -159,6 +199,15 @@ func (r *run) discoverComposer(ctx context.Context) {
 		return
 	}
 	r.composer = info.state()
+	r.composerDefaultModel = info.settings.Effective.Model
+	if actual := info.settings.Applied.Model; r.composerDefaultModel == "" && actual != "" {
+		for _, row := range info.Models {
+			if row.Value == "default" && row.ResolvedModel != actual {
+				r.composerDefaultModel = actual
+				break
+			}
+		}
+	}
 }
 
 func (r *run) ComposerState() agent.ComposerState {
@@ -186,9 +235,12 @@ func (r *run) PrepareComposer(ctx context.Context, selection agent.ComposerSelec
 		var model any
 		if selection.Model != "" {
 			model = selection.Model
+		} else if r.composerDefaultModel != "" {
+			// Null restores Claude's built-in model, so explicitly restore a
+			// model supplied by CLI settings or the launch environment.
+			model = r.composerDefaultModel
 		}
-		var ack struct{ Model string }
-		if err := r.callComposer(ctx, "set_model", map[string]any{"model": model}, &ack); err != nil {
+		if err := r.callComposer(ctx, "set_model", map[string]any{"model": model}, nil); err != nil {
 			return err
 		}
 		r.appliedComposer.Model = selection.Model

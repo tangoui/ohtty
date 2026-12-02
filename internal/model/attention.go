@@ -72,6 +72,8 @@ func (r Reason) Priority() int {
 
 type NotificationSettings struct {
 	Disabled          bool            `json:",omitempty"`
+	ExternalDisabled  bool            `json:",omitempty"`
+	RepeatHostAlerts  bool            `json:",omitempty"`
 	Silent            bool            `json:",omitempty"`
 	DisabledReasons   map[Reason]bool `json:",omitempty"`
 	MutedSessions     map[string]bool `json:",omitempty"`
@@ -113,6 +115,7 @@ func (s NotificationSettings) clone() NotificationSettings {
 }
 
 type AttentionEvent struct {
+	TerminalHost              TerminalHost `json:",omitzero"`
 	Sequence                  uint64
 	HostID, SessionID, PaneID string
 	TabID                     string `json:",omitempty"`

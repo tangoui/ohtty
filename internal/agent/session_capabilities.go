@@ -34,6 +34,17 @@ func SessionSupportFor(id ID) SessionCapabilities {
 	}
 }
 
+// TerminalChatTakeover reports whether ohtty can recognize the idle prompt
+// and request a graceful exit while the terminal CLI is still running.
+func TerminalChatTakeover(id ID) bool {
+	switch SessionProvider(id) {
+	case "claude", "codex":
+		return true
+	default:
+		return false
+	}
+}
+
 func SessionProvider(id ID) ID {
 	if id == "claude-agent-teams" {
 		return "claude"

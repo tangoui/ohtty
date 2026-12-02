@@ -18,6 +18,7 @@ import (
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango"
+	"github.com/tangoui/tango/sys/appctl"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/text"
 	"github.com/tangoui/tango/ui/theme"
@@ -54,26 +55,35 @@ func NewManager(app *tango.App, profile ipc.Profile, launch func() error) *Manag
 }
 
 func (m *Manager) Open(session string, newWindow bool, appearance string) {
-	m.OpenTarget(session, "", newWindow, appearance, false)
+	m.OpenTarget(session, "", "", newWindow, appearance, false, false)
 }
 
-func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance string, settings bool) {
+func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearance string, settings, notification bool) {
 	if !newWindow && m.active != nil {
 		w := m.active
 		if session != "" {
 			w.showSession(session)
-			if w.target == "" {
-				w.showPane(pane)
-			} else {
-				w.targetPane = pane
+			w.targetTab, w.targetPane, w.targetNotification = tab, pane, notification
+			w.applyTarget()
+		}
+		if notification {
+			if w.settingsOpen {
+				w.closeSettings()
 			}
+			w.paletteOpen, w.agentPicker.open = false, false
+			w.focusPending = true
+			w.invalidate()
 		}
 		if settings {
 			w.openSettings()
 		}
 		if os.Getenv("TANGO_LAUNCH_BACKGROUND") != "1" {
-			w.surface.Show()
-			w.surface.Focus()
+			if notification {
+				w.showNotificationWindow()
+			} else {
+				w.surface.Show()
+				w.surface.Focus()
+			}
 		}
 		return
 	}
@@ -94,7 +104,7 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 	w.tabsInitialized = found || w.slot > 0
 	w.expanded = maps.Clone(saved.Expanded)
 	w.inspection.prefs = maps.Clone(saved.Inspection)
-	w.targetPane = pane
+	w.targetTab, w.targetPane, w.targetNotification = tab, pane, notification
 	w.settingsOpen = settings
 	themeMode := uihost.ThemeSystem
 	if appearance == "" {
@@ -130,8 +140,9 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 	})
 	surface.OnBlurred(func() {
 		w.inputFocused = false
+		w.notificationFocus = ""
 		for _, pane := range w.terms {
-			pane.source.setFocused(false)
+			pane.source.setFocused(false, false)
 		}
 		w.invalidate()
 	})
@@ -154,7 +165,22 @@ func (m *Manager) OpenTarget(session, pane string, newWindow bool, appearance st
 		}
 	})
 	w.shortcuts()
+	if notification && os.Getenv("TANGO_LAUNCH_BACKGROUND") != "1" {
+		w.showNotificationWindow()
+	}
 	go w.connect()
+}
+
+// A forwarded activation reaches the primary process after LaunchMain has
+// opened a relay instance. Raise this specific surface in the primary.
+func (w *Window) showNotificationWindow() {
+	_ = appctl.Show(w.manager.app)
+	if w.surface.State() == tango.StateMinimized {
+		_ = w.surface.Restore()
+	}
+	w.surface.Show()
+	w.surface.Focus()
+	activateNotificationApp()
 }
 
 func tuneWindowTheme(th *theme.Theme) {
@@ -237,7 +263,9 @@ type Window struct {
 	collapsedGroups                    map[string]bool
 	activities                         map[string]activityState
 	attention                          model.Attention
-	targetPane                         string
+	targetTab, targetPane              string
+	targetNotification                 bool
+	notificationFocus                  string
 	settingsOpen                       bool
 	notificationSettings               model.NotificationSettings
 	saveTerminalHistory                bool
@@ -294,6 +322,7 @@ type Window struct {
 	tabRenamePending                   ipc.Control
 	closeTabIDs                        []string
 	closeTabSession                    string
+	closeTabFallback                   string
 	closeTabsPrompt                    bool
 	customTab                          bool
 	sidebarDrag                        sidebarDragState
@@ -323,6 +352,28 @@ func windowAppearance() tango.Appearance {
 		return tango.Appearance{TitleBar: tango.TitleBarHidden}
 	}
 	return tango.Appearance{}
+}
+
+func (w *Window) applyTarget() {
+	if w.target != "" {
+		return
+	}
+	tab, pane, notification := w.targetTab, w.targetPane, w.targetNotification
+	w.targetTab, w.targetPane, w.targetNotification = "", "", false
+	if pane != "" {
+		// A pane that closed while activation was in flight falls back to
+		// the session's current selection.
+		w.showPane(pane)
+	} else if tab != "" {
+		w.selectTab(tab)
+	}
+	if notification {
+		w.notificationFocus = w.view.pane
+		if selected := w.currentTab(w.state.Session(w.view.session)); selected != nil && selected.Kind == model.ChatTab {
+			w.chatView(selected.ConversationID).focusComposer = true
+		}
+		w.focusPending = true
+	}
 }
 
 func (w *Window) showPane(pane string) {
@@ -507,9 +558,7 @@ func (w *Window) update(state model.State) {
 		w.view.update(w.state.Sessions)
 	}
 	w.loadCurrentTabs()
-	if w.targetPane != "" {
-		w.showPane(w.targetPane)
-	}
+	w.applyTarget()
 	if w.view.pane != previous {
 		w.focusPending = true
 	}
@@ -534,6 +583,9 @@ func (w *Window) showSession(id string) {
 	w.target = ""
 	w.tabsInitialized = true
 	w.tabScrollActive = true
+	if id != w.view.session {
+		w.notificationFocus = ""
+	}
 	w.view.selectSession(id)
 	w.view.update(w.state.Sessions)
 	w.loadCurrentTabs()

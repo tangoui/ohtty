@@ -24,6 +24,7 @@ type agentPicker struct {
 	choice, recent       model.AgentLaunchChoice
 	selected             string
 	showMissing          bool
+	chooseSSHHost        bool
 	searchFocused        bool
 	move                 int
 	submit, alternate    bool
@@ -50,8 +51,10 @@ func (w *Window) lastAgentChoice(host string) model.AgentLaunchChoice {
 }
 func (w *Window) tabPickerScope() pickerScope {
 	scope := pickerScope{Session: w.view.session, Directory: w.defaultDirectory(), Host: "local"}
-	if s := w.state.Session(scope.Session); s != nil && s.HostID != "" {
-		scope.Host = s.HostID
+	if s := w.state.Session(scope.Session); s != nil {
+		if s.HostID != "" {
+			scope.Host = s.HostID
+		}
 		if t := w.currentTab(s); t != nil && t.HostID != "" {
 			scope.Host, scope.Tab = t.HostID, t.ID
 			scope.Directory = t.Directory

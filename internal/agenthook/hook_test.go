@@ -57,7 +57,7 @@ func TestCodexCompletionWithStructuredTitle(t *testing.T) {
 
 func TestMissingOrUnavailableDaemonIsSilent(t *testing.T) {
 	start := time.Now()
-	Run([]string{"claude"}, strings.NewReader("bad"), func(string) (string, bool) { return "", false })
+	Run([]string{"claude"}, strings.NewReader("bad"), func(string) (string, bool) { return "", false }, model.TerminalHost{})
 	if time.Since(start) > 200*time.Millisecond {
 		t.Fatal("missing environment blocked")
 	}
@@ -66,7 +66,7 @@ func TestMissingOrUnavailableDaemonIsSilent(t *testing.T) {
 	Run([]string{"claude"}, strings.NewReader(`{"hook_event_name":"Stop","session_id":"id"}`), func(k string) (string, bool) {
 		value, ok := env[k]
 		return value, ok
-	})
+	}, model.TerminalHost{})
 	if time.Since(start) > 200*time.Millisecond {
 		t.Fatal("socket failure exceeded 200 ms")
 	}

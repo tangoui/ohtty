@@ -26,6 +26,12 @@ func markChatClosed(state *model.State, tab *model.Tab) (model.Conversation, err
 	}
 	closed := current
 	closed.Owner = model.ConversationOwner{Surface: "closed", Generation: current.Owner.Generation + 1}
+	for i := range state.Sessions {
+		if pane := handoffTerminalPane(&state.Sessions[i], current); pane != nil {
+			closed.Owner.Surface, closed.Owner.Instance = "terminal", pane.ID
+			break
+		}
+	}
 	state.Conversations[closed.ID] = closed
 	return current, nil
 }
@@ -67,7 +73,8 @@ func protectHiddenChat(session *model.Session, request ipc.Control) error {
 	}
 	if request.Op == "closeSession" && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool { return tab.Kind == model.ChatTab }) ||
 		chatTab(request.TabID) || (request.Op == "moveTab" && chatTab(request.NodeID)) ||
-		(request.Op == "closeTabs" && slices.ContainsFunc(request.IDs, chatTab)) {
+		((request.Op == "moveTab" || request.Op == "closeTabs") && slices.ContainsFunc(request.IDs, chatTab)) ||
+		((request.Op == "closeTabs" || request.Op == "closePane") && chatTab(request.NodeID)) {
 		return errors.New("a newer ohtty window is needed to manage this chat")
 	}
 	return nil
@@ -114,4 +121,32 @@ func (d *Daemon) saveChatDraft(request ipc.ChatRequest) ipc.Result {
 	conversation.DraftContext = request.Context
 	next.Conversations[conversation.ID] = conversation
 	return fail(d.save(next))
+}
+
+// Closing the active terminal leaves its saved conversation available to the
+// chat view. chatWake still waits for the retiring terminal's writer lock.
+func markTerminalFormClosed(state *model.State, paneID string) error {
+	for id, conversation := range state.Conversations {
+		if conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != paneID {
+			continue
+		}
+		if conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Problem == "" {
+			return errors.New("结束交接后再关闭终端")
+		}
+		surface := "closed"
+		if conversation.Key.NativeID != "" {
+			for _, session := range state.Sessions {
+				if slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool {
+					return tab.Kind == model.ChatTab && tab.ConversationID == id
+				}) {
+					surface = "chat"
+					break
+				}
+			}
+		}
+		conversation.Owner = model.ConversationOwner{Surface: surface, Generation: conversation.Owner.Generation + 1}
+		conversation.PendingHandoff = model.Handoff{}
+		state.Conversations[id] = conversation
+	}
+	return nil
 }

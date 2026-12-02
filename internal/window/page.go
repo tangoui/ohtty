@@ -78,7 +78,7 @@ func (w *Window) closeTabsDialog(c *ui.Context) {
 	dialog := ui.Modal(c, &w.closeTabsPrompt, "关闭标签页？").OkText("关闭").CancelText("取消")
 	dialog.Body(func() { ui.Text(c, "关闭标签页会结束其中的终端进程。") })
 	if dialog.Ok() {
-		w.call(ipc.Control{Op: "closeTabs", SessionID: w.closeTabSession, IDs: w.closeTabIDs}, nil)
+		w.submitCloseTabs(w.closeTabSession, w.closeTabIDs, w.closeTabFallback)
 		w.closeTabsPrompt = false
 	}
 }

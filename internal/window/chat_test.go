@@ -16,12 +16,12 @@ func TestChatPanelsAndComposer(t *testing.T) {
 	}
 }
 
-func TestReadOnlyTerminalHistoryTitlesChatTab(t *testing.T) {
+func TestResumedHistoryTitlesChatTab(t *testing.T) {
 	const id = "history"
 	w := Window{}
 	view := w.chatView(id)
-	view.mergeTerminalHistory([]agent.ChatEvent{{Seq: 1, Kind: "history-message", Role: "assistant", Text: "Opening"}})
-	view.mergeTerminalHistory([]agent.ChatEvent{
+	view.merge([]agent.ChatEvent{{Seq: 1, Kind: "history-message", Role: "assistant", Text: "Opening"}})
+	view.merge([]agent.ChatEvent{
 		{Seq: 2, Kind: "history-message", Role: "user", Text: "这是一条超过十六个字的终端消息测试示例"},
 		{Seq: 3, Kind: "message", Role: "user", Text: "Follow-up"},
 	})

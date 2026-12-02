@@ -24,17 +24,21 @@ func (w *Window) chatPage(c *ui.Context, tab model.Tab) {
 		return
 	}
 	view := w.chatView(conversation.ID)
-	w.fetchChat(conversation, view)
 	provider, _ := agent.Lookup(conversation.Key.AgentID)
 	ui.Key(c, "chat-"+conversation.ID, func() {
 		ui.Column(c, func() {
+			w.chatHeader(c, tab, conversation, view, provider)
 			if conversation.Owner.Surface == "terminal" {
-				w.chatTerminalBanner(c, conversation)
-			} else {
-				w.chatHeader(c, tab, conversation, view, provider)
+				ui.Column(c, func() {}, layout.Grow(1), layout.MinH(0))
+				chatColumn(c, func() { w.chatTerminalRetry(c, conversation, view) })
+				return
 			}
+			w.fetchChat(conversation, view)
 			w.chatTimeline(c, conversation, view, provider)
 			chatColumn(c, func() {
+				if view.retryTerminal || conversation.PendingHandoff.Target == "terminal" && conversation.PendingHandoff.Problem != "" {
+					w.chatTerminalReturnRetry(c, tab.ID, conversation, view)
+				}
 				w.chatFooter(c, conversation, view, provider)
 			})
 		}, layout.Fill(), layout.MinW(0), layout.MinH(0))
@@ -51,11 +55,11 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 	location := homePath(w.home, conversation.CWD)
 	meta := compactDirectoryLabel(location) + " · " + composerModelLabel(w.composerState(view), conversation.Composer.Model) + " · 当前 CLI 登录"
 	ui.Row(c, func() {
-		pickerIcon(c, agentPickerRow{key: string(provider.ID), label: provider.Name})
-		if view.title == "" && conversation.Title == "" && len(view.rows) == 0 {
+		agentBadge(c, provider.ID, 24)
+		if conversation.Owner.Surface == "chat" && view.title == "" && conversation.Title == "" && len(view.rows) == 0 {
 			switch choice := chatDropdown(c, provider.Name, []ui.MenuItem{
-				{Key: "claude", Label: "Claude Code", Disabled: provider.ID == "claude"},
-				{Key: "codex", Label: "Codex", Disabled: provider.ID == "codex"},
+				{Key: "claude", Label: "Claude Code", Icon: agentMenuIcon(c, "claude"), Disabled: provider.ID == "claude"},
+				{Key: "codex", Label: "Codex", Icon: agentMenuIcon(c, "codex"), Disabled: provider.ID == "codex"},
 			}); choice {
 			case "claude", "codex":
 				w.openChatContext(agent.ID(choice), "", conversation.CWD, view.draft, view.context)
@@ -103,29 +107,12 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 
 func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
 	rows := view.rows
-	if conversation.Owner.Surface == "terminal" && len(view.terminalHistory) > 0 {
-		rows = view.terminalHistory
-	}
-	if len(rows) == 0 && conversation.Owner.Surface == "terminal" {
-		if conversation.Key.NativeID != "" {
-			message := "正在读取终端对话历史…"
-			if view.terminalHistoryLoaded {
-				message = "原对话暂无已保存的消息"
-			}
-			if view.terminalHistoryProblem != "" {
-				message = view.terminalHistoryProblem
-			}
-			ui.Row(c, func() { ui.Text(c, message).Secondary() }, layout.Center(), layout.PadVH(20, 14))
-		}
-		ui.Column(c, func() {}, layout.Grow(1), layout.MinH(0))
-		return
-	}
 	if len(rows) == 0 && (view.host == nil || len(view.host.Pending) == 0) {
 		ui.Column(c, func() {
 			ui.Scroll(c, func() {
 				chatColumn(c, func() { w.chatWelcome(c, conversation, view, provider) })
 			}, layout.MaxH(max(120, c.Size().H-228)), layout.MinH(0))
-		}, layout.Grow(1), layout.MinH(0), layout.Center())
+		}, layout.Grow(1), layout.MinH(0), layout.Center()).Clip()
 		return
 	}
 	scroll := ui.Scroll(c, func() {
@@ -212,8 +199,7 @@ func chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent) {
 
 func (w *Window) chatWelcome(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
 	ui.Column(c, func() {
-		badge := agentPickerRow{key: string(provider.ID), label: provider.Name}
-		pickerIconSized(c, badge, 44, 24)
+		agentBadge(c, provider.ID, 44)
 		ui.Text(c, "和 "+provider.Name+" 开始对话").Size(20).Weight(text.Semibold)
 		location := homePath(w.home, conversation.CWD)
 		ui.Tooltip(c, location, func() {
@@ -279,13 +265,6 @@ func (w *Window) attachChatTerminal(conversation model.Conversation, view *chatV
 	view.problem = "当前会话没有可引用的终端输出"
 }
 
-func chatModelLabel(modelName string) string {
-	if modelName == "" {
-		return "CLI 默认模型"
-	}
-	return modelName
-}
-
 func compactDirectoryLabel(location string) string {
 	runes := []rune(location)
 	const limit = 38
@@ -296,15 +275,8 @@ func compactDirectoryLabel(location string) string {
 }
 
 func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
-	if message := view.problem; message != "" {
-		ui.Text(c, message).Size(12).Secondary()
-	}
-	if pending := conversation.PendingHandoff; pending.ID != "" {
-		ui.Text(c, "切换状态 · "+pending.Stage+" "+pending.Problem).Size(12).Secondary()
-	}
-	if conversation.Owner.Surface != "chat" {
-		view.composerFocused = false
-		return
+	if view.problem != "" && !view.retryTerminal {
+		ui.Text(c, view.problem).Size(12).Secondary()
 	}
 	if view.host == nil && !view.loading && conversation.Key.NativeID != "" {
 		if ui.Button(c, "恢复聊天").Small().Disabled(view.sending).Clicked() {
@@ -342,6 +314,7 @@ func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view
 		}).
 			Bg(c.Theme.ItemHoverBg).Border(1, c.Theme.BorderSecondary).Radius(7)
 	}
+	w.composerModelPicker(c, conversation, view)
 	w.chatComposer(c, conversation, view, provider)
 	w.composerStatus(c, conversation)
 }

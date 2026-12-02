@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/model"
@@ -34,17 +33,35 @@ type agentPickerRow struct {
 	item                      agent.Inventory
 	icon                      *icon.Icon
 	missing, recent           bool
+	sshHost                   string
 }
 
-func (p *agentPicker) rows(shellName string) []agentPickerRow {
+func (p *agentPicker) rows(shellName string, hosts []model.SSHHost, ssh, remoteTools bool) []agentPickerRow {
 	query := strings.ToLower(strings.TrimSpace(p.query))
+	if p.chooseSSHHost {
+		rows := pickerSSHHostRows(hosts, query, remoteTools)
+		return append(rows, agentPickerRow{key: "ssh-back", label: "返回新建标签页", icon: lucide.ArrowLeft})
+	}
 	other := []agentPickerRow{
 		{key: "files", group: "其他", label: "文件", detail: "打开当前目录", icon: lucide.Folder},
 		{key: "git", group: "其他", label: "Git", detail: "打开当前仓库", icon: lucide.GitBranch},
 		{key: "custom", group: "其他", label: "自定义命令…", detail: "在当前目录运行", icon: lucide.Terminal},
 	}
 	if p.scope.Host != "local" {
-		other[0].key = "remote-files"
+		other = other[2:]
+		if remoteTools {
+			other = append([]agentPickerRow{
+				{key: "remote-files", group: "其他", label: "远程文件", detail: "浏览当前 SSH 目录", icon: lucide.Folder},
+				{key: "remote-git", group: "其他", label: "远程 Git", detail: "查看当前 SSH 仓库", icon: lucide.GitBranch},
+			}, other...)
+		}
+	}
+	if ssh {
+		label, detail := "SSH 主机…", "连接已保存的主机"
+		if remoteTools && slices.ContainsFunc(hosts, func(host model.SSHHost) bool { return !host.HasSSH() && host.TransferConfig().Enabled }) {
+			label, detail = "SSH / FTP 主机…", "连接主机或打开远程文件"
+		}
+		other = append(other, agentPickerRow{key: "ssh-hosts", group: "其他", label: label, detail: detail, icon: lucide.Server})
 	}
 	shellRow := agentPickerRow{key: "shell", group: "Shell", label: shellName, detail: "默认 Shell", icon: lucide.Terminal}
 	toRow := func(item agent.Inventory) agentPickerRow {
@@ -60,6 +77,9 @@ func (p *agentPicker) rows(shellName string) []agentPickerRow {
 			rows = append(rows, toRow(item))
 		}
 		if !p.scope.NewSession {
+			if ssh {
+				rows = append(rows, pickerSSHHostRows(hosts, query, remoteTools)...)
+			}
 			for _, row := range other {
 				if strings.Contains(strings.ToLower(row.label+" "+row.detail), query) {
 					rows = append(rows, row)
@@ -69,7 +89,7 @@ func (p *agentPicker) rows(shellName string) []agentPickerRow {
 		rank := func(row agentPickerRow) int {
 			name := strings.ToLower(row.label)
 			switch {
-			case name == query || row.key == query:
+			case name == query || row.key == query || row.sshHost != "" && strings.TrimPrefix(name, "ssh · ") == query:
 				return 0
 			case row.missing:
 				return 3
@@ -138,6 +158,9 @@ func (w *Window) renderAgentPicker(c *ui.Context) {
 	if p.scope.NewSession {
 		title = "新建会话"
 	}
+	if p.chooseSSHHost {
+		title = "选择 SSH 主机"
+	}
 	localTheme := *c.Theme
 	localTheme.Components.Modal.Padding = 0
 	localTheme.Components.Modal.PaddingBlock = 0
@@ -160,13 +183,19 @@ func (w *Window) renderAgentPicker(c *ui.Context) {
 func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 	var field *ui.InputW
 	ui.Row(c, func() {
-		field = ui.Input(c, &p.query).A11yLabel("搜索 AI 工具").Placeholder("搜索 Shell、Agent 或命令").
+		label, placeholder := "搜索 AI 工具", "搜索 Shell、Agent、主机或命令"
+		if p.chooseSSHHost {
+			label, placeholder = "搜索 SSH 主机", "搜索已保存的主机"
+		}
+		field = ui.Input(c, &p.query).A11yLabel(label).Placeholder(placeholder).
 			Prefix(lucide.Search).Borderless().Layout(layout.H(40), layout.Grow(1), layout.MinW(0))
 		if p.focus {
 			field.Focus()
 			p.focus = false
 		}
-		w.pickerLocation(c, p)
+		if !p.chooseSSHHost {
+			w.pickerLocation(c, p)
+		}
 	}, layout.H(46), layout.Middle(), layout.Gap(6), layout.PadVH(0, 12))
 	p.searchFocused = field.Focused()
 	pickerDivider(c)
@@ -184,11 +213,12 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 	if p.scope.Host != "local" {
 		shellName = "Shell"
 	}
-	rows := p.rows(shellName)
+	rows := p.rows(shellName, w.state.SSHHosts, w.supportsSSH(), w.remoteToolsAvailable())
 	changed := field.Changed()
 	index := slices.IndexFunc(rows, func(row agentPickerRow) bool { return row.key == p.selected })
+	waitingInventory := p.loading && !p.chooseSSHHost
 	// Preserve the remembered agent until the asynchronous inventory can confirm it.
-	if p.loading && p.query == "" && index < 0 && len(rows) > 0 {
+	if waitingInventory && p.query == "" && index < 0 && len(rows) > 0 {
 		index = 0
 	} else if len(rows) > 0 && (changed || index < 0) {
 		index = 0
@@ -209,7 +239,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 	if !chat && p.selected == selected.key {
 		p.choice.Surface = "terminal"
 	}
-	if open && index >= 0 && !w.busy && !(p.loading && p.query == "" && p.selected != selected.key) {
+	if open && index >= 0 && !w.busy && !(waitingInventory && p.query == "" && p.selected != selected.key) {
 		p.selectRow(selected)
 		w.activatePickerRow(p, selected, alternate && chat)
 		if !p.open {
@@ -231,9 +261,10 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 	if p.problem != "" || len(rows) == 0 && !p.loading && p.inventoryError == "" {
 		height += 30
 	}
-	cold := p.loading && len(p.items) == 0
+	cold := !p.chooseSSHHost && p.loading && len(p.items) == 0
+	inventoryFailed := !p.chooseSSHHost && p.inventoryError != ""
 	inventoryAt := slices.IndexFunc(rows, func(row agentPickerRow) bool { return row.group == "已安装的 Agent" })
-	if (cold || p.inventoryError != "") && inventoryAt < 0 {
+	if (cold || inventoryFailed) && inventoryAt < 0 {
 		if p.query == "" {
 			inventoryAt = min(1, len(rows))
 		} else {
@@ -244,7 +275,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 	if cold {
 		height += 3 * pickerRowHeight
 	}
-	if p.inventoryError != "" {
+	if inventoryFailed {
 		height += pickerRowHeight
 	}
 	extra := float32(0)
@@ -462,12 +493,36 @@ func compactPickerLocation(location string, limit int) string {
 
 func (w *Window) activatePickerRow(p *agentPicker, row agentPickerRow, alternate bool) {
 	switch {
+	case row.key == "ssh-hosts":
+		if len(w.state.SSHHosts) == 0 {
+			p.open = false
+			w.openSettingsSection("主机")
+			w.beginSSHHost(model.SSHHost{})
+			return
+		}
+		p.chooseSSHHost, p.focus, p.query, p.selected = true, true, "", ""
+	case row.key == "ssh-back":
+		p.chooseSSHHost, p.focus, p.query, p.selected = false, true, "", "shell"
+	case row.sshHost != "":
+		p.open = false
+		if host := w.state.SSHHost(row.sshHost); host != nil && !host.HasSSH() {
+			w.openSFTPHost(host.ID)
+		} else {
+			w.runSSHEntry("ssh-tab:" + row.sshHost)
+		}
+	case row.key == "remote-files" || row.key == "remote-git":
+		p.open = false
+		kind := model.SFTPTab
+		if row.key == "remote-git" {
+			kind = model.GitTab
+		}
+		w.openRemoteTabFrom(kind, nil, p.scope.Tab)
 	case row.key == "uninstalled":
 		p.showMissing = true
 		p.selected = ""
 	case row.missing:
 		w.installToolFromPicker(p, row.item.Tool.ID)
-	case row.key == "files" || row.key == "git" || row.key == "remote-files" || row.key == "custom":
+	case row.key == "files" || row.key == "git" || row.key == "custom":
 		p.open = false
 		w.runTabCreation(row.key)
 	default:
@@ -501,6 +556,7 @@ func pickerKey(c *ui.Context, key, label string) {
 }
 
 func (w *Window) drawPickerRow(c *ui.Context, row agentPickerRow, selected bool, surface, query string) bool {
+	fileAction := false
 	b := ui.Row(c, func() {
 		pickerIcon(c, row)
 		ui.Row(c, func() {
@@ -509,6 +565,20 @@ func (w *Window) drawPickerRow(c *ui.Context, row agentPickerRow, selected bool,
 				ui.Text(c, row.detail).Size(12).Secondary().NoWrap()
 			}
 		}, layout.Grow(1), layout.MinW(0), layout.Middle(), layout.Gap(7)).Clip()
+		if host := w.state.SSHHost(row.sshHost); host != nil {
+			w.sshHostDot(c, host.ID)
+			if host.HasSSH() && w.remoteToolsAvailable() {
+				fileAction = ui.Button(c, "远程文件").Text().Small().Icon(lucide.FolderOpen).
+					A11yLabel("远程文件 " + host.Name).Clicked()
+				if fileAction {
+					w.agentPicker.open = false
+					w.openSFTPHost(host.ID)
+				}
+			}
+			if host.Production {
+				ui.Tag(c, "生产").Color("destructive").Size(ui.Small)
+			}
+		}
 		switch {
 		case row.missing:
 			ui.Tag(c, "未安装").Color("outline").Size(ui.Small)
@@ -540,7 +610,7 @@ func (w *Window) drawPickerRow(c *ui.Context, row agentPickerRow, selected bool,
 	} else if action.Hovered {
 		b.Bg(c.Theme.ItemHoverBg)
 	}
-	return action.Clicked
+	return action.Clicked && !fileAction
 }
 
 func pickerLabel(c *ui.Context, label, query string) {
@@ -555,35 +625,13 @@ func pickerLabel(c *ui.Context, label, query string) {
 }
 
 func pickerIcon(c *ui.Context, row agentPickerRow) {
-	pickerIconSized(c, row, 24, 12)
-}
-
-func pickerIconSized(c *ui.Context, row agentPickerRow, size, labelSize float32) {
 	if row.icon != nil {
-		ui.Row(c, func() { ui.Icon(c, row.icon).Size(16).Color(c.Theme.TextSecondary) }, layout.W(size), layout.H(size), layout.Center(), layout.Middle(), layout.Shrink(0))
+		ui.Row(c, func() {
+			ui.Icon(c, row.icon).Size(16).Color(c.Theme.TextSecondary)
+		}, layout.Size(24, 24), layout.Center(), layout.Middle(), layout.Shrink(0))
 		return
 	}
-	initial, _ := utf8.DecodeRuneInString(row.label)
-	glyph := string(initial)
-	var fill, ink theme.Color
-	switch row.key {
-	case "claude", "claude-agent-teams":
-		glyph, fill, ink = "✳", theme.RGBA(246, 227, 211, 1), theme.RGBA(181, 84, 26, 1)
-	case "codex":
-		glyph, fill, ink = "◎", theme.RGBA(24, 24, 27, 1), theme.RGBA(250, 250, 250, 1)
-	case "gemini":
-		fill, ink = theme.RGBA(219, 231, 253, 1), theme.RGBA(29, 78, 216, 1)
-	case "opencode", "opencode2":
-		glyph = "OC"
-	case "pi":
-		glyph, fill, ink = "π", theme.RGBA(231, 244, 236, 1), theme.RGBA(21, 128, 61, 1)
-	case "kimi":
-		fill, ink = theme.RGBA(237, 231, 251, 1), theme.RGBA(109, 40, 217, 1)
-	}
-	if fill.A == 0 {
-		fill, ink = c.Theme.ItemHoverBg, c.Theme.TextSecondary
-	}
-	ui.Row(c, func() { ui.Text(c, glyph).Size(labelSize).Weight(text.Semibold).Color(ink) }, layout.W(size), layout.H(size), layout.Center(), layout.Middle(), layout.Shrink(0)).Bg(fill).Radius(size / 4)
+	agentBadge(c, agent.ID(row.key), 24)
 }
 
 func (w *Window) drawPickerInstall(c *ui.Context, p *agentPicker, row agentPickerRow) {

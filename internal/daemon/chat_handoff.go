@@ -119,10 +119,14 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if targetID != "" {
 		targetKey := targetConversation.Key
 		if targetConversation.Owner.Surface != "terminal" || targetConversation.Owner.Instance != pane.ID ||
-			targetKey.AgentID != key.AgentID || targetKey.ProfileID != key.ProfileID || !agent.ValidSessionID(targetKey.AgentID, targetKey.NativeID) {
+			targetKey.AgentID != key.AgentID || targetKey.ProfileID != key.ProfileID ||
+			request.Chat.Generation != 0 && request.Chat.Generation != targetConversation.Owner.Generation ||
+			targetKey.NativeID != "" && !agent.ValidSessionID(targetKey.AgentID, targetKey.NativeID) {
 			return fail(errors.New("源终端已不再持有此对话"))
 		}
-		key.NativeID = targetKey.NativeID
+		if targetKey.NativeID != "" {
+			key.NativeID = targetKey.NativeID
+		}
 		cwd = targetConversation.CWD
 	}
 	var candidates []ipc.ChatCandidate
@@ -144,24 +148,13 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 			}
 		}
 	}
-	if key.NativeID == "" || !terminalWriterReleased(pane) || agent.ChatNeedsTrust(key.AgentID) && !request.Chat.Trusted && request.Chat.DeferTrust {
-		result := d.showTerminalChat(request.SessionID, cwd, pane, key)
+	needsTrust := agent.ChatNeedsTrust(key.AgentID) && !request.Chat.Trusted
+	if request.Chat.Takeover {
+		return d.takeOverTerminalChat(request, pane, cwd, key, candidates, needsTrust, targetConversation)
+	}
+	if key.NativeID == "" || !terminalWriterReleased(pane) || needsTrust && request.Chat.DeferTrust {
+		result := d.showTerminalChat(request.SessionID, cwd, pane, key, true, targetConversation)
 		result.ChatCandidates = candidates
-		if request.Chat.Takeover && key.NativeID != "" && !terminalWriterReleased(pane) &&
-			(!agent.ChatNeedsTrust(key.AgentID) || request.Chat.Trusted) && result.Error == "" && result.State != nil {
-			target := result.State.Session(result.SessionID).Tab(result.TabID)
-			conversation := result.State.Conversations[target.ConversationID]
-			if conversation.Owner.Surface != "terminal" {
-				return result
-			}
-			pane = *result.State.Session(request.SessionID).Pane(request.PaneID)
-			if err := d.releaseTerminalAgent(request.SessionID, pane, conversation); err != nil {
-				return fail(err)
-			}
-			request.Chat.Takeover = false
-			request.Chat.ConversationID = conversation.ID
-			return d.terminalToChat(request)
-		}
 		return result
 	}
 	d.mu.Lock()
@@ -201,6 +194,10 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if session == nil || !sameHandoffSource(session.Pane(pane.ID), pane, key) {
 		d.mu.Unlock()
 		return fail(errors.New("源终端状态已变化"))
+	}
+	if targetID != "" && next.Conversations[targetID].Owner != targetConversation.Owner {
+		d.mu.Unlock()
+		return fail(errors.New("对话归属已变化，请重试"))
 	}
 	if liveTerminalWriter(next, key, pane.ID) {
 		d.mu.Unlock()
@@ -256,6 +253,48 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	d.setChatSharedServer(existing, snapshot.SharedServer)
 	d.finishChatHandoff(existing, "", "")
 	return ipc.Result{SessionID: targetSession, TabID: tabID, State: new(d.State()), ChatHost: &snapshot}
+}
+
+func (d *Daemon) takeOverTerminalChat(request ipc.Control, pane model.Pane, cwd string, key model.ConversationKey, candidates []ipc.ChatCandidate, needsTrust bool, expected model.Conversation) ipc.Result {
+	result := d.showTerminalChat(request.SessionID, cwd, pane, key, false, expected)
+	if result.Error != "" {
+		return result
+	}
+	target := result.State.Session(result.SessionID).Tab(result.TabID)
+	conversation := result.State.Conversations[target.ConversationID]
+	if conversation.Owner.Surface == "chat" {
+		return result
+	}
+	if conversation.Owner.Instance != pane.ID {
+		return fail(errors.New("另一终端正在持有此对话"))
+	}
+	result.ChatCandidates = candidates
+	switch {
+	case needsTrust:
+		result.ChatHandoffProblem = "请信任工作目录以继续此对话"
+	case key.NativeID == "":
+		result.ChatHandoffProblem = "尚未找到可续接的对话 ID"
+	case !terminalWriterReleased(pane):
+		pane = *result.State.Session(request.SessionID).Pane(request.PaneID)
+		if err := d.releaseTerminalAgent(request.SessionID, pane, conversation); err != nil {
+			result.ChatHandoffProblem = err.Error()
+			result.State = new(d.State())
+		}
+	}
+	if result.ChatHandoffProblem != "" {
+		return result
+	}
+	request.Chat.Takeover = false
+	request.Chat.NativeID = ""
+	request.Chat.ConversationID = conversation.ID
+	request.Chat.Generation = conversation.Owner.Generation
+	resumed := d.terminalToChat(request)
+	if resumed.Error != "" {
+		result.ChatHandoffProblem = resumed.Error
+		result.State = new(d.State())
+		return result
+	}
+	return resumed
 }
 
 func (d *Daemon) setChatSharedServer(conversation model.Conversation, shared bool) {
@@ -336,15 +375,17 @@ func sameHandoffSource(current *model.Pane, snapshot model.Pane, key model.Conve
 		(identity.NativeID == snapshot.AgentID || identity.NativeID == key.NativeID)
 }
 
-// showTerminalChat opens the exact saved identity while the terminal still owns it.
-// The read-only tab can hand off to chat after the source process releases the writer.
-func (d *Daemon) showTerminalChat(sessionID, cwd string, pane model.Pane, key model.ConversationKey) ipc.Result {
+// showTerminalChat associates a chat tab with the source without transferring ownership.
+func (d *Daemon) showTerminalChat(sessionID, cwd string, pane model.Pane, key model.ConversationKey, selectTab bool, expected model.Conversation) ipc.Result {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	next := d.state.Clone()
 	session := next.Session(sessionID)
 	if session == nil || !sameHandoffSource(session.Pane(pane.ID), pane, key) {
 		return fail(errors.New("源终端状态已变化，请重试"))
+	}
+	if expected.ID != "" && next.Conversations[expected.ID].Owner != expected.Owner {
+		return fail(errors.New("对话归属已变化，请重试"))
 	}
 	conversation, target, tabID := findChatTarget(next, key)
 	if target != nil {
@@ -372,7 +413,9 @@ func (d *Daemon) showTerminalChat(sessionID, cwd string, pane model.Pane, key mo
 		tabID = rand.Text()
 		target.Tabs = append(target.Tabs, model.Tab{ID: tabID, Kind: model.ChatTab, ConversationID: conversation.ID})
 	}
-	target.SelectTab(tabID)
+	if selectTab {
+		target.SelectTab(tabID)
+	}
 	if err := d.save(next); err != nil {
 		return fail(err)
 	}
@@ -544,15 +587,35 @@ func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conver
 	if current.Owner.Surface == "terminal" {
 		current.CodexShared = conversation.CodexShared
 	}
-	pane, term, err := d.startPreparedPaneMode(session.ID, command, rand.Text(), current.Key.NativeID, session.Name, false, "", options, title, palette, current.CodexShared, lock)
+	previous := handoffTerminalPane(session, current)
+	paneID := rand.Text()
+	if previous != nil {
+		endpoint := ipc.HostProfile(d.profile, previous.ID)
+		if release, lockErr := lockHost(endpoint); lockErr == nil {
+			release()
+			paneID = previous.ID
+		} else {
+			previous = nil
+		}
+	}
+	pane, term, err := d.startPreparedPaneMode(session.ID, command, paneID, current.Key.NativeID, session.Name, false, "", options, title, palette, current.CodexShared, lock)
 	if err != nil {
 		return d.failedHandoffTerminalLocked(next, current, err)
 	}
 	pane.Agent = model.CommandKind(current.Key.AgentID)
 	pane.ConversationID = current.ID
-	tab := model.Tab{ID: rand.Text(), Kind: model.TerminalTab, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
-	session.Tabs = append(session.Tabs, tab)
-	session.SelectTab(tab.ID)
+	tabID := ""
+	if previous != nil {
+		tabID = session.TabForPane(previous.ID).ID
+		pane.Name, pane.ForkedFrom = previous.Name, previous.ForkedFrom
+		*previous = pane
+		session.ProjectFirstTab()
+	} else {
+		tabID = rand.Text()
+		session.Tabs = append(session.Tabs, model.Tab{ID: tabID, Kind: model.TerminalTab,
+			Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}})
+	}
+	session.SelectTab(tabID)
 	current.Owner = model.ConversationOwner{Surface: "terminal", Instance: pane.ID, Generation: current.Owner.Generation + 1}
 	current.PendingHandoff = model.Handoff{}
 	next.Conversations[current.ID] = current
@@ -560,12 +623,45 @@ func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conver
 		term.retire()
 		return fail(err)
 	}
+	if previous != nil {
+		if old := d.terminals[pane.ID]; old != nil {
+			old.retire()
+		}
+	}
 	d.trackTerminal(term)
-	return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}
+	return ipc.Result{SessionID: session.ID, TabID: tabID, PaneID: pane.ID, State: new(d.state.Clone())}
 }
 
 func (d *Daemon) failedHandoffTerminalLocked(next model.State, current model.Conversation, problem error) ipc.Result {
 	current.PendingHandoff.Stage, current.PendingHandoff.Problem = "target-failed", problem.Error()
 	next.Conversations[current.ID] = current
 	return fail(errors.Join(problem, d.save(next)))
+}
+
+// Only a stopped dedicated CLI can be relaunched in place. A user shell
+// survives the handoff and keeps its own pane and scrollback.
+func handoffTerminalPane(session *model.Session, conversation model.Conversation) *model.Pane {
+	if session == nil {
+		return nil
+	}
+	var best *model.Pane
+	for i := range session.Tabs {
+		tab := &session.Tabs[i]
+		if tab.Kind != model.TerminalTab {
+			continue
+		}
+		for j := range tab.Panes {
+			pane := &tab.Panes[j]
+			provider := agent.SessionProvider(agent.ID(pane.Command.AgentKind()))
+			if pane.Status == model.Running || pane.ConversationID != conversation.ID ||
+				provider != conversation.Key.AgentID || pane.AgentID != conversation.Key.NativeID ||
+				pane.AgentProfile != conversation.Key.ProfileID {
+				continue
+			}
+			if best == nil || pane.AgentStartedAt.After(best.AgentStartedAt) {
+				best = pane
+			}
+		}
+	}
+	return best
 }

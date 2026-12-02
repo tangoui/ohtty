@@ -20,13 +20,47 @@ import (
 const mockChatThread = "12345678-1234-1234-1234-123456789012"
 const mockForkThread = "22345678-1234-1234-1234-123456789012"
 
+const mockTerminalHandoff = `
+def terminal_handoff(thread, prompt, exit_command):
+    import os, select, termios, tty
+    original = termios.tcgetattr(0)
+    tty.setraw(0)
+    try:
+        print("FIXTURE TERMINAL "+thread, end="\r\n", flush=True)
+        working = None
+        command = b""
+        while True:
+            busy = os.path.exists("hold-terminal")
+            if working != busy:
+                working = busy
+                screen = "Working (esc to interrupt)" if busy else prompt+" "
+                print("\x1b[2J\x1b[H"+"FIXTURE TERMINAL "+thread+"\r\n"+screen, end="", flush=True)
+            if not select.select([0], [], [], 0.05)[0]:
+                continue
+            ch = os.read(0, 1)
+            if ch in (b"", b"\r"):
+                assert not busy and command == exit_command, (busy, command)
+                return
+            assert not busy, command
+            command += ch
+            os.write(1, ch)
+    finally:
+        termios.tcsetattr(0, termios.TCSANOW, original)
+`
+
 func TestE2EAIChat(t *testing.T) {
 	for _, provider := range []string{"codex", "claude"} {
-		t.Run(provider, func(t *testing.T) { testAIChatRoundTrip(t, provider) })
+		t.Run(provider, func(t *testing.T) { testAIChatRoundTrip(t, provider, false) })
 	}
 }
 
-func testAIChatRoundTrip(t *testing.T, provider string) {
+func TestE2EDirectChatHandoff(t *testing.T) {
+	for _, provider := range []string{"codex", "claude"} {
+		t.Run(provider, func(t *testing.T) { testAIChatRoundTrip(t, provider, true) })
+	}
+}
+
+func testAIChatRoundTrip(t *testing.T, provider string, handoffOnly bool) {
 	if os.Getenv(automation.EnvE2E) == "" || testing.Short() {
 		t.Skip("set TANGO_E2E=1")
 	}
@@ -40,15 +74,17 @@ func testAIChatRoundTrip(t *testing.T, provider string) {
 		t.Skip("python3 is used by the mock CLI")
 	}
 	fixture := filepath.Join(root, provider)
-	data := `
-import json,os,sys,time
+	data := mockTerminalHandoff + `
+import json,os,sys
 thread="12345678-1234-1234-1234-123456789012"
 fork="22345678-1234-1234-1234-123456789012"
 if "resume" in sys.argv and "app-server" not in sys.argv:
-    assert sys.argv[sys.argv.index("resume")+1] in (thread,fork), sys.argv
-    print("FIXTURE TERMINAL "+sys.argv[2],flush=True)
-    while sys.argv[2]==thread and os.path.exists("hold-terminal"):
-        time.sleep(0.05)
+    resumed = sys.argv[sys.argv.index("resume")+1]
+    assert resumed in (thread,fork), sys.argv
+    if resumed == thread and not os.path.exists("cleanup-terminal"):
+        terminal_handoff(thread, "›", b"/quit")
+    else:
+        print("FIXTURE TERMINAL "+resumed,flush=True)
     sys.exit(0)
 assert sys.argv[1]=="app-server",sys.argv
 def emit(obj):
@@ -85,12 +121,15 @@ for line in sys.stdin:
         emit({"id":72,"method":"item/commandExecution/requestApproval","params":{"turnId":"turn","command":"go test ./internal/window -run TabScroll","availableDecisions":["accept","acceptForSession","decline"]}})
 `
 	if provider == "claude" {
-		data = `
-import json,sys
+		data = mockTerminalHandoff + `
+import json,os,sys
 thread="12345678-1234-1234-1234-123456789012"
 if "--resume" in sys.argv and "-p" not in sys.argv:
     assert sys.argv[sys.argv.index("--resume")+1] == thread, sys.argv
-    print("FIXTURE TERMINAL "+thread,flush=True)
+    if not os.path.exists("cleanup-terminal"):
+        terminal_handoff(thread, "❯", b"/exit")
+    else:
+        print("FIXTURE TERMINAL "+thread,flush=True)
     sys.exit(0)
 assert "-p" in sys.argv, sys.argv
 if "--resume" in sys.argv:
@@ -186,6 +225,139 @@ for line in sys.stdin:
 	})
 	if initial.ChatHost == nil || initial.ChatHost.NativeID != mockChatThread {
 		t.Fatalf("wrong session identity: %+v", initial.ChatHost)
+	}
+	roundTrip := func(initialGeneration uint64) {
+		terminal := call(remote, ipc.Control{Op: "chatToTerminal", SessionID: session, TabID: tab, Chat: ipc.ChatRequest{ConversationID: conversation, Generation: initialGeneration, ClientID: "to-terminal"}})
+		appearance := "light"
+		if provider == "codex" {
+			appearance = "dark"
+		}
+		app := automation.Launch(t, ".", "--data-dir", root, "--session", session, "--appearance", appearance)
+		win := ohttyWindow(app)
+		switchForm := func(from, choice string) {
+			t.Helper()
+			win.FindContains(a11y.RoleButton, from+"形态菜单").Click()
+			win.Find(a11y.RoleMenuItem, choice).Click()
+		}
+		wantTabs := len(terminal.State.Session(session).Tabs)
+		generation := terminal.State.Conversations[conversation].Owner.Generation
+		for round := 0; round < 2; round++ {
+			waitTerminalText(t, win, "FIXTURE TERMINAL "+mockChatThread)
+			if handoffOnly && round == 1 {
+				var stale ipc.Result
+				err := remote.Call(t.Context(), ipc.Control{Op: "terminalToChat", SessionID: session, PaneID: terminal.PaneID,
+					Chat: ipc.ChatRequest{ConversationID: conversation, Generation: generation - 1, Takeover: true, Trusted: true}}, &stale)
+				if err == nil || !strings.Contains(err.Error(), "源终端已不再持有此对话") {
+					t.Fatalf("stale terminal generation accepted: %v", err)
+				}
+			}
+			if round == 0 {
+				if provider == "codex" {
+					waitTerminalText(t, win, "Working (esc to interrupt)")
+				}
+				switchForm("终端", "继续用聊天")
+			} else {
+				selected := win.FindContains(a11y.RoleTab, "").WithState(a11y.Selected)
+				bounds := selected.Bounds()
+				win.RightClick(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+				win.Find(a11y.RoleMenuItem, "继续用聊天").Click()
+			}
+			if provider == "codex" && round == 0 {
+				win.FindContains(a11y.RoleText, "正在工作或等待输入").Wait()
+				win.Find(a11y.RoleTextbox, "聊天消息").WaitState(a11y.Disabled)
+				kept := call(remote, ipc.Control{Op: "list"}).State
+				entry := kept.Conversations[conversation]
+				if entry.Owner.Surface != "terminal" || entry.Owner.Generation != generation ||
+					kept.Session(session).Pane(entry.Owner.Instance).Status != model.Running {
+					t.Fatalf("busy takeover changed the writer: %+v", entry.Owner)
+				}
+				if evidence := os.Getenv("OHTTY_T40_EVIDENCE"); evidence != "" {
+					win.SaveScreenshot(filepath.Join(evidence, "busy-"+appearance+".png"))
+				}
+				idle, err := remote.Attach(t.Context(), terminal.PaneID, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(filepath.Join(root, "hold-terminal")); err != nil {
+					t.Fatal(err)
+				}
+				requirePTYText(t, idle, "› ")
+				idle.Close()
+				win.Find(a11y.RoleButton, "重试").Click()
+			}
+			win.FindContains(a11y.RoleButton, "在终端中继续").Wait()
+			win.FindContains(a11y.RoleButton, "聊天形态菜单").Wait()
+			if win.FindContains(a11y.RoleText, "只读历史").Count() != 0 {
+				t.Fatal("chat exposed the old handoff banner")
+			}
+			var resumed ipc.Result
+			wait("the original thread did not resume in chat", func() bool {
+				resumed = history(remote)
+				return resumed.ChatHost != nil && resumed.ChatHost.NativeID == mockChatThread &&
+					resumed.Chat.Conversation.PendingHandoff.ID == ""
+			})
+			win.Find(a11y.RoleButton, "重试").WaitGone()
+			editor := win.Find(a11y.RoleTextbox, "聊天消息")
+			if editor.Node().States.Has(a11y.Disabled) {
+				t.Fatal("chat composer remained disabled after takeover")
+			}
+			entry := resumed.Chat.Conversation
+			state := call(remote, ipc.Control{Op: "list"}).State
+			if entry.ID != conversation || entry.Owner.Generation != generation+1 ||
+				len(state.Session(session).Tabs) != wantTabs || state.Session(session).Tab(tab).ConversationID != conversation ||
+				state.Session(session).Pane(terminal.PaneID).Status != model.Exited {
+				t.Fatalf("takeover changed identity or kept the source writer: %+v", entry)
+			}
+			if round == 0 && handoffOnly {
+				editor.Click()
+				win.Type("Continue this conversation after switching")
+				win.Press("Enter")
+				if provider == "codex" {
+					win.Find(a11y.RoleButton, "批准").Click()
+				}
+				win.FindContains(a11y.RoleParagraph, "FIXTURE CHAT").Wait()
+				wait("the resumed chat did not finish its turn", func() bool {
+					h := history(remote).ChatHost
+					return h != nil && !h.Working && len(h.Pending) == 0
+				})
+				if provider == "codex" {
+					win.Find(a11y.RoleButton, "批准").WaitGone()
+					notice := win.Find(a11y.RoleButton, "关闭 CLI 提示")
+					if notice.Count() > 0 {
+						notice.Click()
+						notice.WaitGone()
+					}
+				}
+				if evidence := os.Getenv("OHTTY_T40_EVIDENCE"); evidence != "" {
+					win.SaveScreenshot(filepath.Join(evidence, "direct-"+appearance+".png"))
+				}
+			}
+			if round == 1 {
+				if err := os.WriteFile(filepath.Join(root, "cleanup-terminal"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switchForm("聊天", "继续在终端")
+			win.FindContains(a11y.RoleButton, "终端形态菜单").Wait()
+			state = call(remote, ipc.Control{Op: "list"}).State
+			entry = state.Conversations[conversation]
+			if entry.Owner.Surface != "terminal" || entry.Owner.Generation != generation+2 ||
+				entry.Key.NativeID != mockChatThread || len(state.Session(session).Tabs) != wantTabs {
+				t.Fatalf("return to terminal changed identity: %+v", entry)
+			}
+			generation = entry.Owner.Generation
+		}
+		app.Quit()
+
+	}
+	if handoffOnly {
+		if provider == "codex" {
+			if err := os.WriteFile(filepath.Join(root, "hold-terminal"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		roundTrip(initial.ChatHost.Generation)
+		return
 	}
 	if provider == "codex" {
 		call(remote, ipc.Control{Op: "chatDraft", Chat: ipc.ChatRequest{ConversationID: conversation, Text: "来源：pi · 可见输出\n\nNew version 1.7.0 is available. Run pi update"}})
@@ -310,75 +482,8 @@ for line in sys.stdin:
 			t.Fatal(err)
 		}
 	}
-	terminal := call(remote, ipc.Control{Op: "chatToTerminal", SessionID: session, TabID: tab, Chat: ipc.ChatRequest{ConversationID: conversation, Generation: next.ChatHost.Generation, ClientID: "to-terminal"}})
-	stream, err := remote.Attach(t.Context(), terminal.PaneID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Close()
-	requirePTYText(t, stream, "FIXTURE TERMINAL "+mockChatThread)
-	if provider == "codex" {
-		original := terminal.State.Session(session)
-		wantTabs := len(original.Tabs)
-		for _, appearance := range []string{"light", "dark"} {
-			app := automation.Launch(t, ".", "--data-dir", root, "--session", session, "--appearance", appearance)
-			win := ohttyWindow(app)
-			chat := win.FindContains(a11y.RoleTab, "fixture chat")
-			chat.Click()
-			jump := win.Find(a11y.RoleButton, "前往终端")
-			jump.Wait()
-			if win.Find(a11y.RoleTextbox, "聊天消息").Count() != 0 {
-				t.Fatal("terminal and chat exposed simultaneous writers")
-			}
-			capture := func(stage string) {
-				if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
-					win.SaveScreenshot(filepath.Join(evidence, "t26-handoff-"+stage+"-"+appearance+".png"))
-				}
-			}
-			capture("readonly")
-			jump.Click()
-			selected := win.FindContains(a11y.RoleTab, "codex").WithState(a11y.Selected)
-			bounds := selected.Bounds()
-			win.RightClick(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
-			next := win.Find(a11y.RoleMenuItem, "在聊天中继续")
-			next.Wait()
-			if os.Getenv("OHTTY_EVIDENCE") != "" {
-				time.Sleep(180 * time.Millisecond)
-			}
-			capture("menu")
-			next.Click()
-			chat.WaitState(a11y.Selected)
-			jump.Wait()
-			state := call(remote, ipc.Control{Op: "list"}).State
-			if len(state.Session(session).Tabs) != wantTabs {
-				t.Fatal("continuing a running Agent duplicated its existing chat")
-			}
-			win.Find(a11y.RoleDialog, "终端上下文").WaitGone()
-			app.Quit()
-		}
-		if err := os.Remove(filepath.Join(root, "hold-terminal")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wait("terminal did not exit", func() bool {
-		pane := call(remote, ipc.Control{Op: "list"}).State.Session(session).Pane(terminal.PaneID)
-		return pane != nil && pane.Status == model.Exited
-	})
-	resumed := call(remote, ipc.Control{Op: "terminalToChat", SessionID: session, PaneID: terminal.PaneID, Chat: ipc.ChatRequest{ClientID: "to-chat", Trusted: true}})
-	if resumed.ChatHost != nil && resumed.ChatHost.NativeID == "" {
-		wait("resumed chat did not publish its identity", func() bool {
-			checked := history(remote)
-			if checked.ChatHost == nil || checked.ChatHost.NativeID != mockChatThread {
-				return false
-			}
-			resumed.ChatHost = checked.ChatHost
-			return true
-		})
-	}
-	if resumed.TabID != tab || resumed.ChatHost == nil || resumed.ChatHost.NativeID != mockChatThread {
-		t.Fatalf("round trip identity changed: %+v", resumed)
-	}
-	call(remote, ipc.Control{Op: "chatToTerminal", SessionID: session, TabID: tab, Chat: ipc.ChatRequest{ConversationID: conversation, Generation: resumed.ChatHost.Generation, ClientID: "cleanup"}})
+	roundTrip(next.ChatHost.Generation)
+
 	if provider == "codex" {
 		call(remote, ipc.Control{Op: "agentDefault", AgentName: "claude"})
 		shell := call(remote, ipc.Control{Op: "createTab", SessionID: session, Command: model.Command{Kind: model.Shell}})

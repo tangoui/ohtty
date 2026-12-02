@@ -1,0 +1,45 @@
+claude	claudecode-color	lobe	claudecode-color.svg	MIT	color	#f6e3d3	#f6e3d3
+claude-agent-teams	claudecode-color	lobe	claudecode-color.svg	MIT	color	#f6e3d3	#f6e3d3
+codex	codex-color	lobe	codex-color.svg	MIT	color	#18181b	#18181b
+opencode	opencode	lobe	opencode.svg	MIT	mono
+opencode2	opencode	lobe	opencode.svg	MIT	mono
+pi	pi	lobe	pi.svg	MIT	mono
+omp	omp	github	can1357/oh-my-pi/8113bb7815e0196a30e170aa09e96325844c50c0/assets/icon.svg	MIT	color	#252525	#252525
+grok	grok	lobe	grok.svg	MIT	mono
+copilot	githubcopilot	lobe	githubcopilot.svg	MIT	mono
+kimi	kimi-color	lobe	kimi-color.svg	MIT	color	#ede7fb	#372e4e
+cursor	cursor	lobe	cursor.svg	MIT	mono
+hermes	hermesagent	lobe	hermesagent.svg	MIT	mono
+kiro	kiro-color	lobe	kiro-color.svg	MIT	color
+goose	goose	lobe	goose.svg	MIT	mono
+aug		fallback	https://www.augmentcode.com/downloads/augment-cosmos-logos.zip	官网 Press Kit 未注明可用于应用分发的许可
+kilo	kilocode	lobe	kilocode.svg	MIT	mono
+mimo-code	xiaomimimo	lobe	xiaomimimo.svg	MIT	mono
+droid		fallback	https://github.com/Factory-AI/factory/blob/ddd7d36e2577929ad1a2c1dc5b9ee04580325c3b/docs/favicon.svg	官方图标所在仓库未附许可
+qwen-code	qwen-color	lobe	qwen-color.svg	MIT	color	#eeeaff	#eeeaff
+cline	cline	lobe	cline.svg	MIT	mono
+devin	devin-color	lobe	devin-color.svg	MIT	color
+codebuddy	codebuddy-color	lobe	codebuddy-color.svg	MIT	color
+antigravity	antigravity-color	lobe	antigravity-color.svg	MIT	color
+qoder	qoder-color	lobe	qoder-color.svg	MIT	mono
+qoder-cn	qoder-color	lobe	qoder-color.svg	MIT	mono
+openclaude	openclaude	github	Twigpine/openclaude/7fb8b345e065d4b53fa9c6d78e222e368b486b51/web/public/openclaude-logo.svg	MIT	color
+ante	ante	github	AntigmaLabs/ante/231a460c2ad3d03ac5829b11fc3ffd3c9c78d2fc/docs-site/static/assets/antigma-logo.svg	Apache-2.0	color	#24272f	#24272f
+trae	trae-color	lobe	trae-color.svg	MIT	color	#25362e	#25362e
+muse	muse-color	lobe	muse-color.svg	MIT	color
+dsh	dsh	github	ccch1mneyyy/dsh-TUI/9f4906d72f72cbe9dfe58c2abed55ddfbe83fd3e/assets/plugin-icon.svg	MIT	color
+zcode	zcode	github	zai-org/zcode/a4b4445141eb7d3b3e99eada9292775383bfc44e/packages/desktop/build/icons/128x128.png	Apache-2.0	color
+autohand	autohand	github	autohandai/code-cli/226952298aece7334dfb6139191451388069b005/assets/icon.png	Apache-2.0	color
+prime-agent		fallback	https://github.com/PrimeIntellect-ai/prime-agent	官方仓库未提供产品图标
+aider	aider	github	Aider-AI/aider/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/website/assets/icons/android-chrome-192x192.png	Apache-2.0	color
+amp	amp-color	lobe	amp-color.svg	MIT	color
+crush		fallback	https://github.com/charmbracelet/crush/blob/3fb10fcbc734b08b75e2d25eab6a690c96fa5720/LICENSE.md	图标随 FSL-1.1-MIT 发布，限制再分发用途
+freebuff		fallback	https://freebuff.com/terms-of-service	官网条款要求事先取得书面商标许可
+codebuff	codebuff	github	CodebuffAI/codebuff/92f336cdf7e84581709dede266ba7c0180b605c6/cli/src/login/constants.ts	Apache-2.0	wordmark
+command-code	commandcode	lobe	commandcode.svg	MIT	mono
+continue	continue	github	continuedev/continue/5522c6f44ca0ac3528b37244818fbfa39b5af470/extensions/intellij/src/main/resources/META-INF/pluginIcon.svg	Apache-2.0	color
+mistral-vibe	mistral-color	lobe	mistral-color.svg	MIT	color
+rovo	rovo	atlaskit	dist/esm/artifacts/logo-components/rovo-dev/icon.js	Apache-2.0	color
+openclaw	openclaw-color	lobe	openclaw-color.svg	MIT	color
+jcode	jcode	github	1jehuang/jcode/7114c585fbb18298fb88c075e47896556adc9da3/assets/brand/jcode-mark.svg	MIT	jcode
+gemini	geminicli-color	lobe	geminicli-color.svg	MIT	color

@@ -101,6 +101,7 @@ func (c composerConfig) state(provider string) agent.ComposerState {
 		}
 		state.Models = append(state.Models, choice)
 	}
+	agent.NameComposerModels(state.Models)
 	state.Permissions = mode.choices()
 	if mode.ID == "" {
 		state.Current.Permission = c.Modes.CurrentModeID

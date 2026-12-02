@@ -187,8 +187,10 @@ func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspe
 	if v.requests == nil {
 		v.requests = make(map[string]*inspectionCall)
 	}
-	req.SessionID = w.view.session
-	originTab := w.view.tab
+	originSession, originTab := w.view.session, w.view.tab
+	if req.SessionID == "" {
+		req.SessionID = originSession
+	}
 	if req.TabID == "" {
 		req.TabID = w.view.tab
 	}
@@ -235,7 +237,7 @@ func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspe
 				return
 			}
 			delete(v.requests, key)
-			if v.client == remote && w.client == remote && w.view.session == req.SessionID && w.view.tab == originTab {
+			if v.client == remote && w.client == remote && w.view.session == originSession && w.view.tab == originTab {
 				ready(reply)
 			}
 		})

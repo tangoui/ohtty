@@ -21,16 +21,17 @@ func (Adapter) Capabilities() agent.Capabilities {
 }
 
 type run struct {
-	process             *agent.JSONProcess
-	events              chan agent.ChatEvent
-	mutex               sync.Mutex
-	pending             map[string]json.RawMessage
-	composerReplies     map[string]chan composerReply
-	composerReady       chan struct{}
-	composer            agent.ComposerState
-	appliedComposer     agent.ComposerSelection
-	permissionUncertain bool
-	bypassReady         bool
+	process              *agent.JSONProcess
+	events               chan agent.ChatEvent
+	mutex                sync.Mutex
+	pending              map[string]json.RawMessage
+	composerReplies      map[string]chan composerReply
+	composerReady        chan struct{}
+	composerDefaultModel string
+	composer             agent.ComposerState
+	appliedComposer      agent.ComposerSelection
+	permissionUncertain  bool
+	bypassReady          bool
 }
 
 func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run, error) {

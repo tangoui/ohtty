@@ -124,6 +124,7 @@ func (d *Daemon) receiveExternalHook(report ipc.HookReport) error {
 	}
 	d.externalNotices = append(d.externalNotices, model.AttentionEvent{
 		Reason: report.Reason, Source: string(report.Agent), Summary: model.SafeSummary(report.Summary), At: now,
+		TerminalHost: report.TerminalHost.Validated(),
 	})
 	select {
 	case d.deliveryWake <- struct{}{}:

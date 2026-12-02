@@ -17,11 +17,24 @@ type SSHHost struct {
 	Port                              int
 	Auth, IdentityFile, JumpID, SOCKS string
 	Legacy, IntegrateShell            bool
-	DisableReconnect                  bool `json:",omitempty"`
+	DisableReconnect                  bool                `json:",omitempty"`
+	FileTransfer                      *FileTransferConfig `json:"fileTransfer,omitempty"`
 }
 
 func (h SSHHost) Validate() error {
-	if h.ID == "" || strings.TrimSpace(h.Name) == "" || h.Host == "" || h.User == "" ||
+	if h.ID == "" || strings.TrimSpace(h.Name) == "" {
+		return errors.New("请输入主机名称")
+	}
+	if err := h.validateTransfer(); err != nil {
+		return err
+	}
+	if !h.HasSSH() {
+		if protocol := h.TransferConfig().Protocol; protocol != FTP && protocol != FTPS || h.JumpID != "" || len(h.ForwardRules) != 0 {
+			return errors.New("请配置 SSH 或 FTP 主机")
+		}
+		return nil
+	}
+	if h.Host == "" || h.User == "" ||
 		strings.ContainsAny(h.Host, " \t\r\n\x00/") || strings.ContainsAny(h.User, " \t\r\n\x00") ||
 		h.Port < 1 || h.Port > 65535 || h.JumpID == h.ID || strings.ContainsRune(h.DefaultDir, 0) {
 		return errors.New("请检查主机名、用户名和端口")

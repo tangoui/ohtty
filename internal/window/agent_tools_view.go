@@ -229,7 +229,7 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 	}
 	tool := item.Tool
 	ui.Row(c, func() {
-		pickerIcon(c, agentPickerRow{key: string(tool.ID), label: tool.Name})
+		agentBadge(c, tool.ID, 24)
 		ui.Column(c, func() {
 			ui.Text(c, tool.Name).Weight(text.Medium).NoWrap().Ellipsis()
 			tip := fullDescription

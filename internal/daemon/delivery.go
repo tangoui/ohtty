@@ -40,7 +40,8 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 		d.externalNotices = d.externalNotices[1:]
 		settings := d.state.Settings.Notifications
 		d.mu.Unlock()
-		if settings.Allows(event.Reason, "", time.Now()) {
+		if !settings.ExternalDisabled && (settings.RepeatHostAlerts || !event.TerminalHost.Orca()) &&
+			settings.Allows(event.Reason, "", time.Now()) {
 			_, _ = n.Send("外部终端 · "+event.Source, event, !settings.PlaySound())
 		}
 		return true
@@ -106,20 +107,40 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 	return false
 }
 
-// OpenAttention acknowledges an existing alert and permits routing even
-// when a newer event arrived before the older notification was clicked.
-func (d *Daemon) OpenAttention(session, pane string, sequence uint64) bool {
+// OpenAttention resolves a notification target using the live layout. Only
+// the exact event that produced the notification may be acknowledged.
+func (d *Daemon) OpenAttention(session, tab, pane string, sequence uint64) (string, string, string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	s := d.state.Session(session)
-	if s == nil || s.Pane(pane) == nil || sequence == 0 || sequence > d.state.Attention.Sequence {
-		return false
+	if s == nil {
+		return "", "", ""
 	}
-	next := d.state.Clone()
-	if next.Attention.Read(pane, sequence) {
+	if pane != "" && s.Pane(pane) == nil {
+		// Older notifications encoded the chat tab as the pane.
+		if legacy := s.Tab(pane); legacy != nil && legacy.Kind == model.ChatTab {
+			tab, pane = legacy.ID, ""
+		} else {
+			return session, "", ""
+		}
+	}
+	key := pane
+	if owner := s.TabForPane(pane); owner != nil {
+		tab = owner.ID
+	} else if selected := s.Tab(tab); selected != nil {
+		if key == "" {
+			key = selected.ID
+		}
+	} else {
+		tab = ""
+	}
+	if current := d.state.Attention.Latest[key]; sequence != 0 && current.Unread &&
+		current.Sequence == sequence && current.SessionID == session {
+		next := d.state.Clone()
+		next.Attention.Read(key, sequence)
 		_ = d.saveAttention(next, true)
 	}
-	return true
+	return session, tab, pane
 }
 
 func (d *Daemon) MuteFor(duration time.Duration) error {

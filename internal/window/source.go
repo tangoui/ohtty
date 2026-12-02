@@ -24,6 +24,7 @@ type paneSource struct {
 	changed          chan struct{}
 	liveOnly         bool
 	focused          bool
+	preserveUnread   bool
 	grid             ipc.Grid
 	sentGrid         ipc.Grid
 	resizeTimer      *time.Timer
@@ -36,7 +37,7 @@ type paneStream interface {
 	Write([]byte) (int, error)
 	Resize(ipc.Grid) error
 	Focus() error
-	ReportAttentionFocus(bool)
+	ReportAttentionFocus(active, preserveUnread bool)
 }
 
 const terminalResizeQuietPeriod = 80 * time.Millisecond
@@ -137,15 +138,15 @@ func (s *paneSource) flushResize() {
 	s.sendResizeLocked()
 }
 
-func (s *paneSource) setFocused(focused bool) {
+func (s *paneSource) setFocused(focused, preserveUnread bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.focused == focused {
+	if s.focused == focused && s.preserveUnread == preserveUnread {
 		return
 	}
-	s.focused = focused
+	s.focused, s.preserveUnread = focused, preserveUnread
 	if s.active != nil {
-		s.active.ReportAttentionFocus(focused)
+		s.active.ReportAttentionFocus(focused, preserveUnread)
 	}
 	if focused && s.active != nil {
 		_ = s.active.Focus()
@@ -254,7 +255,7 @@ func (s *paneSource) attach(remote *client.Client, live bool, changed <-chan str
 	s.sendResizeLocked()
 	if s.focused {
 		_ = stream.Focus()
-		stream.ReportAttentionFocus(true)
+		stream.ReportAttentionFocus(true, s.preserveUnread)
 	}
 	s.mu.Unlock()
 }

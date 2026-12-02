@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"log"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/daemon"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -24,6 +24,7 @@ import (
 	"github.com/tangoui/tango/sys/dialog"
 	"github.com/tangoui/tango/sys/menu"
 	"github.com/tangoui/tango/sys/notify"
+	"github.com/tangoui/tango/sys/theme"
 	"github.com/tangoui/tango/sys/tray"
 )
 
@@ -43,10 +44,7 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		return err
 	}
 	notify.OnClickWithData(app, func(id, data string) {
-		var target notificationTarget
-		if json.Unmarshal([]byte(data), &target) == nil {
-			go routeNotification(app, service, profile, id, target)
-		}
+		go notificationClicked(app, service, profile, id, data)
 	})
 	go service.RunNotifications(nativeNotifier{app: app})
 	go func() {
@@ -97,6 +95,7 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 			}
 		}
 	})
+	systemTheme, _ := theme.System(app)
 	updateMenu := func(state model.State) {
 		if status == nil {
 			return
@@ -115,9 +114,12 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 				if session == nil {
 					continue
 				}
-				m.Add(session.Name+" · "+event.Reason.Label(), func() {
-					go routeNotification(app, service, profile, "", notificationTarget{event.SessionID, event.PaneID, event.Sequence})
+				item := m.Add(session.Name+" · "+event.Reason.Label(), func() {
+					go routeNotification(app, service, profile, "", targetForEvent(event))
 				})
+				if id := attentionBrandAgent(state, session, event); id != "" {
+					item.SetIcon(agent.Icon(id).MenuPNG(systemTheme.Dark))
+				}
 			}
 			m.Separator()
 		}
@@ -162,6 +164,13 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 			log.Printf("tray menu: %v", err)
 		}
 	}
+
+	theme.OnChange(app, func(next theme.Theme) {
+		if systemTheme.Dark != next.Dark {
+			systemTheme = next
+			updateMenu(service.State())
+		}
+	})
 	updateMenu(service.State())
 	go func() {
 		lastLogin := service.State().Settings.StartAtLogin

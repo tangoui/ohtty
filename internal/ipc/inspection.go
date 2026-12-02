@@ -137,7 +137,7 @@ type ResolvedFilePath struct {
 
 func InspectionCapability(op string) uint64 {
 	switch op {
-	case "remoteFileNavigate", "remoteFileTerminal", "remoteTransferClear":
+	case "remoteFileNavigate", "remoteFileChange", "remoteFileTerminal", "remoteTransferClear":
 		return SFTPPolishV1
 	case "sshTool", "openRemoteTab", "remoteFileList", "remoteFileRead", "remoteTransferStart", "remoteTransferList", "remoteTransferCancel", "remoteTransferRetry":
 		return RemoteToolsV1

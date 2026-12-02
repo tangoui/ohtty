@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/theme"
@@ -17,6 +19,7 @@ type sidebarIdentity struct {
 	program, host, remoteDir, topic string
 	glyph                           *icon.Icon
 	tint                            string
+	brand                           agent.ID
 }
 
 func (w *Window) sidebarIdentity(s model.Session) sidebarIdentity {
@@ -47,7 +50,7 @@ func (w *Window) sidebarIdentity(s model.Session) sidebarIdentity {
 			case model.GitTab:
 				return sidebarIdentity{glyph: lucide.GitBranch, program: "Git"}
 			default:
-				return sidebarIdentity{glyph: lucide.MessageSquare, program: "聊天", topic: model.SafeSummary(tab.Name), tint: "#77588e"}
+				return sidebarIdentity{glyph: lucide.MessageSquare, program: "聊天", topic: model.SafeSummary(tab.Name), tint: "#77588e", brand: w.tabBrandAgent(s, tab)}
 			}
 		}
 	}
@@ -58,6 +61,7 @@ func (w *Window) sidebarIdentity(s model.Session) sidebarIdentity {
 	if len(panes) != 0 {
 		pane := panes[0]
 		identity.program = sidebarProgram(pane)
+		identity.brand = pane.BrandAgent()
 	}
 	if identity.program == "" {
 		identity.program = "Shell"
@@ -106,6 +110,14 @@ func sidebarProgram(pane model.Pane) string {
 		}
 	}
 	return model.SafeSummary(pane.LastCommand)
+}
+
+func (i sidebarIdentity) drawIcon(c *ui.Context) {
+	if i.brand != "" {
+		agentBadge(c, i.brand, 15)
+		return
+	}
+	ui.Icon(c, i.glyph).Size(15).Color(i.color(c.Theme))
 }
 
 func (i sidebarIdentity) color(th *theme.Theme) theme.Color {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/store"
 )
@@ -57,5 +58,42 @@ func TestNotificationReadWithdrawal(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("notification not withdrawn")
+	}
+}
+
+func TestExternalNotificationDeliverySettings(t *testing.T) {
+	orca := model.TerminalHost{BundleID: model.OrcaBundleID, OrcaTerminal: "term_fixture"}
+	terminal := model.TerminalHost{BundleID: "com.apple.Terminal", TTY: "/dev/ttys003"}
+	for _, tc := range []struct {
+		name     string
+		host     model.TerminalHost
+		settings model.NotificationSettings
+		want     bool
+	}{
+		{name: "external enabled by default", host: terminal, want: true},
+		{name: "external disabled", host: terminal, settings: model.NotificationSettings{ExternalDisabled: true}},
+		{name: "Orca deduplicated by default", host: orca},
+		{name: "Orca duplicates enabled", host: orca, settings: model.NotificationSettings{RepeatHostAlerts: true}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &Daemon{hosted: true, state: model.NewState()}
+			d.state.Settings.Notifications = tc.settings
+			if err := d.receiveExternalHook(ipc.HookReport{Agent: model.Codex, AgentID: "0184aae7-fae2-4a24-9b04-85afe3ab7052",
+				TurnID: "turn", Reason: model.Done, TerminalHost: tc.host}); err != nil {
+				t.Fatal(err)
+			}
+			n := testNotifier{sent: make(chan model.AttentionEvent, 1)}
+			d.deliverOne(n)
+			select {
+			case event := <-n.sent:
+				if !tc.want || event.SessionID != "" || event.PaneID != "" || event.TerminalHost != tc.host {
+					t.Fatalf("unexpected external notification: %+v", event)
+				}
+			default:
+				if tc.want {
+					t.Fatal("external notification was not delivered")
+				}
+			}
+		})
 	}
 }

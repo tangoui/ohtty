@@ -9,8 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"time"
 
-	"github.com/pkg/sftp"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -19,7 +19,7 @@ var (
 	errUploadSkipped  = errors.New("跳过同名项")
 )
 
-func (p *Process) uploadSFTP(ctx context.Context, client *sftp.Client, target string, request ipc.RemoteTool, job *remoteTransfer) error {
+func (p *FileService) uploadSFTP(ctx context.Context, client fileClient, target string, request ipc.RemoteTool, job *remoteTransfer) error {
 	info, err := os.Lstat(request.LocalPath)
 	if err != nil {
 		return err
@@ -36,7 +36,9 @@ func (p *Process) uploadSFTP(ctx context.Context, client *sftp.Client, target st
 	partial := path.Join(path.Dir(target), ".ohtty-upload-"+rand.Text())
 	defer func() {
 		if err := removeSFTPStaging(client, partial); err != nil && ctx.Err() != nil {
-			if replacement, err := p.openSFTP(); err == nil {
+			cleanup, cancel := context.WithTimeout(p.ctx, 8*time.Second)
+			defer cancel()
+			if replacement, err := p.open(cleanup); err == nil {
 				defer replacement.Close()
 				_ = removeSFTPStaging(replacement, partial)
 			}
@@ -124,7 +126,7 @@ func sftpUploadDestination(stat func(string) (os.FileInfo, error), target, polic
 	}
 }
 
-func replaceSFTPDirectory(client *sftp.Client, partial, target string) error {
+func replaceSFTPDirectory(client fileClient, partial, target string) error {
 	backup := path.Join(path.Dir(target), ".ohtty-replaced-"+rand.Text())
 	if err := client.Rename(target, backup); err != nil {
 		return err
@@ -141,7 +143,7 @@ func replaceSFTPDirectory(client *sftp.Client, partial, target string) error {
 	return nil
 }
 
-func removeSFTPStaging(client *sftp.Client, target string) error {
+func removeSFTPStaging(client fileClient, target string) error {
 	info, err := client.Lstat(target)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -168,7 +170,7 @@ func removeSFTPStaging(client *sftp.Client, target string) error {
 	return client.RemoveDirectory(target)
 }
 
-func (p *Process) stageSFTPDirectory(ctx context.Context, client *sftp.Client, local, partial string, job *remoteTransfer) error {
+func (p *FileService) stageSFTPDirectory(ctx context.Context, client fileClient, local, partial string, job *remoteTransfer) error {
 	root, err := os.OpenRoot(local)
 	if err != nil {
 		return err
@@ -218,10 +220,25 @@ func (p *Process) stageSFTPDirectory(ctx context.Context, client *sftp.Client, l
 	})
 }
 
-func (p *Process) stageSFTPFile(ctx context.Context, client *sftp.Client, target string, input io.Reader, job *remoteTransfer) error {
-	output, err := client.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
-	if err != nil {
-		return err
+func (p *FileService) stageSFTPFile(ctx context.Context, client fileClient, target string, input io.Reader, job *remoteTransfer) error {
+	return client.Store(target, transferReader{ctx: ctx, input: input, advance: func(n int) {
+		p.tools.mu.Lock()
+		job.state.Bytes += int64(n)
+		p.tools.mu.Unlock()
+	}})
+}
+
+type transferReader struct {
+	ctx     context.Context
+	input   io.Reader
+	advance func(int)
+}
+
+func (r transferReader) Read(data []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
 	}
-	return errors.Join(p.copyTransfer(ctx, output, input, job), output.Close())
+	n, err := r.input.Read(data)
+	r.advance(n)
+	return n, err
 }

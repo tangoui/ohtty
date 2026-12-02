@@ -67,6 +67,15 @@ func TestE2EChatComposerReal(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}
+			if provider.id == "claude" {
+				claudeHome := filepath.Join(root, "claude")
+				if err := os.MkdirAll(claudeHome, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(claudeHome, "settings.json"), []byte(`{"model":"sonnet","effortLevel":"high"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			env := []string{
 				"HOME=" + root, "TMPDIR=" + root, "PATH=/opt/homebrew/bin:/usr/bin:/bin", "LANG=en_US.UTF-8",
 				"CODEX_HOME=" + codexHome, "CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude"), "XDG_CONFIG_HOME=" + filepath.Join(root, "config"),
@@ -145,6 +154,12 @@ func TestE2EChatComposerReal(t *testing.T) {
 				selections = append(selections, agent.ComposerSelection{Speed: agent.StandardSpeed})
 			}
 			selections = append(selections, agent.ComposerSelection{})
+			if provider.id == "claude" {
+				if !strings.HasPrefix(baseline.ModelID, "claude-sonnet-") {
+					t.Fatalf("CLI default ignored the configured model: %+v", baseline)
+				}
+				selections = append([]agent.ComposerSelection{{}}, selections...)
+			}
 			var sessionID string
 			for i, selected := range selections {
 				if err := composer.PrepareComposer(ctx, selected); err != nil {
@@ -164,8 +179,12 @@ func TestE2EChatComposerReal(t *testing.T) {
 					if provider.id == "codex" {
 						effort = captured.Reasoning.Effort
 					}
-					if selected.Effort != "" && selected.Effort != effort {
-						t.Fatalf("turn %d effort %q != %q", i, effort, selected.Effort)
+					wantEffort := selected.Effort
+					if selected.Model == "" && wantEffort == "" {
+						wantEffort = capabilities.Default.Effort
+					}
+					if wantEffort != "" && wantEffort != effort {
+						t.Fatalf("turn %d effort %q != %q", i, effort, wantEffort)
 					}
 					speed := captured.Speed
 					if provider.id == "codex" {

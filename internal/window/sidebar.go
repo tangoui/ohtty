@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -116,7 +117,7 @@ func (w *Window) sidebar(c *ui.Context) {
 			ui.Row(c, func() {}, layout.Grow(1))
 			w.serviceIndicator(c)
 		}, layout.Middle())
-	}, layout.Fill(), layout.Padding(geom.Insets{Left: 8, Right: 5, Bottom: 8}), layout.Gap(4))
+	}, layout.Fill(), layout.Padding(geom.Insets{Left: 8, Right: 5, Bottom: 8}), layout.Gap(sidebarColumnGap))
 }
 
 func sidebarSection(c *ui.Context, cards bool, prefs sidebarPreferences, attention bool, body func()) {
@@ -162,8 +163,14 @@ func (w *Window) sidebarHeader(c *ui.Context) {
 		sidebarTitleButton(c, lucide.Bell, "提醒中心", "提醒中心", false, func() { w.paletteAttention, w.paletteOpen = true, true })
 		sidebarTitleButton(c, lucide.PanelLeftClose, "折叠侧栏", "折叠侧栏", false, w.toggleSidebar)
 	}, layout.H(workspaceTitleHeight), layout.Middle(), layout.Gap(2),
-		layout.Padding(geom.Insets{Bottom: titleControlBottomInset()}))
+		layout.Padding(geom.Insets{Bottom: titleControlBottomInset()}),
+		// Cancel the sidebar column gap so the first sidebar card starts at the
+		// same height as the content card beside the tab bar.
+		layout.Margin(geom.Insets{Bottom: -sidebarColumnGap}))
 }
+
+// sidebarColumnGap is the gap between the sidebar header and its list.
+const sidebarColumnGap = 4
 
 func sidebarTitleButton(c *ui.Context, glyph *icon.Icon, label, tip string, disabled bool, action func()) {
 	ui.Tooltip(c, tip, func() {
@@ -308,7 +315,7 @@ func (w *Window) compactSession(c *ui.Context, session model.Session) {
 		ui.Row(c, func() {
 			ui.Tooltip(c, title+" · "+full, func() {
 				box := ui.Row(c, func() {
-					ui.Icon(c, identity.glyph).Size(15).Color(identity.color(c.Theme))
+					identity.drawIcon(c)
 				}, layout.Size(size, size), layout.Center()).
 					Semantics(a11y.RoleButton, title).Radius(7).Bg(c.Theme.FillSecondary).
 					A11y(func(n *a11y.Node) { n.Description = full })
@@ -352,6 +359,7 @@ func avatarBadge(tile geom.Rect) geom.Rect {
 func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs sidebarPreferences) geom.Rect {
 	var rect geom.Rect
 	ui.Key(c, group+"/"+s.ID, func() {
+		entries := w.conversationEntries(s)
 		state := w.sessionAppearance(s)
 		title := w.sessionTitle(s)
 		meta, full, _ := w.sidebarMetadata(s, state, c.Now())
@@ -382,7 +390,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 			row.Body(func() {
 				ui.Row(c, func() {
 					tile := ui.Row(c, func() {
-						ui.Icon(c, identity.glyph).Size(15).Color(identity.color(c.Theme))
+						identity.drawIcon(c)
 					}, layout.Size(tileSize, tileSize), layout.Center(), layout.Shrink(0))
 					if cards {
 						tile.Bg(theme.Mix(c.Theme.BgContainer, identity.color(c.Theme), .12)).Radius(6)
@@ -411,8 +419,11 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 						}
 					}
 					ui.Row(c, func() {
+						if w.client != nil && sshSessionTab(s) != nil {
+							w.sessionMenuButton(c, s)
+						}
 						if sidebarHasChildren(s) {
-							w.sidebarTreeToggle(c, s, title)
+							w.sidebarTreeToggle(c, s, title, len(entries))
 						}
 					}, layout.Shrink(0), layout.Middle())
 				}, layout.H(height), layout.Middle(), layout.Gap(6))
@@ -448,14 +459,14 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 			}
 		}).Placement("right").Style(layout.Stretch(), layout.MinW(0))
 		if len(s.Tabs) != 0 && w.sessionExpanded(s.ID) {
-			titles := uniqueTabTitles(s, w.sidebarTabTitle)
+			titles := w.visibleTabTitles(s, entries, true)
 			// With the guide, gap, and tab padding, the tab icon starts
 			// on the same vertical axis as the session title.
 			ui.Row(c, func() {
 				ui.Div(c, layout.W(1), layout.Stretch(), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
 				ui.Column(c, func() {
-					for _, entry := range s.Tabs {
-						w.sidebarTabRow(c, s, entry, titles[entry.ID], prefs)
+					for _, entry := range entries {
+						w.sidebarTabRow(c, s, entry, titles[entry.id], prefs)
 					}
 				}, layout.Grow(1), layout.MinW(0))
 			}, layout.Margin(geom.Insets{Left: tileSize - 1, Top: 2, Bottom: 3}), layout.Gap(4), layout.Stretch())
@@ -468,13 +479,13 @@ func sidebarHasChildren(s model.Session) bool {
 	return len(s.Tabs) != 0
 }
 
-func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string) {
+func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string, count int) {
 	label, glyph := "展开 "+title, lucide.ChevronRight
 	if w.sessionExpanded(s.ID) {
 		label, glyph = "折叠 "+title, lucide.ChevronDown
 	}
 	button := ui.Row(c, func() {
-		ui.Text(c, fmt.Sprint(len(s.Tabs))).Size(10).Secondary().NoWrap()
+		ui.Text(c, fmt.Sprint(count)).Size(10).Secondary().NoWrap()
 		ui.Icon(c, glyph).Size(11).Color(c.Theme.TextSecondary)
 	}, layout.H(24), layout.PadVH(0, 3), layout.Gap(3), layout.Middle(), layout.Shrink(0)).
 		Semantics(a11y.RoleButton, label).A11yState(a11y.Expandable).Radius(c.Theme.RadiusSM)
@@ -490,23 +501,37 @@ func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string)
 	}
 }
 
-func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.Tab, title string, prefs sidebarPreferences) {
+func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conversationTab, title string, prefs sidebarPreferences) {
+	tab := entry.tab
 	height, font := float32(25), float32(12)
 	if prefs.Compact {
 		height, font = 21, 11
 	}
-	ui.Key(c, tab.ID, func() {
-		state := w.sessionAppearance(model.Session{Panes: tab.Panes})
-		selected := w.view.session == session.ID && w.view.tab == tab.ID
+	ui.Key(c, entry.id, func() {
+		state := w.conversationStatus(entry)
+		selected := w.view.session == session.ID && w.view.tab == tab.ID && (entry.pane == nil || w.view.pane == entry.pane.ID)
+		if selected && entry.agentSplit {
+			selected = !slices.ContainsFunc(entry.children, func(child conversationTab) bool { return child.group != nil && child.pane.ID == w.view.pane })
+		}
+		menuAction := false
 		row := ui.Row(c, func() {
-			w.sidebarTabIcon(c, session, tab)
+			if entry.group != nil {
+				agentBadge(c, entry.group.provider, 13)
+			} else {
+				w.sidebarTabIcon(c, session, tab)
+			}
 			w.sshHostDot(c, tab.HostID)
 			label := ui.Text(c, title).Size(font).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 			if selected {
 				label.Weight(text.Medium)
 			}
-			if state.projectBadge() {
+			if state.projectBadge() && !entry.agentSplit {
 				state.marker(c)
+			}
+			if entry.group != nil {
+				menuAction = w.conversationMenu(c, session, entry, title, height-4)
+			} else if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
+				menuAction = w.sshFileMenu(c, session, tab, title, false)
 			}
 		}, layout.H(height), layout.PadVH(0, 6), layout.Gap(6), layout.Middle()).
 			Semantics(a11y.RoleButton, "标签页 "+title).Radius(c.Theme.RadiusSM)
@@ -514,7 +539,19 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.T
 			row.A11y(func(node *a11y.Node) { node.Description = state.label })
 		}
 		action := row.Focusable(input.CursorPointer)
-		w.sidebarHostContext(c, row.ID(), tab.HostID)
+		if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
+			if point, ok := c.ContextMenuFor(row.ID()); ok {
+				ui.ContextMenuAt(c, row.ID(), point, []ui.MenuItem{remoteFilesEntry, {Key: "appearance", Label: "主机外观…"}}, func(key string) {
+					if key == remoteFilesEntry.Key {
+						w.openSSHTabFiles(session, tab, "")
+					} else if key == "appearance" {
+						w.openSSHAppearance(tab.HostID)
+					}
+				})
+			}
+		} else {
+			w.sidebarHostContext(c, row.ID(), tab.HostID)
+		}
 		if selected {
 			row.A11yState(a11y.Selected).Bg(c.Theme.ItemSelectedBg)
 		} else if action.Hovered {
@@ -523,29 +560,41 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, tab model.T
 		if action.FocusVisible {
 			row.Border(1, c.Theme.FocusRing)
 		}
-		if action.Clicked {
-			w.showSession(session.ID)
-			w.selectTab(tab.ID)
+		if action.Clicked && !menuAction {
+			w.selectConversationEntry(session.ID, entry)
 		}
-		if len(tab.Panes) > 1 {
+		if entry.split && !entry.agentSplit {
 			titles := paneTitles(session, tab.Root)
-			for _, id := range tab.Root.Leaves() {
-				if pane := session.Pane(id); pane != nil {
-					w.sidebarPane(c, session, *pane, titles[id], prefs)
-				}
+			for _, child := range entry.children {
+				w.sidebarPane(c, session, *child.pane, titles[child.pane.ID], prefs)
 			}
+		}
+		if entry.agentSplit {
+			titles := paneTitles(session, tab.Root)
+			ui.Row(c, func() {
+				ui.Div(c, layout.W(1), layout.Stretch(), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
+				ui.Column(c, func() {
+					for i, child := range entry.children {
+						if child.group != nil {
+							w.sidebarTabRow(c, session, child, w.conversationTitle(session, child), prefs)
+						} else {
+							label := titles[child.pane.ID]
+							if child.hiddenForm {
+								label = "分屏 " + strconv.Itoa(i+1)
+							}
+							w.sidebarPane(c, session, *child.pane, label, prefs)
+						}
+					}
+				}, layout.Grow(1), layout.MinW(0))
+			}, layout.Margin(geom.Insets{Left: 11}), layout.Gap(3), layout.Stretch())
 		}
 	})
 }
 
 func (w *Window) sidebarTabIcon(c *ui.Context, session model.Session, tab model.Tab) {
-	if tab.Kind == model.TerminalTab || tab.Kind == "" {
-		if pane := w.tabCaptionPane(session, tab); pane != nil {
-			if program := sidebarProgram(*pane); program == "claude" || program == "codex" {
-				pickerIconSized(c, agentPickerRow{key: program, label: program}, 13, 10)
-				return
-			}
-		}
+	if id := w.tabBrandAgent(session, tab); id != "" {
+		agentBadge(c, id, 13)
+		return
 	}
 	ui.Icon(c, tabKindIcon(tab.Kind)).Size(13).Color(c.Theme.TextSecondary)
 }
@@ -619,7 +668,11 @@ func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, ti
 			shortStatus += " " + event.Duration.Round(time.Second).String()
 		}
 		row := ui.Row(c, func() {
-			ui.Icon(c, lucide.Terminal).Size(11).Color(c.Theme.TextSecondary)
+			if id := pane.BrandAgent(); id != "" {
+				agentBadge(c, id, 11)
+			} else {
+				ui.Icon(c, lucide.Terminal).Size(11).Color(c.Theme.TextSecondary)
+			}
 			ui.Text(c, title).Size(font).Secondary().NoWrap().Ellipsis().Layout(layout.Fill(), layout.MinW(0))
 			if state.projectBadge() {
 				state.marker(c)

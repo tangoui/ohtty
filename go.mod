@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/ebitengine/purego v0.11.1
+	github.com/jlaffaye/ftp v0.2.4
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/pkg/sftp v1.13.11
 	github.com/pmezard/go-difflib v1.0.0

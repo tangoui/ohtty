@@ -132,9 +132,10 @@ const SFTPPolishV1 uint64 = 1 << 16
 const AgentToolsV1 uint64 = 1 << 20
 const ChatV1 uint64 = 1 << 21
 const ChatComposerV1 uint64 = 1 << 22
+const RemoteFileChangesV1 uint64 = 1 << 23
 
 func LocalHello() Hello {
-	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1 | GitPolishV1 | SFTPPolishV1 | AgentToolsV1 | ChatV1 | ChatComposerV1}
+	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1 | GitPolishV1 | SFTPPolishV1 | AgentToolsV1 | ChatV1 | ChatComposerV1 | RemoteFileChangesV1}
 }
 
 func Negotiate(client, server Hello) (Welcome, error) {

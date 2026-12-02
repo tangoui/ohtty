@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/daemon"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -14,28 +15,78 @@ import (
 
 type notificationTarget struct {
 	Session, Pane string
+	Tab           string `json:",omitempty"`
 	Sequence      uint64
+	TerminalHost  model.TerminalHost `json:",omitzero"`
+}
+
+func targetForEvent(e model.AttentionEvent) notificationTarget {
+	pane := e.PaneID
+	if pane == e.TabID {
+		pane = ""
+	}
+	return notificationTarget{Session: e.SessionID, Pane: pane, Tab: e.TabID, Sequence: e.Sequence, TerminalHost: e.TerminalHost}
+}
+
+func notificationData(target notificationTarget) []byte {
+	data, _ := json.Marshal(target)
+	if len(data) <= notify.MaxDataBytes {
+		return data
+	}
+	// Keep the locator usable when a deep working directory or several long
+	// session markers exceed Tango's notification data limit.
+	target.TerminalHost.CWD = ""
+	data, _ = json.Marshal(target)
+	if len(data) <= notify.MaxDataBytes {
+		return data
+	}
+	host := target.TerminalHost
+	target.TerminalHost = model.TerminalHost{
+		BundleID: terminalBundleID(host), OrcaTerminal: host.OrcaTerminal,
+		ITermSessionID: host.ITermSessionID, TTY: host.TTY,
+	}
+	data, _ = json.Marshal(target)
+	return data
 }
 
 type nativeNotifier struct{ app *tango.App }
 
 func (n nativeNotifier) Send(title string, e model.AttentionEvent, silent bool) (string, error) {
-	target := notificationTarget{e.SessionID, e.PaneID, e.Sequence}
-	data, _ := json.Marshal(target)
+	data := notificationData(targetForEvent(e))
 	return notify.Send(n.app, notify.Message{
 		Title: title, Subtitle: e.Reason.Label(), Body: e.Summary, Silent: silent, Data: string(data),
 	})
 }
 func (n nativeNotifier) Remove(id string) error { return notify.RemoveDelivered(n.app, id) }
 
-func routeNotification(app *tango.App, d *daemon.Daemon, profile ipc.Profile, status string, target notificationTarget) {
-	if !d.OpenAttention(target.Session, target.Pane, target.Sequence) {
-		return
+func notificationClicked(app *tango.App, d *daemon.Daemon, profile ipc.Profile, id, data string) {
+	var target notificationTarget
+	if json.Unmarshal([]byte(data), &target) == nil {
+		routeNotification(app, d, profile, id, target)
 	}
+}
+
+func routeNotification(app *tango.App, d *daemon.Daemon, profile ipc.Profile, status string, target notificationTarget) {
 	if status != "" {
 		_ = notify.RemoveDelivered(app, status)
 	}
-	openPane(profile, target.Session, target.Pane, false)
+	if target.Session == "" {
+		if err := openExternalTerminal(target.TerminalHost); err != nil {
+			log.Printf("打开外部终端: %v", err)
+		}
+		return
+	}
+	session, tab, pane := d.OpenAttention(target.Session, target.Tab, target.Pane, target.Sequence)
+	args := append(windowArgs(profile, session), "--notification")
+	if tab != "" {
+		args = append(args, "--tab", tab)
+	}
+	if pane != "" {
+		args = append(args, "--pane", pane)
+	}
+	if err := appctl.LaunchMain(args...); err != nil {
+		log.Printf("打开通知窗口: %v", err)
+	}
 }
 
 func openPane(profile ipc.Profile, session, pane string, settings bool) {
@@ -49,4 +100,14 @@ func openPane(profile ipc.Profile, session, pane string, settings bool) {
 	if err := appctl.LaunchMain(args...); err != nil {
 		log.Printf("打开窗口: %v", err)
 	}
+}
+
+func attentionBrandAgent(state model.State, session *model.Session, event model.AttentionEvent) agent.ID {
+	if tab := session.Tab(event.TabID); tab != nil && tab.Kind == model.ChatTab {
+		return state.Conversations[tab.ConversationID].Key.AgentID
+	}
+	if pane := session.Pane(event.PaneID); pane != nil {
+		return pane.BrandAgent()
+	}
+	return ""
 }

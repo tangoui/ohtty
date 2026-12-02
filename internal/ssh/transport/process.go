@@ -14,6 +14,7 @@ import (
 
 // Process adapts an authenticated remote shell to the terminal host's process interface.
 type Process struct {
+	*FileService
 	probe      bool
 	target     *ssh.Client
 	tools      *remoteTools
@@ -59,6 +60,7 @@ func Start(options Options) *Process {
 	ctx, cancel := context.WithCancel(context.Background())
 	reader, writer := io.Pipe()
 	p := &Process{tools: newRemoteTools(), ctx: ctx, cancel: cancel, reader: reader, writer: writer, done: make(chan struct{}), retry: make(chan bool, 1), cols: 80, rows: 24}
+	p.FileService = &FileService{tools: p.tools, ctx: ctx, open: p.openSFTP}
 	go p.run(options)
 	return p
 }

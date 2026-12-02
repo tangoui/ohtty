@@ -71,8 +71,8 @@ func (w *Window) currentTab(session *model.Session) *model.Tab {
 func (w *Window) loadCurrentTabs() {
 	w.tabs.ids = w.tabs.ids[:0]
 	if session := w.state.Session(w.view.session); session != nil {
-		for _, entry := range session.Tabs {
-			w.tabs.ids = append(w.tabs.ids, entry.ID)
+		for _, entry := range w.conversationEntries(*session) {
+			w.tabs.ids = append(w.tabs.ids, entry.tab.ID)
 		}
 	}
 	w.tabs.active = w.view.tab
@@ -80,6 +80,7 @@ func (w *Window) loadCurrentTabs() {
 
 func (w *Window) activateTabLocally(id string) {
 	if w.view.tab != id {
+		w.notificationFocus = ""
 		if w.tabHistory == nil {
 			w.tabHistory = make(map[string]string)
 		}
@@ -175,18 +176,27 @@ func (w *Window) closeTab(id string) {
 }
 
 func (w *Window) closeOtherTabs(id string) {
-	var closing []string
-	for _, other := range w.tabs.ids {
-		if other != id {
-			closing = append(closing, other)
+	if session := w.state.Session(w.view.session); session != nil {
+		var closing []string
+		for _, entry := range w.conversationEntries(*session) {
+			if entry.tab.ID != id {
+				closing = append(closing, entry.members()...)
+			}
 		}
+		w.closeTabs(closing)
 	}
-	w.closeTabs(closing)
 }
 
 func (w *Window) closeTabsRight(id string) {
-	if i := slices.Index(w.tabs.ids, id); i >= 0 {
-		w.closeTabs(w.tabs.ids[i+1:])
+	if session := w.state.Session(w.view.session); session != nil {
+		entries := w.conversationEntries(*session)
+		if i := slices.IndexFunc(entries, func(entry conversationTab) bool { return entry.tab.ID == id }); i >= 0 {
+			var closing []string
+			for _, entry := range entries[i+1:] {
+				closing = append(closing, entry.members()...)
+			}
+			w.closeTabs(closing)
+		}
 	}
 }
 
@@ -199,18 +209,20 @@ func (w *Window) closeTabs(ids []string) {
 		w.closeSession, w.closeID = true, session.ID
 		return
 	}
+	fallback := w.closedTabFallback(*session, ids)
 	for _, id := range ids {
 		if tab := session.Tab(id); tab != nil {
 			for _, pane := range tab.Panes {
 				if pane.Status == model.Running {
 					w.closeTabsPrompt, w.closeTabSession = true, session.ID
 					w.closeTabIDs = slices.Clone(ids)
+					w.closeTabFallback = fallback
 					return
 				}
 			}
 		}
 	}
-	w.call(ipc.Control{Op: "closeTabs", SessionID: session.ID, IDs: ids}, nil)
+	w.submitCloseTabs(session.ID, ids, fallback)
 }
 
 func (w *Window) emptyChatTab(tab model.Tab) bool {
@@ -254,4 +266,29 @@ func (w *Window) toggleSessionTree(id string) {
 	}
 	w.expanded[id] = !w.sessionExpanded(id)
 	w.persistSidebar()
+}
+
+func (w *Window) closedTabFallback(session model.Session, closing []string) string {
+	if !slices.Contains(closing, w.view.tab) {
+		return ""
+	}
+	for _, entry := range w.conversationEntries(session) {
+		if entry.tab.ID != w.view.tab || entry.group == nil {
+			continue
+		}
+		for _, id := range []string{entry.group.chat.ID, entry.group.terminal.tab.ID} {
+			if id != "" && !slices.Contains(closing, id) {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func (w *Window) submitCloseTabs(session string, ids []string, fallback string) {
+	w.call(ipc.Control{Op: "closeTabs", SessionID: session, IDs: ids, NodeID: fallback}, func(result ipc.Result) {
+		if result.TabID != "" && w.view.session == session {
+			w.activateTabLocally(result.TabID)
+		}
+	})
 }

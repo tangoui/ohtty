@@ -118,7 +118,7 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 	return report, nil
 }
 
-func Run(args []string, in io.Reader, env func(string) (string, bool)) {
+func Run(args []string, in io.Reader, env func(string) (string, bool), host model.TerminalHost) {
 	if len(args) == 0 {
 		return
 	}
@@ -173,6 +173,7 @@ func Run(args []string, in io.Reader, env func(string) (string, bool)) {
 		if err == nil {
 			defer remote.Close()
 			request.Op = "notifyExternalEvent"
+			request.Hook.TerminalHost = host
 			_ = remote.Call(ctx, request, nil)
 		}
 		return

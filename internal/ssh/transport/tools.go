@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -50,19 +49,23 @@ func (p *Process) currentClient() (*ssh.Client, error) {
 	return p.target, nil
 }
 
-func (p *Process) openSFTP() (*sftp.Client, error) {
+func (p *Process) openSFTP(context.Context) (fileClient, error) {
 	client, err := p.currentClient()
 	if err != nil {
 		return nil, err
 	}
-	return sftp.NewClient(client)
+	files, err := sftp.NewClient(client)
+	if err != nil {
+		return nil, err
+	}
+	return sftpFiles{files}, nil
 }
 
-func remotePath(client *sftp.Client, directory string, raw []byte, mustExist bool) (string, error) {
+func remotePath(client fileClient, directory string, raw []byte, mustExist bool) (string, error) {
 	if directory == "" {
 		directory = "."
 	}
-	base, err := client.RealPath(directory)
+	base, err := client.ResolveDir(directory)
 	if err != nil {
 		return "", err
 	}
@@ -96,19 +99,27 @@ func remotePath(client *sftp.Client, directory string, raw []byte, mustExist boo
 	return path.Join(real, path.Base(target)), nil
 }
 
-// Read-only remote file operations adapt the MinCode OSS SFTP client.
-func (p *Process) RemoteFile(op string, request ipc.RemoteTool) (*ipc.InspectionResult, error) {
-	client, err := p.openSFTP()
+// Remote file operations adapt the MinCode OSS SFTP client.
+func (p *FileService) RemoteFile(op string, request ipc.RemoteTool) (*ipc.InspectionResult, error) {
+	ctx, cancel := context.WithTimeout(p.ctx, 8*time.Second)
+	defer cancel()
+	return p.RemoteFileContext(ctx, op, request)
+}
+
+func (p *FileService) RemoteFileContext(ctx context.Context, op string, request ipc.RemoteTool) (*ipc.InspectionResult, error) {
+	client, err := p.open(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer client.Close()
+	stop := context.AfterFunc(ctx, func() { client.Close() })
+	defer stop()
 	start := time.Now()
-	target, err := remotePath(client, request.Directory, request.Path, true)
+	target, err := remotePath(client, request.Directory, request.Path, op != "mkdir" && op != "delete" && op != "rename" && op != "chmod" && op != "permissions")
 	if err != nil {
 		return nil, err
 	}
-	result := &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: target}, SFTP: &ipc.SFTPStatus{Ready: true, Polished: true, LatencyMillis: time.Since(start).Milliseconds()}}
+	result := &ipc.InspectionResult{Root: ipc.InspectionRoot{Path: target}, SFTP: &ipc.SFTPStatus{Ready: true, Polished: true, Permissions: client.CanChmod(), LatencyMillis: time.Since(start).Milliseconds()}}
 	switch op {
 	case "root":
 		info, err := client.Stat(target)
@@ -131,6 +142,19 @@ func (p *Process) RemoteFile(op string, request ipc.RemoteTool) (*ipc.Inspection
 			}
 		}
 		result.Directory = listed
+	case "permissions":
+		if !validRemoteName(string(request.Path)) {
+			return nil, ipc.ErrProtocol
+		}
+		mode, err := client.Permission(target)
+		if err != nil {
+			return nil, err
+		}
+		result.SFTP.FileMode = new(mode)
+	case "mkdir", "rename", "delete", "chmod":
+		p.tools.uploadMu.Lock()
+		defer p.tools.uploadMu.Unlock()
+		return result, changeRemoteFile(client, op, target, request)
 	case "read":
 		info, err := client.Stat(target)
 		if err != nil {
@@ -157,7 +181,7 @@ func (p *Process) RemoteFile(op string, request ipc.RemoteTool) (*ipc.Inspection
 	return result, nil
 }
 
-func (p *Process) Transfers() []ipc.FileTransfer {
+func (p *FileService) Transfers() []ipc.FileTransfer {
 	p.tools.mu.Lock()
 	defer p.tools.mu.Unlock()
 	jobs := make([]ipc.FileTransfer, 0, len(p.tools.transfers))
@@ -168,7 +192,7 @@ func (p *Process) Transfers() []ipc.FileTransfer {
 	return jobs
 }
 
-func (p *Process) CancelTransfer(id string) {
+func (p *FileService) CancelTransfer(id string) {
 	p.tools.mu.Lock()
 	defer p.tools.mu.Unlock()
 	if job := p.tools.transfers[id]; job != nil && job.cancel != nil {
@@ -176,7 +200,7 @@ func (p *Process) CancelTransfer(id string) {
 	}
 }
 
-func (p *Process) RetryTransfer(id, policy string) error {
+func (p *FileService) RetryTransfer(id, policy string) error {
 	p.tools.mu.Lock()
 	previous := p.tools.transfers[id]
 	if previous == nil || previous.cancel != nil || previous.retrying || (previous.state.State != "failed" && previous.state.State != "cancelled" && previous.state.State != "conflict") {
@@ -200,7 +224,7 @@ func (p *Process) RetryTransfer(id, policy string) error {
 	return err
 }
 
-func (p *Process) ClearCompletedTransfers() {
+func (p *FileService) ClearCompletedTransfers() {
 	p.tools.mu.Lock()
 	defer p.tools.mu.Unlock()
 	for id, job := range p.tools.transfers {
@@ -210,10 +234,10 @@ func (p *Process) ClearCompletedTransfers() {
 	}
 }
 
-func (p *Process) StartTransfer(request ipc.RemoteTool) error {
+func (p *FileService) StartTransfer(request ipc.RemoteTool) error {
 	if (request.Direction != "upload" && request.Direction != "download") || !filepath.IsAbs(request.LocalPath) ||
 		len(request.Path) == 0 || !strings.HasPrefix(request.Directory, "/") {
-		return errors.New("无效的 SFTP 传输路径")
+		return errors.New("无效的远程传输路径")
 	}
 	switch request.Conflict {
 	case "", "ask", "overwrite", "skip", "rename":
@@ -235,7 +259,7 @@ func (p *Process) StartTransfer(request ipc.RemoteTool) error {
 	if len(p.tools.transfers) >= 48 {
 		p.tools.mu.Unlock()
 		cancel()
-		return errors.New("SFTP 传输队列已满")
+		return errors.New("远程传输队列已满")
 	}
 	p.tools.transfers[id] = job
 	p.tools.mu.Unlock()
@@ -268,57 +292,32 @@ func (p *Process) StartTransfer(request ipc.RemoteTool) error {
 	return nil
 }
 
-func (p *Process) transferFile(ctx context.Context, request ipc.RemoteTool, job *remoteTransfer) error {
-	client, err := p.openSFTP()
+func (p *FileService) transferFile(ctx context.Context, request ipc.RemoteTool, job *remoteTransfer) error {
+	client, err := p.open(ctx)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { client.Close() })
 	defer stop()
-	target, err := remotePath(client, request.Directory, request.Path, request.Direction == "download")
+	target, err := remotePath(client, request.Directory, request.Path, false)
 	if err != nil {
 		return err
 	}
 	if request.Direction == "download" {
-		info, err := client.Stat(target)
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return errors.New("仅支持下载常规文件")
-		}
-		remote, err := client.Open(target)
-		if err != nil {
-			return err
-		}
-		defer remote.Close()
-		local, err := os.CreateTemp(filepath.Dir(request.LocalPath), ".ohtty-download-*")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(local.Name())
-		p.beginTransfer(job, info.Size())
-		err = p.copyTransfer(ctx, local, remote, job)
-		if err = errors.Join(err, local.Close()); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return os.Link(local.Name(), request.LocalPath)
+		return p.downloadFiles(ctx, client, target, request, job)
 	}
 	return p.uploadSFTP(ctx, client, target, request, job)
 }
 
-func (p *Process) beginTransfer(job *remoteTransfer, total int64) {
+func (p *FileService) beginTransfer(job *remoteTransfer, total int64) {
 	p.tools.mu.Lock()
 	job.state.State, job.state.Total = "running", total
 	job.state.StartedUnixMillis = time.Now().UnixMilli()
 	p.tools.mu.Unlock()
 }
 
-func (p *Process) copyTransfer(ctx context.Context, dst io.Writer, src io.Reader, job *remoteTransfer) error {
+func (p *FileService) copyTransfer(ctx context.Context, dst io.Writer, src io.Reader, job *remoteTransfer) error {
 	buffer := make([]byte, 64<<10)
 	for ctx.Err() == nil {
 		n, err := src.Read(buffer)

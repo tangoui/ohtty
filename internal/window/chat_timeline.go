@@ -7,19 +7,6 @@ import (
 	"github.com/tangoui/ohtty/internal/model"
 )
 
-func (v *chatView) mergeTerminalHistory(events []agent.ChatEvent) {
-	if v.title == "" {
-		v.title = model.ChatHistoryTitle(events)
-	}
-	for _, event := range events {
-		if event.Seq > v.terminalCursor {
-			event.Kind = strings.TrimPrefix(event.Kind, "history-")
-			v.terminalHistory = appendChatToolEvent(v.terminalHistory, event)
-			v.terminalCursor = event.Seq
-		}
-	}
-}
-
 func appendChatToolEvent(rows []agent.ChatEvent, event agent.ChatEvent) []agent.ChatEvent {
 	if event.Item != "" && (event.Kind == "tool" || event.Kind == "tool-result") {
 		for i := len(rows) - 1; i >= 0; i-- {

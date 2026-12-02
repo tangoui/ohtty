@@ -26,7 +26,7 @@ func TestSFTPFilesSortAndDownloadSelection(t *testing.T) {
 		t.Fatalf("rows = %v", paths)
 	}
 	selected := sftpDownloadSelection(rows, map[string]bool{"docs": true, "large": true, "small": true})
-	if !reflect.DeepEqual(selected, []string{"large", "small"}) {
+	if !reflect.DeepEqual(selected, []string{"docs", "large", "small"}) {
 		t.Fatalf("download selection = %v", selected)
 	}
 }

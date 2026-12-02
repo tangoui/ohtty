@@ -48,3 +48,21 @@ func TestTabKindsPreserveLegacyTerminalAndPermitInspectionOnlySession(t *testing
 		t.Fatalf("Git tab was not restored: %+v", got)
 	}
 }
+
+func TestMoveTabsKeepsConversationFormsTogether(t *testing.T) {
+	session := Session{ActiveTab: "chat", Tabs: []Tab{
+		{ID: "terminal"}, {ID: "files", Kind: FilesTab}, {ID: "chat", Kind: ChatTab}, {ID: "git", Kind: GitTab},
+	}}
+	if err := session.MoveTabs([]string{"terminal", "chat"}, "git"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"files", "git", "terminal", "chat"}
+	for index, tab := range session.Tabs {
+		if tab.ID != want[index] {
+			t.Fatalf("tab order after move = %+v", session.Tabs)
+		}
+	}
+	if session.ActiveTab != "chat" {
+		t.Fatalf("move changed the active form: %s", session.ActiveTab)
+	}
+}

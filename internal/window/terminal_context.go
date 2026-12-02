@@ -138,13 +138,18 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 	})
 	if isSSH {
 		for i := range items {
-			if items[i].Key == "reveal" {
+			switch items[i].Key {
+			case "reveal":
 				items[i].Disabled = true
+			case "files":
+				if caps&ipc.RemoteToolsV1 != 0 {
+					items[i] = remoteFilesEntry
+				}
 			}
 		}
 	}
-	if terminalChatEligible(tab, &pane) && w.canHandoffChat() {
-		items = append(items, ui.MenuItem{Key: "chat-handoff", Label: "在聊天中继续", Icon: lucide.MessageCircle, Shortcut: "⌘⇧J"})
+	if !isSSH && w.canHandoffChat() && (terminalChatEligible(tab, &pane) || terminalChatRestriction(pane) != "") {
+		items = append(items, w.terminalChatMenuItem(*s, pane, "chat-handoff", "在聊天中继续", "⌘⇧J"))
 	}
 	if w.canHandoffChat() {
 		items = append(items, ui.MenuItem{Key: "chat-context", Label: "交给 AI", Icon: lucide.MessageCircle},
@@ -156,6 +161,8 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 		}
 		write := func(value string) { w.fileActionError(clipboard.WriteText(w.manager.app, value)) }
 		switch action {
+		case "openRemoteFiles":
+			w.openSSHTabFiles(*s, *tab, id)
 		case "chat-context", "copy-chat-context":
 			if action == "chat-context" && terminalChatEligible(tab, &pane) && (pane.Status != model.Running || isChatAgentPane(&pane)) {
 				w.confirmTerminalHandoff(id)
@@ -177,7 +184,7 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 				w.openChatContext("", id, directory, "", "")
 			}
 		case "chat-handoff":
-			w.confirmTerminalHandoff(id)
+			w.requestTerminalChat(s.ID, id, "", true)
 		case "copy":
 			write(selected)
 		case "paste":

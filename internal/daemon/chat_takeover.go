@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
@@ -96,11 +97,9 @@ func (t *terminal) takeoverPromptLocked(provider model.CommandKind, command stri
 	}
 	cells := screen.Line(y).Cells
 	x = min(x, len(cells))
-	if command != "" {
-		for _, cell := range cells[x:] {
-			if cell.Rune != 0 && cell.Rune != ' ' {
-				return false
-			}
+	for _, cell := range cells[x:] {
+		if cell.Rune != 0 && cell.Rune != ' ' {
+			return false
 		}
 	}
 	var before strings.Builder
@@ -118,32 +117,37 @@ func (t *terminal) takeoverPromptLocked(provider model.CommandKind, command stri
 }
 
 func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, conversation model.Conversation) error {
+	if !agent.TerminalChatTakeover(conversation.Key.AgentID) {
+		return errors.New("请先正常退出终端里的 Agent，再重试切换")
+	}
 	provider := model.CommandKind(conversation.Key.AgentID)
 	name, slash := "Codex", "/quit"
 	if provider == model.Claude {
 		name, slash = "Claude Code", "/exit"
 	}
 	busy := errors.New("终端里的 " + name + " 正在工作或等待输入，等这一轮结束后再接管")
+	if transcriptComposerState(conversation) == terminalComposerBusy {
+		return busy
+	}
 	d.mu.Lock()
 	term := d.terminals[pane.ID]
 	current := d.state.Session(sessionID).Pane(pane.ID)
 	if term == nil || term.ssh || !sameHandoffSource(current, pane, conversation.Key) ||
+		d.state.Conversations[conversation.ID].Owner != conversation.Owner ||
 		pane.Command.Kind == model.Shell && pane.Foreground != string(provider) {
 		d.mu.Unlock()
 		return errors.New("源终端进程已变化，请重试")
 	}
-	d.mu.Unlock()
-	if transcriptComposerState(conversation) == terminalComposerBusy {
-		return busy
-	}
 	term.mu.Lock()
 	if term.takeover || !term.takeoverPromptLocked(provider, "") || len(term.inputQueue) != 0 {
 		term.mu.Unlock()
+		d.mu.Unlock()
 		return busy
 	}
 	term.takeover = true
 	term.inputQueue <- []byte(slash)
 	term.mu.Unlock()
+	d.mu.Unlock()
 	defer func() {
 		term.mu.Lock()
 		term.takeover = false
@@ -158,7 +162,7 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 		d.mu.Lock()
 		current := d.state.Session(sessionID).Pane(pane.ID)
 		if current == nil || d.terminals[pane.ID] != term || current.AgentStartedAt != pane.AgentStartedAt ||
-			current.ConversationID != pane.ConversationID {
+			current.ConversationID != pane.ConversationID || d.state.Conversations[conversation.ID].Owner != conversation.Owner {
 			d.mu.Unlock()
 			return errors.New("源终端进程已变化，请重试")
 		}

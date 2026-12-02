@@ -30,6 +30,7 @@ type Process interface {
 }
 
 type Daemon struct {
+	ftpFiles          map[string]*ftpWorkspace
 	toolPreviews      map[string]toolPreview
 	mu                sync.Mutex
 	state             model.State
@@ -428,7 +429,7 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		}
 		switch r.Op {
 		case "detach":
-			_ = d.setAttentionFocus(streamKey{p, r.StreamID}, t, false)
+			_ = d.setAttentionFocus(streamKey{p, r.StreamID}, t, false, false)
 			t.detach(p, r.StreamID)
 			delete(streams, r.StreamID)
 		case "viewport":
@@ -606,7 +607,11 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			}
 			session.Tab(r.TabID).Name = name
 		case "moveTab":
-			err = session.MoveTab(r.TabID, r.NodeID)
+			if len(r.IDs) > 1 && r.IDs[0] == r.TabID {
+				err = session.MoveTabs(r.IDs, r.NodeID)
+			} else {
+				err = session.MoveTab(r.TabID, r.NodeID)
+			}
 		}
 	case "closeTabs":
 		if session == nil || len(r.IDs) == 0 {
@@ -625,6 +630,9 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 				closedChats = append(closedChats, chat)
 			}
 			for _, pane := range tab.Panes {
+				if err := markTerminalFormClosed(&next, pane.ID); err != nil {
+					return fail(err)
+				}
 				closedPaneIDs = append(closedPaneIDs, pane.ID)
 				if next.Attention.Forget(pane.ID) {
 					next.Attention.Revision++
@@ -637,6 +645,10 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			if err != nil {
 				return fail(err)
 			}
+		}
+		if session.Tab(r.NodeID) != nil {
+			session.SelectTab(r.NodeID)
+			result.TabID = r.NodeID
 		}
 		if len(session.Tabs) == 0 {
 			next.Sessions = slices.DeleteFunc(next.Sessions, func(s model.Session) bool { return s.ID == r.SessionID })
@@ -705,6 +717,11 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			}
 		}
 		next.Sessions = slices.DeleteFunc(next.Sessions, func(s model.Session) bool { return s.ID == r.SessionID })
+		for _, paneID := range closedPaneIDs {
+			if err := markTerminalFormClosed(&next, paneID); err != nil {
+				return fail(err)
+			}
+		}
 	case "split":
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
@@ -732,8 +749,15 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
 		}
+		if err := markTerminalFormClosed(&next, r.PaneID); err != nil {
+			return fail(err)
+		}
 		var empty bool
 		empty, err = session.ClosePane(r.PaneID)
+		if err == nil && session.Tab(r.NodeID) != nil {
+			session.SelectTab(r.NodeID)
+			result.TabID = r.NodeID
+		}
 		if err == nil && next.Attention.Forget(r.PaneID) {
 			next.Attention.Revision++
 		}
@@ -831,6 +855,11 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			term.retire()
 		}
 		return fail(err)
+	}
+	if r.Op == "saveSSHHost" {
+		d.clearFTPWorkspace(r.SSHHost.ID)
+	} else if r.Op == "deleteSSHHost" {
+		d.clearFTPWorkspace(r.Name)
 	}
 	if removed != nil {
 		d.dropPaneFocus(r.PaneID)
@@ -956,6 +985,9 @@ func (d *Daemon) shutdown(endSessions bool) {
 	d.mu.Lock()
 	if d.listener != nil {
 		d.listener.Close()
+	}
+	for hostID := range d.ftpFiles {
+		d.clearFTPWorkspace(hostID)
 	}
 	for c := range d.conns {
 		c.Close()

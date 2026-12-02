@@ -43,11 +43,8 @@ type chatView struct {
 	title                                  string
 	handoffCandidates                      []ipc.ChatCandidate
 	handoffCandidatesOpen                  bool
-	terminalHistory                        []agent.ChatEvent
-	terminalCursor                         uint64
-	terminalHistoryLoaded                  bool
-	terminalHistoryProblem                 string
-	terminalHistoryID                      string
+	handoffProblem                         string
+	retryTerminal                          bool
 }
 
 func (w *Window) chatView(id string) *chatView {
@@ -67,33 +64,22 @@ func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
 	view.loading = true
 	remote := w.client
 	after := view.cursor
-	if view.terminalHistoryID != conversation.Key.NativeID {
-		view.terminalHistoryID = conversation.Key.NativeID
-		view.terminalHistory, view.terminalCursor = nil, 0
-		view.terminalHistoryLoaded = false
-	}
-	terminalAfter := view.terminalCursor
 	go func() {
 		ctx, cancel := context.WithTimeout(w.ctx, 3*time.Second)
 		defer cancel()
-		result, err := remote.Chat(ctx, "chatHistory", ipc.ChatRequest{ConversationID: conversation.ID, After: after, TerminalAfter: terminalAfter}, "")
+		result, err := remote.Chat(ctx, "chatHistory", ipc.ChatRequest{ConversationID: conversation.ID, After: after}, "")
 		w.post(func() {
 			view.loading = false
-			if remote != w.client {
+			if remote != w.client || w.state.Conversations[conversation.ID].Owner != conversation.Owner {
 				return
 			}
 			if err != nil {
 				view.problem = err.Error()
-			} else if result.Chat != nil {
+			} else if result.Chat != nil && result.Chat.Conversation.Owner == conversation.Owner {
 				view.restoreChatDraft(result.Chat.Conversation)
 				view.merge(result.Chat.Events)
 				view.host = result.ChatHost
-				if result.Chat.Conversation.Owner.Surface == "terminal" {
-					view.terminalHistoryLoaded = true
-					view.terminalHistoryProblem = result.Chat.TerminalProblem
-					view.mergeTerminalHistory(result.Chat.TerminalEvents)
-				}
-				if result.Chat.More || result.Chat.TerminalMore {
+				if result.Chat.More {
 					view.next = time.Time{}
 					return
 				}
@@ -121,6 +107,7 @@ func (w *Window) operateChat(view *chatView, conversation model.Conversation, op
 	}
 	view.sending = true
 	view.problem = ""
+	view.retryTerminal = false
 	request.ConversationID, request.Generation = conversation.ID, conversation.Owner.Generation
 	remote := w.client
 	sessionID := w.view.session
@@ -140,6 +127,7 @@ func (w *Window) operateChat(view *chatView, conversation model.Conversation, op
 			}
 			if err != nil {
 				view.problem = err.Error()
+				view.retryTerminal = operation == "chatToTerminal"
 				return
 			}
 			if result.State != nil {

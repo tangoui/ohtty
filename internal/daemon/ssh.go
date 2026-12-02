@@ -45,7 +45,7 @@ func (d *Daemon) launchSSH(s model.State, sessionID, hostID, dir, paneID string,
 	seen := map[string]bool{}
 	for id := hostID; id != ""; {
 		p := s.SSHHost(id)
-		if p == nil || seen[id] || len(chain) >= 8 {
+		if p == nil || !p.HasSSH() || seen[id] || len(chain) >= 8 {
 			return model.Pane{}, nil, errors.New("主机不存在或跳板链配置无效")
 		}
 		seen[id] = true
@@ -151,6 +151,9 @@ func (d *Daemon) testSSHHost(r ipc.Control) ipc.Result {
 	if err := host.Validate(); err != nil {
 		return fail(err)
 	}
+	if !host.HasSSH() {
+		return fail(errors.New("该主机未配置 SSH"))
+	}
 	d.mu.Lock()
 	state := d.state.Clone()
 	d.mu.Unlock()
@@ -216,8 +219,20 @@ validated:
 		}
 		seen[current.ID] = true
 	}
-	if (r.SSHSecret != "" || r.SSHTOTP != "") && !d.hosted {
+	if (r.SSHSecret != "" || r.SSHTOTP != "" || r.FTPSecret != "") && !d.hosted {
 		return errors.New("凭据保存需要后台宿主")
+	}
+	if r.FTPSecret != "" {
+		config := host.TransferConfig()
+		if config.Protocol != model.FTP && config.Protocol != model.FTPS {
+			return errors.New("请选择 FTP 或显式 FTPS，再保存文件传输密码")
+		}
+		if strings.ContainsAny(r.FTPSecret, "\x00\r\n") {
+			return errors.New("FTP 密码含有无效字符")
+		}
+		if err := credentials.System(d.profile.Root).Save(config.CredentialID(host.ID), r.FTPSecret); err != nil {
+			return err
+		}
 	}
 	if r.SSHSecret != "" {
 		if err := credentials.System(d.profile.Root).Save(host.ID, r.SSHSecret); err != nil {
