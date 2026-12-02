@@ -78,3 +78,15 @@ func TestMissingOrUnavailableDaemonIsSilent(t *testing.T) {
 		t.Fatal("socket failure exceeded 200 ms")
 	}
 }
+
+func TestTestNotificationPayloads(t *testing.T) {
+	for _, id := range []string{"claude", "codex", "qwen-code", "opencode", "opencode2", "kimi", "copilot", "goose"} {
+		report, err := Decode(id, []byte(TestPayload(id)))
+		if err != nil || report.Reason != model.Done || report.AgentID != "" {
+			t.Fatalf("%s: report = %+v, %v", id, report, err)
+		}
+	}
+	if TestPayload("aider") != "" {
+		t.Fatal("screen-only agent has a test hook payload")
+	}
+}

@@ -79,7 +79,7 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 		event.Attempted = true
 		key := event.AttentionKey()
 		next.Attention.Latest[key] = event
-		allowed := next.Settings.Notifications.Allows(event.Reason, event.SessionID, event.At) &&
+		allowed := event.Test || next.Settings.Notifications.Allows(event.Reason, event.SessionID, event.At) &&
 			(event.Key != "" || !d.isFocused(event.PaneID))
 		session := next.Session(event.SessionID)
 		silent := !next.Settings.Notifications.PlaySound()
@@ -88,10 +88,14 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 			return false
 		}
 		d.mu.Unlock()
-		if !allowed || session == nil {
+		if !allowed || session == nil && !event.Test {
 			return true
 		}
-		id, err := sendNotification(n, i18n.Resolve(next.Settings.Language), session.Name, event, silent)
+		title := "ohtty"
+		if session != nil {
+			title = session.Name
+		}
+		id, err := sendNotification(n, i18n.Resolve(next.Settings.Language), title, event, silent)
 		if err != nil {
 			log.Printf("send system notification: %v", err)
 		}
@@ -125,7 +129,11 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 
 func sendNotification(n Notifier, language i18n.Language, title string, event model.AttentionEvent, silent bool) (string, error) {
 	event.Summary = event.SummaryFor(language)
-	return n.Send(title, event.Reason.LabelFor(language), event, silent)
+	subtitle := event.Reason.LabelFor(language)
+	if event.Test {
+		subtitle = i18n.T(language, "hooks.testBadge")
+	}
+	return n.Send(title, subtitle, event, silent)
 }
 
 func agentNotificationFallback(event model.AttentionEvent) bool {
@@ -165,7 +173,7 @@ func (d *Daemon) OpenAttention(session, tab, pane string, sequence uint64) (stri
 	}
 	for candidate, event := range d.state.Attention.Latest {
 		if event.Key != "" && event.Sequence == sequence && event.SessionID == session &&
-			event.PaneID == pane && event.TabID == tab {
+			(event.Test || event.PaneID == pane && event.TabID == tab) {
 			key = candidate
 			break
 		}

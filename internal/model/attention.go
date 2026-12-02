@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/i18n"
 )
 
@@ -49,6 +50,10 @@ func (r Reason) LabelFor(language i18n.Language) string {
 }
 
 func (e AttentionEvent) SummaryFor(language i18n.Language) string {
+	if e.Test {
+		item, _ := agent.Lookup(agent.ID(e.Source))
+		return i18n.T(language, "hooks.testSummary", "agent", item.Name)
+	}
 	if e.Guessed {
 		return e.Reason.LabelFor(language)
 	}
@@ -132,6 +137,7 @@ type AttentionEvent struct {
 	Reason                    Reason
 	Source, Summary           string
 	ToolUseID                 string `json:",omitempty"`
+	Test                      bool   `json:",omitempty"`
 	Guessed                   bool   `json:",omitempty"`
 	At                        time.Time
 	Duration                  time.Duration `json:",omitempty"`
@@ -141,6 +147,8 @@ type AttentionEvent struct {
 	DeliveredID               string `json:",omitempty"`
 	NotificationFallback      bool   `json:",omitempty"`
 }
+
+func HookTestKey(session string) string { return "hook-test:" + session }
 
 func (e AttentionEvent) AttentionKey() string {
 	if e.Key != "" {

@@ -74,6 +74,11 @@ func (w *Window) sessionAppearance(s model.Session) statusAppearance {
 			best = candidate
 		}
 	}
+	if w.attention.Latest[model.HookTestKey(s.ID)].Unread {
+		if !best.attention {
+			best = paneAppearance(model.Pane{}, activityDone)
+		}
+	}
 	return best
 }
 

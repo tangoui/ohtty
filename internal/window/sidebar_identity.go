@@ -193,6 +193,9 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 	if summary != "" {
 		full += " · " + summary
 	}
+	if event := w.attention.Latest[model.HookTestKey(s.ID)]; event.Unread {
+		full += " · " + event.SummaryFor(i18n.Current())
+	}
 	return meta, full, status
 }
 

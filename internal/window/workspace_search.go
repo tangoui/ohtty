@@ -90,10 +90,13 @@ func rankWorkspaceNames(matches []ipc.FileMatch, query string) {
 	})
 }
 
-func (w *Window) workspaceNameInput(c *ui.Context, key, label string, state *workspaceSearchQuery, focus bool) *ui.InputW {
+func (w *Window) workspaceNameInput(c *ui.Context, key, label string, state *workspaceSearchQuery, focus bool, opts ...layout.Option) *ui.InputW {
 	f := &w.inspection.files
+	if len(opts) == 0 {
+		opts = []layout.Option{layout.Self(layout.AlignStretch), layout.Shrink(0), layout.MinW(0)}
+	}
 	field := ui.Input(c, &state.query).Prefix(lucide.Search).Size(ui.Small).Placeholder(label).
-		A11yLabel(label).Layout(layout.Self(layout.AlignStretch), layout.Shrink(0), layout.MinW(0))
+		A11yLabel(label).Layout(opts...)
 	if focus {
 		field.Focus()
 	}
@@ -127,17 +130,28 @@ func (s *workspaceSearchQuery) submittedMatch(submitted bool) (ipc.FileMatch, bo
 	return s.matches[0], true
 }
 
+// workspaceFileFilterInput renders the name filter in the files header.
+func (w *Window) workspaceFileFilterInput(c *ui.Context) {
+	if !w.hasWorkspaceSearch() {
+		return
+	}
+	state := &w.inspection.files.workspaceSearch.filter
+	field := w.workspaceNameInput(c, "files:name-filter", i18n.Text("fileWorkspace.filter"), state, false,
+		layout.W(220), layout.Shrink(1), layout.MinW(120))
+	if match, ok := state.submittedMatch(field.Submitted()); ok {
+		w.openWorkspaceSearchMatch(match)
+	}
+}
+
+// workspaceFileFilter shows filter results in place of the tree while a
+// filter is typed.
 func (w *Window) workspaceFileFilter(c *ui.Context) bool {
 	if !w.hasWorkspaceSearch() {
 		return false
 	}
 	state := &w.inspection.files.workspaceSearch.filter
-	field := w.workspaceNameInput(c, "files:name-filter", i18n.Text("fileWorkspace.filter"), state, false)
 	if strings.TrimSpace(state.query) == "" {
 		return false
-	}
-	if match, ok := state.submittedMatch(field.Submitted()); ok {
-		w.openWorkspaceSearchMatch(match)
 	}
 	workspaceSearchStatus(c, state)
 	ui.Scroll(c, func() {

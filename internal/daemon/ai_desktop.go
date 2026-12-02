@@ -131,7 +131,7 @@ func (r desktopRole) allows(op string) bool {
 	case desktopWindow, desktopDaemon:
 		return true
 	case desktopNotify:
-		return op == "notifyEvent" || op == "notifyExternalEvent"
+		return op == "notifyEvent" || op == "notifyExternalEvent" || op == "notifyTestEvent"
 	case desktopHostNotify:
 		return op == "notifyEvent"
 	case desktopMigration:

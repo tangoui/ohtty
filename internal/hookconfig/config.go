@@ -13,7 +13,12 @@ import (
 	"github.com/pmezard/go-difflib/difflib"
 )
 
-type Config struct{ Home, Root, Executable string }
+type Config struct {
+	Home, Root, Executable string
+	Isolated               bool // Ignore provider directory overrides for an isolated profile.
+}
+
+type configReader func(string) ([]byte, os.FileMode, bool, error)
 type Change struct {
 	Path          string
 	Before, After []byte
@@ -26,6 +31,10 @@ var configWrites sync.Mutex
 var errPreserveStaged = errors.New("displaced file retained")
 
 func (c Config) Preview(undo bool) ([]Change, error) {
+	return c.previewPrimary("", undo, read)
+}
+
+func (c Config) previewPrimary(agent string, undo bool, readConfig configReader) ([]Change, error) {
 	codex := filepath.Join(c.Home, ".codex")
 	paths := []string{filepath.Join(c.Home, ".claude", "settings.json"), filepath.Join(codex, "hooks.json"), filepath.Join(codex, "config.toml")}
 	// Quote only the executable. The agent argument is a fixed literal.
@@ -33,7 +42,10 @@ func (c Config) Preview(undo bool) ([]Change, error) {
 	events := [][]string{{"Notification", "Stop", "PreToolUse", "PostToolUse", "PermissionRequest"}, {"PermissionRequest", "PostToolUse"}}
 	var changes []Change
 	for index, path := range paths {
-		old, mode, exists, err := read(path)
+		if (agent == "claude" && index != 0) || (agent == "codex" && index == 0) {
+			continue
+		}
+		old, mode, exists, err := readConfig(path)
 		if err != nil {
 			return nil, err
 		}

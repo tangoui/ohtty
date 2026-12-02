@@ -1,0 +1,137 @@
+<style>
+.fx{font:12px -apple-system,"PingFang SC",sans-serif;color:#1f2328;background:#f3f4f6;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px}
+.fx .bar{display:flex;align-items:center;gap:8px;background:#fff;border-radius:8px;padding:6px 10px}
+.fx .crumb{color:#57606a}.fx .crumb b{color:#1f2328;font-weight:600}
+.fx .grow{flex:1}
+.fx .ib{width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:#57606a;background:#f6f8fa;font-size:11px}
+.fx .inp{border:1px solid #d0d7de;border-radius:6px;padding:3px 8px;color:#8c959f;width:150px;background:#fff}
+.fx .main{display:flex;gap:6px;height:300px}
+.fx .tree{width:190px;background:#fff;border-radius:8px;padding:6px 4px;overflow:hidden}
+.fx .row{display:flex;align-items:center;gap:6px;padding:2px 6px;border-radius:5px;height:20px;white-space:nowrap}
+.fx .row.sel{background:#ddf4ff}
+.fx .ic{width:14px;text-align:center;font-size:10px;font-weight:700}
+.fx .go{color:#0969da}.fx .js{color:#bf8700}.fx .md{color:#57606a}.fx .dir{color:#8c959f}.fx .sh{color:#1a7f37}.fx .py{color:#3572a5}
+.fx .st{margin-left:auto;font-size:10px;font-weight:700}
+.fx .M{color:#bf8700}.fx .A{color:#1a7f37}.fx .U{color:#1a7f37}.fx .D{color:#cf222e}
+.fx .ai{font-size:9px;color:#8250df;background:#fbefff;border-radius:4px;padding:0 4px}
+.fx .pane{flex:1;background:#fff;border-radius:8px;display:flex;flex-direction:column;overflow:hidden}
+.fx .tabs{display:flex;gap:2px;padding:4px 6px 0;background:#f6f8fa;border-bottom:1px solid #eaeef2}
+.fx .tab{padding:4px 10px;border-radius:6px 6px 0 0;color:#57606a;display:flex;gap:6px;align-items:center}
+.fx .tab.on{background:#fff;color:#1f2328;font-weight:600}
+.fx .tab i{font-style:italic}
+.fx .dot{width:6px;height:6px;border-radius:3px;background:#1f2328;display:inline-block}
+.fx .head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #eaeef2}
+.fx .meta{color:#8c959f;font-size:11px}
+.fx .btn{border:1px solid #d0d7de;border-radius:6px;padding:2px 8px;background:#fff;font-size:11px}
+.fx .btn.p{background:#1f2328;color:#fff;border-color:#1f2328}
+.fx .code{flex:1;padding:8px 0;font:11px Menlo,monospace;line-height:18px}
+.fx .ln{display:inline-block;width:30px;text-align:right;color:#8c959f;margin-right:12px}
+.fx .k{color:#cf222e}.fx .s{color:#0a3069}.fx .key{color:#953800}
+.fx .add{background:#e6ffec}
+.fx .status{display:flex;gap:14px;padding:3px 12px;border-top:1px solid #eaeef2;color:#57606a;font-size:10.5px}
+.fx .sec{font-size:10px;color:#8c959f;padding:4px 8px 2px;letter-spacing:.5px}
+.fx .chip{font-size:10px;border-radius:10px;padding:1px 8px;background:#f6f8fa;color:#57606a}
+</style>
+
+<h2>文件页往哪个方向设计？</h2>
+<p class="subtitle">三种思路用的是同一个目录（~/min/ohtty）。差别在：你在文件页主要是看 Agent 改了什么，还是在这里改代码。点选一种，或者告诉我想怎么组合。</p>
+
+<div class="cards">
+
+<div class="card" data-choice="a" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="fx">
+ <div class="bar"><span class="crumb">~/min / <b>ohtty</b></span><span class="inp">⌕ 筛选文件名</span><span class="grow"></span><span class="chip">视图 ▾</span><span class="ib">⌕</span><span class="ib">↻</span></div>
+ <div class="main">
+  <div class="tree">
+   <div class="sec">最近改动 · 3</div>
+   <div class="row"><span class="ic go">GO</span>git_message.go<span class="ai">AI</span><span class="st M">M</span></div>
+   <div class="row sel"><span class="ic go">GO</span>files.go<span class="st M">M</span></div>
+   <div class="row"><span class="ic go">GO</span>preview_test.go<span class="st A">A</span></div>
+   <div class="sec">全部文件</div>
+   <div class="row"><span class="ic dir">▸</span>docs</div>
+   <div class="row"><span class="ic dir">▾</span>internal<span class="st M">●</span></div>
+   <div class="row">&nbsp;&nbsp;<span class="ic dir">▸</span>window<span class="st M">●</span></div>
+   <div class="row"><span class="ic md">MD</span>README.md</div>
+   <div class="row"><span class="ic js">{}</span>go.mod</div>
+  </div>
+  <div class="pane">
+   <div class="head"><b>files.go</b><span class="meta">internal/window · 18 KB · 2 分钟前 · 已修改</span><span class="grow"></span><span class="btn">看改动</span><span class="btn p">编辑</span></div>
+   <div class="code">
+    <div><span class="ln">227</span><span class="k">func</span> (w *Window) filePage(c *ui.Context) {</div>
+    <div class="add"><span class="ln">228</span>&nbsp;&nbsp;f := &amp;w.inspection.files</div>
+    <div><span class="ln">229</span>&nbsp;&nbsp;pref := w.inspectionPreference()</div>
+    <div><span class="ln">230</span>&nbsp;&nbsp;ui.Row(c, <span class="k">func</span>() {</div>
+   </div>
+  </div>
+ </div>
+</div>
+</div>
+<div class="card-body"><h3>A · 看改动为主</h3><p>文件树带 Git 状态和 AI 改动标记，顶部先列出「最近改动」。右侧默认只读预览，标题行显示大小、时间、状态，点「编辑」才进入编辑。适合主要用来检查 Agent 改了哪些文件。</p></div>
+</div>
+
+<div class="card" data-choice="b" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="fx">
+ <div class="bar"><span class="crumb">~/min / <b>ohtty</b></span><span class="grow"></span><span class="ib">⌘P</span><span class="ib">⌕</span><span class="ib">⋯</span></div>
+ <div class="main">
+  <div class="tree">
+   <div class="row"><span class="inp" style="width:160px">⌕ 筛选</span></div>
+   <div class="row"><span class="ic dir">▾</span>internal</div>
+   <div class="row">&nbsp;&nbsp;<span class="ic dir">▾</span>window</div>
+   <div class="row sel">&nbsp;&nbsp;&nbsp;&nbsp;<span class="ic go">GO</span>files.go<span class="st M">M</span></div>
+   <div class="row">&nbsp;&nbsp;&nbsp;&nbsp;<span class="ic go">GO</span>git.go</div>
+   <div class="row">&nbsp;&nbsp;&nbsp;&nbsp;<span class="ic go">GO</span>sftp.go</div>
+   <div class="row"><span class="ic md">MD</span>README.md</div>
+   <div class="row"><span class="ic sh">$</span>build.sh</div>
+   <div class="row"><span class="ic js">{}</span>tan.json</div>
+  </div>
+  <div class="pane">
+   <div class="tabs"><span class="tab on">files.go <span class="dot"></span></span><span class="tab">git.go ×</span><span class="tab">tan.json ×</span></div>
+   <div class="code">
+    <div><span class="ln">227</span><span class="k">func</span> (w *Window) filePage(c *ui.Context) {</div>
+    <div><span class="ln">228</span>&nbsp;&nbsp;f := &amp;w.inspection.files</div>
+    <div><span class="ln">229</span>&nbsp;&nbsp;pref := w.inspectionPreference()</div>
+    <div><span class="ln">230</span>&nbsp;&nbsp;ui.Row(c, <span class="k">func</span>() {</div>
+   </div>
+   <div class="status"><span>Go</span><span>行 228，列 5</span><span>UTF-8</span><span>LF</span><span>空格 4</span><span class="grow"></span><span>未保存 ⌘S</span></div>
+  </div>
+ </div>
+</div>
+</div>
+<div class="card-body"><h3>B · 轻量编辑器</h3><p>像精简版 VS Code：多个文件开成标签，未保存的标签带圆点，底部状态栏显示语言、行列、编码。顶栏只放图标，开关收进「⋯」。适合真在这里改代码。</p></div>
+</div>
+
+<div class="card" data-choice="c" onclick="toggleSelect(this)">
+<div class="card-image">
+<div class="fx">
+ <div class="bar"><span class="crumb">~/min / <b>ohtty</b></span><span class="inp">⌕ 筛选文件名</span><span class="grow"></span><span class="chip">仅改动</span><span class="chip">视图 ▾</span><span class="ib">⌕</span><span class="ib">↻</span></div>
+ <div class="main">
+  <div class="tree">
+   <div class="row"><span class="ic dir">▸</span>docs</div>
+   <div class="row"><span class="ic dir">▾</span>internal<span class="st M">●</span></div>
+   <div class="row">&nbsp;&nbsp;<span class="ic dir">▾</span>window<span class="st M">●</span></div>
+   <div class="row sel">&nbsp;&nbsp;&nbsp;&nbsp;<span class="ic go">GO</span>files.go<span class="st M">M</span></div>
+   <div class="row">&nbsp;&nbsp;&nbsp;&nbsp;<span class="ic go">GO</span>git_message.go<span class="ai">AI</span><span class="st M">M</span></div>
+   <div class="row">&nbsp;&nbsp;&nbsp;&nbsp;<span class="ic go">GO</span>preview_test.go<span class="st A">A</span></div>
+   <div class="row"><span class="ic md">MD</span>README.md</div>
+   <div class="row"><span class="ic py">PY</span>bench.py<span class="st U">U</span></div>
+   <div class="row"><span class="ic js">{}</span>go.mod</div>
+  </div>
+  <div class="pane">
+   <div class="tabs"><span class="tab"><i>git_message.go</i></span><span class="tab on">files.go <span class="dot"></span></span></div>
+   <div class="head" style="padding:5px 12px"><span class="meta">internal › window › files.go</span><span class="grow"></span><span class="btn">看改动</span><span class="btn">在终端打开</span></div>
+   <div class="code">
+    <div><span class="ln">227</span><span class="k">func</span> (w *Window) filePage(c *ui.Context) {</div>
+    <div class="add"><span class="ln">228</span>&nbsp;&nbsp;f := &amp;w.inspection.files</div>
+    <div><span class="ln">229</span>&nbsp;&nbsp;pref := w.inspectionPreference()</div>
+   </div>
+   <div class="status"><span>Go</span><span>行 228，列 5</span><span>已修改 · AI 2 分钟前</span><span class="grow"></span><span>未保存 ⌘S</span></div>
+  </div>
+ </div>
+</div>
+</div>
+<div class="card-body"><h3>C · 两者结合（推荐）</h3><p>文件树带 Git/AI 标记，可一键「仅看改动」。单击是预览标签（斜体，会被下一次单击替换），一编辑就固定下来；可以同时开几个文件。顶部是可点的路径，底部是精简状态栏。看和改都顺手。</p></div>
+</div>
+
+</div>

@@ -119,7 +119,7 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 	}
 	changed := false
 	for key, event := range state.Attention.Latest {
-		if event.Key != "" && event.Reason == model.Approval {
+		if event.Test || event.Key != "" && event.Reason == model.Approval {
 			changed = state.Attention.Forget(key) || changed
 		}
 	}
@@ -533,6 +533,11 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		p.Send(ipc.Marshal(ipc.GitUpdates, 0, 0, 0, d.gitVersions))
 		d.mu.Unlock()
 		return ipc.Result{}
+	case "notifyTestEvent":
+		if caps&ipc.AttentionV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return fail(d.receiveHookTest(r.SessionID, r.Hook))
 	case "notifyEvent":
 		if caps&ipc.AttentionV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -830,6 +835,9 @@ func (d *Daemon) mutateLocked(r ipc.Control, directory string, legacy bool) ipc.
 			result.TabID = r.NodeID
 		}
 		if len(session.Tabs) == 0 {
+			if next.Attention.Forget(model.HookTestKey(r.SessionID)) {
+				next.Attention.Revision++
+			}
 			next.Sessions = slices.DeleteFunc(next.Sessions, func(s model.Session) bool { return s.ID == r.SessionID })
 		}
 	case "createGroup", "renameGroup", "toggleGroup", "deleteGroup", "moveGroup", "moveSession":
@@ -901,6 +909,9 @@ func (d *Daemon) mutateLocked(r ipc.Control, directory string, legacy bool) ipc.
 			if terminal := d.terminals[pane.ID]; terminal != nil {
 				closing = append(closing, terminal)
 			}
+		}
+		if next.Attention.Forget(model.HookTestKey(r.SessionID)) {
+			next.Attention.Revision++
 		}
 		next.Sessions = slices.DeleteFunc(next.Sessions, func(s model.Session) bool { return s.ID == r.SessionID })
 		for _, paneID := range closedPaneIDs {

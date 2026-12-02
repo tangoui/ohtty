@@ -2,7 +2,6 @@ package window
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/client"
@@ -22,11 +21,12 @@ const (
 	macOSPermissionsAvailable = permissions.Available
 )
 
-func applicationSettingsSections() []settingsSection {
+func systemSettingsSections() []settingsSection {
+	sections := []settingsSection{{aboutSection, lucide.Info}}
 	if macOSPermissionsAvailable {
-		return append(slices.Clone(settingsSections), settingsSection{permissionsSection, lucide.Shield})
+		sections = append([]settingsSection{{permissionsSection, lucide.ShieldCheck}}, sections...)
 	}
-	return settingsSections
+	return sections
 }
 
 type permissionsView struct {

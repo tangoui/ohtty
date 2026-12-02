@@ -18,8 +18,12 @@ var openCodeAttention []byte
 
 // PreviewAgent prepares an explicit change to one CLI's user configuration.
 func (c Config) PreviewAgent(agent string, undo bool) ([]Change, error) {
+	return c.previewAgent(agent, undo, read)
+}
+
+func (c Config) previewAgent(agent string, undo bool, readConfig configReader) ([]Change, error) {
 	change := func(path string, edit func([]byte) ([]byte, error)) ([]Change, error) {
-		before, mode, exists, err := read(path)
+		before, mode, exists, err := readConfig(path)
 		if err != nil {
 			return nil, err
 		}
@@ -46,12 +50,12 @@ func (c Config) PreviewAgent(agent string, undo bool) ([]Change, error) {
 	command := c.notifyCommand(agent)
 	switch agent {
 	case "qwen", "qwen-code":
-		path := filepath.Join(configDir("QWEN_HOME", filepath.Join(c.Home, ".qwen")), "settings.json")
+		path := filepath.Join(c.agentConfigDir("QWEN_HOME", filepath.Join(c.Home, ".qwen")), "settings.json")
 		return change(path, func(before []byte) ([]byte, error) {
 			return editQwenHooks(before, c.notifyCommand("qwen-code"), undo)
 		})
 	case "copilot":
-		path := filepath.Join(configDir("COPILOT_HOME", filepath.Join(c.Home, ".copilot")), "hooks", "ohtty-attention.json")
+		path := filepath.Join(c.agentConfigDir("COPILOT_HOME", filepath.Join(c.Home, ".copilot")), "hooks", "ohtty-attention.json")
 		entry := map[string]any{"type": "command", "exec": c.Executable, "args": []string{"notify", "copilot"}, "timeoutSec": 2}
 		content := hookJSON(map[string]any{"version": 1, "hooks": map[string]any{
 			"Stop":         []any{entry},
@@ -59,7 +63,7 @@ func (c Config) PreviewAgent(agent string, undo bool) ([]Change, error) {
 		}})
 		return managed(path, content)
 	case "kimi":
-		path := filepath.Join(configDir("KIMI_SHARE_DIR", filepath.Join(c.Home, ".kimi")), "config.toml")
+		path := filepath.Join(c.agentConfigDir("KIMI_SHARE_DIR", filepath.Join(c.Home, ".kimi")), "config.toml")
 		return change(path, func(before []byte) ([]byte, error) {
 			return editKimiStop(before, command, undo)
 		})
@@ -76,7 +80,7 @@ func (c Config) PreviewAgent(agent string, undo bool) ([]Change, error) {
 		}}))
 		return append(manifest, hook...), err
 	case "opencode", "opencode2":
-		dir := filepath.Join(configDir("XDG_CONFIG_HOME", filepath.Join(c.Home, ".config")), "opencode")
+		dir := filepath.Join(c.agentConfigDir("XDG_CONFIG_HOME", filepath.Join(c.Home, ".config")), "opencode")
 		plugin := filepath.Join(dir, "ohtty-attention")
 		manifest, err := managed(filepath.Join(plugin, "package.json"), hookJSON(map[string]any{
 			"name": "ohtty-attention", "type": "module", "exports": map[string]string{"./tui": "./tui.js"},
@@ -98,8 +102,8 @@ func (c Config) PreviewAgent(agent string, undo bool) ([]Change, error) {
 	return nil, fmt.Errorf("unsupported agent %q", agent)
 }
 
-func configDir(env, fallback string) string {
-	if dir := os.Getenv(env); filepath.IsAbs(dir) {
+func (c Config) agentConfigDir(env, fallback string) string {
+	if dir := os.Getenv(env); !c.Isolated && filepath.IsAbs(dir) {
 		return dir
 	}
 	return fallback

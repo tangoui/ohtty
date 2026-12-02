@@ -233,7 +233,9 @@ func (w *Window) filePage(c *ui.Context, session *model.Session) {
 			root = f.source.directory
 		}
 		ui.Text(c, i18n.Text("remote.filesRoot", "path", inspectLabel(homePath(w.home, root)))).Size(c.Theme.FontSizeSM).Secondary().
-			NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+			NoWrap().Ellipsis().Layout(layout.Shrink(1), layout.MinW(0))
+		w.workspaceFileFilterInput(c)
+		ui.Div(c, layout.Grow(1))
 		ui.Text(c, i18n.Text("remote.pinnedRoot")).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
 		ignoreChanged := fileToolbarSwitch(c, i18n.Text("remote.respectGitignore"), &pref.RespectIgnore)
 		hiddenChanged := fileToolbarSwitch(c, i18n.Text("remote.showHiddenFiles"), &pref.ShowHidden)

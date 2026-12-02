@@ -340,6 +340,7 @@ type Window struct {
 	hookChanges                        []hookconfig.Change
 	hookDiff                           string
 	settingsError                      string
+	hookPage                           hookSettingsView
 	hookPreview                        bool
 	hookPreviewDismiss                 draftDismiss
 	codexHookPreview                   ipc.Result

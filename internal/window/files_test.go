@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tangoui/ohtty/internal/client"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/layout"
 )
 
 func TestSessionTitlesFollowFocusedDirectoryAndKeepManualNames(t *testing.T) {
@@ -97,5 +99,42 @@ func TestEmptyFilePreviewShowsEmptyState(t *testing.T) {
 	}
 	if _, ok := d.A11yFind(a11y.RoleTextbox, "文件预览"); ok {
 		t.Fatal("empty text file has an editor")
+	}
+}
+
+func TestFileNameFilterSitsInHeaderAboveTree(t *testing.T) {
+	w := Window{client: &client.Client{}}
+	w.client.Welcome.Capabilities = ipc.WorkspaceSearchV1
+	files := &w.inspection.files
+	root := &ipc.Directory{}
+	for i := 1; i <= 40; i++ {
+		root.Entries = append(root.Entries, ipc.DirectoryEntry{Name: []byte(fmt.Sprintf("file-%03d", i))})
+	}
+	files.directories = map[string]*ipc.Directory{".": root}
+	files.tree = files.treeNodes(".")
+	files.root.Path = "/home/demo/min"
+	d := ui.NewDriver(func(c *ui.Context) {
+		ui.Column(c, func() { w.filePage(c, nil) }, layout.Fill())
+	}, ui.DriverOptions{Width: 1100, Height: 620, Accessibility: true})
+	d.Settle()
+	for range 3 {
+		if d.NeedsFrame() {
+			d.Frame()
+		}
+	}
+	filter, ok := d.A11yFind(a11y.RoleTextbox, "按文件名筛选")
+	if !ok {
+		t.Fatal("missing name filter")
+	}
+	gitignore, ok := d.FindText("遵守 .gitignore")
+	if !ok {
+		t.Fatal("missing header switch")
+	}
+	if mid, header := filter.Bounds.Y+filter.Bounds.H/2, gitignore.Y+gitignore.H/2; mid-header > 4 || header-mid > 4 {
+		t.Fatalf("filter %+v is not on the header row %+v", filter.Bounds, gitignore)
+	}
+	tree, ok := d.A11yFind(a11y.RoleTree, "文件树")
+	if !ok || tree.Bounds.Y < filter.Bounds.Y+filter.Bounds.H {
+		t.Fatalf("tree %+v starts above the filter %+v", tree, filter.Bounds)
 	}
 }

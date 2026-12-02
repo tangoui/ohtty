@@ -42,10 +42,15 @@ const (
 	knownHostsSection = "knownHosts"
 )
 
+// Settings navigation groups: everyday app settings, AI agents, remote
+// hosts, then system-level items (permissions, about) at the bottom.
 var settingsSections = []settingsSection{
 	{generalSection, lucide.Settings2}, {appearanceSection, lucide.Palette}, {alertsSection, lucide.Bell},
-	{hooksSection, lucide.Code}, {shortcutsSection, lucide.Keyboard}, {aboutSection, lucide.Info},
-	{agentToolsSection, lucide.Terminal}, {aiControlSection, lucide.Shield},
+	{shortcutsSection, lucide.Keyboard},
+}
+
+var aiSettingsSections = []settingsSection{
+	{agentToolsSection, lucide.Terminal}, {hooksSection, lucide.Webhook}, {aiControlSection, lucide.Bot},
 }
 
 var remoteSettingsSections = []settingsSection{{hostsSection, lucide.Server}, {knownHostsSection, lucide.KeyRound}}
@@ -59,6 +64,9 @@ func (w *Window) openSettingsSection(section string) {
 		w.openSettings()
 	}
 	w.settingsSection = section
+	if section == hooksSection {
+		w.checkAllHooks()
+	}
 	if section == permissionsSection {
 		w.refreshPermissionStatus()
 	}
@@ -161,8 +169,10 @@ func (w *Window) settingsWorkspace(c *ui.Context) {
 				search.Focus()
 				w.settingsSearchFocus = false
 			}
-			w.settingsNavigationGroup(c, i18n.Text("settings.app"), applicationSettingsSections())
+			w.settingsNavigationGroup(c, i18n.Text("settings.app"), settingsSections)
+			w.settingsNavigationGroup(c, i18n.Text("settings.ai"), aiSettingsSections)
 			w.settingsNavigationGroup(c, i18n.Text("settings.remote"), remoteSettingsSections)
+			w.settingsNavigationGroup(c, i18n.Text("settings.system"), systemSettingsSections())
 		}, layout.Fill(), layout.PadVH(0, 12), layout.Gap(5))
 	}, func() {
 		ui.Column(c, func() {
@@ -548,71 +558,6 @@ func (w *Window) alertSettings(c *ui.Context) {
 	)
 }
 
-func (w *Window) hookSettings(c *ui.Context) {
-	settingsGroup(c, i18n.Text("settings.hooks.title"),
-		func() {
-			settingsRow(c, i18n.Text("settings.hooks.mode"), i18n.Text("settings.hooks.modeHelp"), func() {
-				for _, mode := range []struct {
-					key   model.AgentHookMode
-					label string
-				}{
-					{model.AgentHooksPerLaunch, i18n.Text("settings.hooks.perLaunch")}, {model.AgentHooksGlobal, i18n.Text("settings.hooks.global")},
-				} {
-					if ui.Button(c, mode.label).Small().Disabled(w.agentHookMode == mode.key).Clicked() {
-						w.agentHookMode = mode.key
-						w.queueSettingsSave()
-					}
-				}
-			})
-		},
-		func() {
-			enabled := w.state.Settings.CodexHookConsent != ""
-			settingsRow(c, i18n.Text("settings.hooks.trustCodex"), i18n.Text("settings.hooks.trustCodexHelp"), func() {
-				if enabled {
-					if ui.Button(c, i18n.Text("settings.hooks.turnOff")).Small().Clicked() {
-						w.call(ipc.Control{Op: "codexHookTrust"}, nil)
-					}
-				} else if ui.Button(c, i18n.Text("settings.hooks.previewEnable")).Small().Clicked() {
-					w.call(ipc.Control{Op: "codexHookPreview", Dir: w.defaultDirectory()}, func(result ipc.Result) {
-						w.codexHookPreview, w.codexHookPreviewOpen = result, true
-					})
-				}
-			})
-		},
-		func() {
-			settingsRow(c, i18n.Text("settings.hooks.claudeCodex"), i18n.Text("settings.hooks.claudeCodexHelp"), func() {
-				if ui.Button(c, i18n.Text("settings.hooks.previewInstall")).Small().Text().Clicked() {
-					w.previewHooks(false)
-				}
-				if ui.Button(c, i18n.Text("settings.hooks.previewRemove")).Small().Text().Clicked() {
-					w.previewHooks(true)
-				}
-			})
-		},
-		func() {
-			settingsRow(c, i18n.Text("settings.hooks.health"), i18n.Text("settings.hooks.healthHelp"), func() {
-				if ui.Button(c, i18n.Text("settings.hooks.checkHealth")).Small().Text().Clicked() {
-					w.checkHookHealth()
-				}
-			})
-		},
-		func() {
-			settingsRow(c, i18n.Text("settings.hooks.approvalPatterns"), i18n.Text("settings.hooks.approvalPatternsHelp"), func() {
-				patterns := strings.Join(w.notificationSettings.ApprovalPatterns, " | ")
-				if ui.Input(c, &patterns).A11yLabel(i18n.Text("settings.hooks.approvalPatternsLabel")).Layout(layout.W(230)).Changed() {
-					var items []string
-					for part := range strings.SplitSeq(patterns, "|") {
-						if part = strings.TrimSpace(part); part != "" {
-							items = append(items, part)
-						}
-					}
-					w.notificationSettings.ApprovalPatterns = items
-				}
-			})
-		},
-	)
-}
-
 func (w *Window) openProjectPage(suffix string) {
 	if w.manager != nil {
 		w.manager.app.Post(func() {
@@ -704,7 +649,6 @@ func (w *Window) settingsMenu(c *ui.Context) {
 		w.openSettingsSection(shortcutsSection)
 	case "health":
 		w.openSettingsSection(hooksSection)
-		w.checkHookHealth()
 	case "updates":
 		w.checkAppUpdate()
 	case "docs":

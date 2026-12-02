@@ -39,25 +39,29 @@ func (w *Window) hookConfig() (hookconfig.Config, error) {
 	if err != nil {
 		return hookconfig.Config{}, err
 	}
-	if w.manager.profile.Scope != "" {
+	isolated := w.manager.profile.Scope != ""
+	if isolated {
 		home = filepath.Join(w.manager.profile.Root, "hook-home")
 	}
-	return hookconfig.Config{Executable: exe, Home: home, Root: w.manager.profile.Root}, nil
+	return hookconfig.Config{Executable: exe, Home: home, Root: w.manager.profile.Root, Isolated: isolated}, nil
 }
 
-func (w *Window) previewHooks(undo bool) {
+func (w *Window) previewHooks(id string, undo bool) {
 	config, err := w.hookConfig()
 	if err != nil {
 		w.settingsError = err.Error()
 		return
 	}
+	w.hookPage.editing = true
+	w.settingsError = ""
 	go func() {
-		changes, err := config.Preview(undo)
+		changes, err := config.PreviewAgentChange(id, undo)
 		var diff strings.Builder
 		for _, change := range changes {
 			diff.WriteString(change.Diff(2))
 		}
 		w.post(func() {
+			w.hookPage.editing = false
 			if err != nil {
 				w.settingsError = err.Error()
 				return
@@ -66,6 +70,7 @@ func (w *Window) previewHooks(undo bool) {
 				w.settingsError = i18n.Text("hooks.noChanges")
 				return
 			}
+			w.hookPage.agent, w.hookPage.undo = id, undo
 			w.hookChanges, w.hookDiff, w.hookPreview = changes, diff.String(), true
 			w.hookPreviewDismiss = draftDismiss{}
 			w.hookRisk = hookconfig.HasNotifyChain(changes)
@@ -75,7 +80,7 @@ func (w *Window) previewHooks(undo bool) {
 
 func (w *Window) hookPreviewDialog(c *ui.Context) {
 	preview := adaptiveModal(c, &w.hookPreview, i18n.Text("hooks.preview"), detailWidth).OkText(i18n.Text("hooks.done")).CancelText(i18n.Text("hooks.cancel"))
-	canApply := w.manager != nil && w.manager.profile.Scope != ""
+	canApply := w.manager != nil
 	if canApply {
 		preview.OkText(i18n.Text("hooks.apply"))
 	}
@@ -98,11 +103,13 @@ func (w *Window) hookPreviewDialog(c *ui.Context) {
 			w.settingsError = err.Error()
 			return
 		}
-		changes := w.hookChanges
-		w.hookPreview = false
+		changes, agent, undo := w.hookChanges, w.hookPage.agent, w.hookPage.undo
+		w.hookPage.editing = true
 		go func() {
-			err := config.Apply(changes)
+			err := config.ApplyAgentChange(agent, changes, undo)
 			w.post(func() {
+				w.hookPage.editing = false
+				w.checkAllHooks()
 				if err != nil {
 					w.settingsError = err.Error()
 				} else {
@@ -111,42 +118,6 @@ func (w *Window) hookPreviewDialog(c *ui.Context) {
 			})
 		}()
 	}
-}
-
-func (w *Window) checkHookHealth() {
-	config, err := w.hookConfig()
-	if err != nil {
-		w.settingsError = err.Error()
-		return
-	}
-	go func() {
-		health, err := config.Health()
-		w.post(func() {
-			if err != nil {
-				w.settingsError = err.Error()
-				return
-			}
-			var lines []string
-			if health.Rewritten {
-				lines = append(lines, i18n.Text("hooks.notifyRewritten"))
-			}
-			if health.Target == "" {
-				lines = append(lines, i18n.Text("hooks.missingTarget"))
-			} else if health.TargetExecutable {
-				lines = append(lines, i18n.Text("hooks.targetExecutable"))
-			} else {
-				lines = append(lines, i18n.Text("hooks.targetNotExecutable", "path", health.Target))
-			}
-			if health.Chain {
-				if health.OriginalExecutable {
-					lines = append(lines, i18n.Text("hooks.originalExecutable"))
-				} else {
-					lines = append(lines, i18n.Text("hooks.originalNotExecutable", "path", health.Original))
-				}
-			}
-			w.settingsError = strings.Join(lines, "\n")
-		})
-	}()
 }
 
 func durationInput(c *ui.Context, label string, dst *int, fallback int) {
@@ -185,6 +156,9 @@ func (w *Window) appearance(pane model.Pane) statusAppearance {
 
 func (w *Window) attentionTime(s model.Session) uint64 {
 	var sequence uint64
+	if event := w.attention.Latest[model.HookTestKey(s.ID)]; event.Unread {
+		sequence = event.Sequence
+	}
 	for _, p := range s.AllPanes() {
 		e := w.attention.Latest[p.ID]
 		if e.Unread {

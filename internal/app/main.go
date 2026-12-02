@@ -320,6 +320,13 @@ func Main() {
 			}
 			return
 		case "notify":
+			if len(os.Args) == 5 && os.Args[3] == "--test" {
+				if err := agenthook.RunTestNotification(os.Args[2], os.Args[4], os.LookupEnv); err != nil {
+					log.Print(err)
+					os.Exit(1)
+				}
+				return
+			}
 			agenthook.Run(os.Args[2:], os.Stdin, os.LookupEnv, host)
 			return
 		case "notify-chain":

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/i18n"
+	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
@@ -25,6 +26,7 @@ import (
 
 func (w *Window) sidebar(c *ui.Context) {
 	attention, regular := w.compactSessionGroups()
+	test := w.attention.Latest[model.HookTestKey("")]
 	prefs := w.sidebarPreferences()
 	groups := make(map[string][]model.Session)
 	totals, unreadByGroup := make(map[string]int), make(map[string]int)
@@ -56,10 +58,10 @@ func (w *Window) sidebar(c *ui.Context) {
 			}
 		}
 		scroll := ui.Scroll(c, func() {
-			if len(w.state.Sessions) == 0 && len(w.state.Groups) == 0 {
+			if len(w.state.Sessions) == 0 && len(w.state.Groups) == 0 && !test.Unread {
 				w.sidebarEmpty(c)
 			}
-			if len(attention) > 0 {
+			if len(attention) > 0 || test.Unread {
 				unread := len(w.attention.Unread())
 				if unread == 0 {
 					unread = len(attention)
@@ -78,6 +80,11 @@ func (w *Window) sidebar(c *ui.Context) {
 						return []ui.MenuItem{{Key: "fold", Label: label}}, func(string) { w.toggleGroup("attention") }
 					})
 					if !w.collapsedGroups["attention"] {
+						if test.Unread {
+							if ui.Button(c, test.SummaryFor(i18n.Current())).Text().Small().Icon(lucide.Bell).Clicked() {
+								w.acknowledgeHookTest(test)
+							}
+						}
 						for _, s := range attention {
 							remember(s, "attention")
 						}
@@ -89,7 +96,7 @@ func (w *Window) sidebar(c *ui.Context) {
 				ordered = append(ordered, model.Group{ID: model.Ungrouped, Name: i18n.Text("sidebar.ungrouped")})
 			}
 			for i, group := range ordered {
-				if i != 0 || len(attention) != 0 {
+				if i != 0 || len(attention) != 0 || test.Unread {
 					gap := float32(12)
 					if prefs.Compact {
 						gap = 8
@@ -231,6 +238,10 @@ func (w *Window) compactSidebar(c *ui.Context) {
 			ui.Row(c, func() {}, layout.H(workspaceTitleHeight+4))
 		}
 		ui.Scroll(c, func() {
+			if test := w.attention.Latest[model.HookTestKey("")]; test.Unread {
+				label := test.SummaryFor(i18n.Current())
+				sidebarTitleButton(c, 28, lucide.Bell, label, label, false, func() { w.acknowledgeHookTest(test) })
+			}
 			for _, session := range attention {
 				w.compactSession(c, session)
 			}
@@ -357,7 +368,7 @@ func (w *Window) compactSession(c *ui.Context, session model.Session) {
 					})
 				}
 				if box.Focusable(input.CursorPointer).Clicked {
-					w.showSession(session.ID)
+					w.openSidebarSession(session.ID)
 				}
 				if w.client != nil {
 					if point, ok := c.ContextMenuFor(box.ID()); ok {
@@ -378,6 +389,17 @@ func (w *Window) compactSession(c *ui.Context, session model.Session) {
 
 func avatarBadge(tile geom.Rect) geom.Rect {
 	return geom.R(tile.Right()-11, tile.Y+3, 8, 8)
+}
+
+func (w *Window) openSidebarSession(session string) {
+	w.showSession(session)
+	if test := w.attention.Latest[model.HookTestKey(session)]; test.Unread {
+		w.acknowledgeHookTest(test)
+	}
+}
+
+func (w *Window) acknowledgeHookTest(test model.AttentionEvent) {
+	w.call(ipc.Control{Op: "attentionRead", PaneID: test.AttentionKey(), Sequence: test.Sequence}, nil)
 }
 
 func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs sidebarPreferences) geom.Rect {
@@ -421,6 +443,9 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 						if _, active := w.aiActivity("", s.ID); active {
 							ui.Text(c, "AI").Size(11).Color(aiActivityColor(c.Theme.Dark)).NoWrap()
 						}
+						if w.attention.Latest[model.HookTestKey(s.ID)].Unread {
+							ui.Tag(c, i18n.Text("hooks.testBadge")).Color("secondary").Size(ui.Small)
+						}
 						if meta != "" {
 							ui.Text(c, meta).Size(11).Color(c.Theme.TextTertiary).NoWrap().Layout(layout.Shrink(0))
 						}
@@ -454,7 +479,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 				if action.Clicks == 2 && w.client != nil {
 					w.sessionAction(s, "rename")
 				} else {
-					w.showSession(s.ID)
+					w.openSidebarSession(s.ID)
 				}
 			}
 			if sidebarHasChildren(s) {

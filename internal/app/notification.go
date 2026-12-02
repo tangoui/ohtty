@@ -18,6 +18,7 @@ type notificationTarget struct {
 	Session, Pane string
 	Tab           string `json:",omitempty"`
 	Sequence      uint64
+	Test          bool               `json:",omitempty"`
 	TerminalHost  model.TerminalHost `json:",omitzero"`
 }
 
@@ -26,7 +27,7 @@ func targetForEvent(e model.AttentionEvent) notificationTarget {
 	if pane == e.TabID {
 		pane = ""
 	}
-	return notificationTarget{Session: e.SessionID, Pane: pane, Tab: e.TabID, Sequence: e.Sequence, TerminalHost: e.TerminalHost}
+	return notificationTarget{Session: e.SessionID, Pane: pane, Tab: e.TabID, Sequence: e.Sequence, Test: e.Test, TerminalHost: e.TerminalHost}
 }
 
 func notificationData(target notificationTarget) []byte {
@@ -95,6 +96,11 @@ func routeNotification(app *tango.App, d *daemon.Daemon, profile ipc.Profile, st
 		_ = notify.RemoveDelivered(app, status)
 	}
 	if target.Session == "" {
+		if target.Test {
+			d.ReadStandaloneHookTest(target.Sequence)
+			openPane(profile, "", "", true)
+			return
+		}
 		if err := openExternalTerminal(target.TerminalHost); err != nil {
 			log.Printf("open external terminal: %v", err)
 		}

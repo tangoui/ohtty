@@ -4,6 +4,7 @@ import (
 	"time"
 
 	agentcatalog "github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agenthook"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -143,4 +144,32 @@ func (d *Daemon) receiveExternalHook(report ipc.HookReport) error {
 	default:
 	}
 	return nil
+}
+
+func (d *Daemon) receiveHookTest(sessionID string, report ipc.HookReport) error {
+	if agenthook.TestPayload(string(report.Agent)) == "" || report.Reason != model.Done {
+		return ipc.ErrProtocol
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	event := model.AttentionEvent{
+		Key: model.HookTestKey(sessionID), SessionID: sessionID, Reason: report.Reason,
+		Source: string(report.Agent), Test: true, At: time.Now(),
+	}
+	if sessionID != "" {
+		session := next.Session(sessionID)
+		if session == nil {
+			return ipc.ErrProtocol
+		}
+		event.HostID, event.TabID = session.HostID, session.ActiveTab
+	}
+	next.Attention.Publish(event, false)
+	return d.saveAttention(next, true)
+}
+
+func (d *Daemon) ReadStandaloneHookTest(sequence uint64) {
+	if sequence != 0 {
+		_ = d.readAttention(model.HookTestKey(""), sequence)
+	}
 }
