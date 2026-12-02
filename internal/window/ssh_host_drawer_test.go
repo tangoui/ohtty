@@ -46,7 +46,10 @@ func TestSSHDrawerFitsLocalizedConnectionSettings(t *testing.T) {
 				driver := ui.NewDriver(w.sshHostDrawer, ui.DriverOptions{Width: width, Height: 720, Accessibility: true, Theme: theme})
 				driver.Settle()
 				hint, ok := driver.A11yFind(a11y.RoleText, i18n.Text("remote.hostIdentityHint"))
-				if !ok || hint.Bounds.X+hint.Bounds.W > width-16 || hint.Bounds.H <= theme.FontSizeSM*theme.LineHeight {
+				// Whether the hint wraps at full width depends on the platform font;
+				// the narrow drawer always has to wrap it.
+				oneLine := theme.FontSizeSM * theme.LineHeight
+				if !ok || hint.Bounds.X+hint.Bounds.W > width-16 || width == 300 && hint.Bounds.H <= oneLine {
 					t.Errorf("width %.0f: hint should fit on multiple lines: %+v", width, hint)
 				}
 				for _, key := range []string{"connect", "authenticationTab", "network", "portForwarding", "fileTransfer"} {
