@@ -338,6 +338,7 @@ type Window struct {
 	closeTabSession                    string
 	closeTabFallback                   string
 	closeTabsPrompt                    bool
+	codexIdentification                codexIdentification
 	customTab                          bool
 	sidebarDrag                        sidebarDragState
 	sidebarTargets                     []sidebarDropTarget

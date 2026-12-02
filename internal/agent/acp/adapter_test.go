@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,41 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 )
+
+func TestACPAuthenticationRequiredOnOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an executable script fixture")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is used by the ACP fixture")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "qwen")
+	script := `
+import json,sys
+for line in sys.stdin:
+    req=json.loads(line)
+    result={"jsonrpc":"2.0","id":req["id"]}
+    if req["method"]=="initialize":
+        result["result"]={"protocolVersion":1,"agentCapabilities":{"loadSession":True}}
+    else:
+        assert req["method"] in ("session/new", "session/load")
+        result["error"]={"code": -32000, "message":"Localised auth error"}
+    print(json.dumps(result),flush=True)
+`
+	if err := os.WriteFile(path, []byte("#!"+python+"\n"+script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []string{"", "native-fixture"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		_, err := (Adapter{}).Open(ctx, agent.StartRequest{Instance: agent.Instance{AgentID: "qwen-code", Path: path}, Directory: dir, ResumeExact: resume, Trusted: true})
+		cancel()
+		if !errors.Is(err, ErrAuthenticationRequired) {
+			t.Errorf("resume %q: expected authentication required, got %v", resume, err)
+		}
+	}
+}
 
 func TestACPProviderUpdates(t *testing.T) {
 	providers := map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp", "copilot": "--acp"}

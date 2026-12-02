@@ -6,3 +6,6 @@ node_modules/
 
 .phase1-tools/
 .phase2-tools/
+
+/docs/.vitepress/cache/
+/docs/.vitepress/dist/

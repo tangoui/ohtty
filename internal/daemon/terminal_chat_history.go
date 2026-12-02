@@ -108,20 +108,21 @@ func readTerminalChatCandidate(path string, provider agent.ID, cwd string) (term
 			break
 		}
 		var payload struct {
-			Type, ID, CWD, Source, Originator, Message string
-			Timestamp                                  time.Time
+			Type, ID, CWD, Originator, Message string
+			Timestamp                          time.Time
 		}
 		if json.Unmarshal(row.Payload, &payload) != nil {
 			continue
 		}
 		if row.Type == "session_meta" {
-			if payload.CWD == "" || canonicalChatDirectory(payload.CWD) != cwd {
+			if payload.CWD == "" || canonicalChatDirectory(payload.CWD) != cwd ||
+				!strings.HasSuffix(filepath.Base(path), "-"+payload.ID+".jsonl") {
 				return terminalChatCandidate{}, false
 			}
 			candidate.ID, candidate.started = payload.ID, payload.Timestamp
 			// Editor, app-server and exec sessions can be selected explicitly,
 			// but cannot establish the identity of an interactive terminal.
-			if payload.Source != "cli" && payload.Originator != "codex-tui" {
+			if payload.Originator != "codex-tui" {
 				candidate.started = time.Time{}
 			}
 		} else if row.Type == "event_msg" && payload.Type == "user_message" {
@@ -160,9 +161,17 @@ func terminalTranscriptID(pane model.Pane, candidates []terminalChatCandidate) s
 	if end.IsZero() {
 		end = time.Now()
 	}
+	end = end.Add(time.Second)
+	codex := pane.Agent == model.Codex || pane.Command.AgentKind() == model.Codex
+	if codex {
+		start = pane.AgentStartedAt
+		if deadline := start.Add(time.Minute); deadline.Before(end) {
+			end = deadline
+		}
+	}
 	var id string
 	for _, candidate := range candidates {
-		if candidate.started.IsZero() || candidate.started.Before(start) || candidate.started.After(end.Add(time.Second)) {
+		if candidate.started.IsZero() || candidate.started.Before(start) || codex && candidate.started.Equal(start) || candidate.started.After(end) {
 			continue
 		}
 		if id != "" && id != candidate.ID {

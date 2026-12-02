@@ -256,7 +256,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 		}
 		w.workspaceTabIcon(c, projection, w.tabVisualAgent(s, projection), state)
 		// Center the x-height within the pill instead of the font line box.
-		label := ui.Text(c, title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
+		label := ui.Text(c, title).Size(c.Theme.FontSizeSM).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
 			layout.Margin(geom.Insets{Bottom: 2}))
 		if w.tabs.active == id {
 			label.Weight(text.Weight(560))

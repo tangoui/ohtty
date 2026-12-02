@@ -244,16 +244,23 @@ func (w *Window) permissionSettings(c *ui.Context) {
 	rows := permissionRows(status, permissions.HasLocalNetworkPanel())
 	render := make([]func(), 0, len(rows))
 	for _, row := range rows {
-		render = append(render, func() { w.drawPermissionRow(c, row) })
+		render = append(render, func() {
+			ui.Key(c, row.name, func() { w.drawPermissionRow(c, row) })
+		})
 	}
 	settingsGroup(c, "", render...)
 }
 
 func (w *Window) drawPermissionRow(c *ui.Context, row permissionRow) {
+	const (
+		iconSize    = 16
+		headerGap   = 10
+		actionWidth = 112
+	)
 	view := &w.permissions
 	ui.Column(c, func() {
 		ui.Row(c, func() {
-			ui.Icon(c, row.icon).Size(16).Color(c.Theme.TextSecondary)
+			ui.Icon(c, row.icon).Size(iconSize).Color(c.Theme.TextSecondary)
 			ui.Column(c, func() {
 				ui.Row(c, func() {
 					ui.Text(c, row.name).Weight(text.Medium)
@@ -264,23 +271,8 @@ func (w *Window) drawPermissionRow(c *ui.Context, row permissionRow) {
 				}, layout.Middle(), layout.Gap(8))
 				ui.Text(c, row.use).Size(c.Theme.FontSizeSM).Secondary()
 			}, layout.Grow(1), layout.MinW(0), layout.Gap(3))
-			switch row.panel {
-			case permissions.LoginItems:
-				if ui.Button(c, "前往通用").Small().Clicked() {
-					w.openSettingsSection("通用")
-				}
-			case permissions.Notifications:
-				if row.status == permissions.Undetermined {
-					if ui.Button(c, "请求").Small().Disabled(view.requesting || view.checking || w.client == nil).
-						A11yLabel("请求通知权限").Clicked() {
-						w.requestMacOSNotifications()
-					}
-					break
-				}
-				fallthrough
-			case permissions.FullDisk, permissions.Automation, permissions.LocalNetwork:
-				w.permissionPanelButton(c, row)
-			}
+			ui.Row(c, func() { w.permissionHeaderAction(c, row) },
+				layout.W(actionWidth), layout.Shrink(0), layout.Middle(), layout.End())
 			glyph := lucide.ChevronDown
 			if view.expanded[row.name] {
 				glyph = lucide.ChevronUp
@@ -291,7 +283,7 @@ func (w *Window) drawPermissionRow(c *ui.Context, row permissionRow) {
 				}
 				view.expanded[row.name] = !view.expanded[row.name]
 			}
-		}, layout.Middle(), layout.Gap(10))
+		}, layout.Middle(), layout.Gap(headerGap))
 		if view.expanded[row.name] {
 			ui.Column(c, func() {
 				ui.Text(c, row.steps).Size(c.Theme.FontSizeSM).Secondary()
@@ -312,9 +304,31 @@ func (w *Window) drawPermissionRow(c *ui.Context, row permissionRow) {
 						w.permissionPanelButton(c, row)
 					}
 				}
-			}, layout.Margin(geom.Insets{Left: 26}), layout.Gap(8))
+			}, layout.Margin(geom.Insets{Left: iconSize + headerGap}), layout.Gap(8))
 		}
-	}, layout.Fill(), layout.PadVH(11, 14), layout.Gap(10))
+		// Stretch horizontally and keep the row's content height.
+	}, layout.Stretch(), layout.Shrink(0), layout.PadVH(11, 14), layout.Gap(10))
+}
+
+func (w *Window) permissionHeaderAction(c *ui.Context, row permissionRow) {
+	view := &w.permissions
+	switch row.panel {
+	case permissions.LoginItems:
+		if ui.Button(c, "前往通用").Small().Clicked() {
+			w.openSettingsSection("通用")
+		}
+	case permissions.Notifications:
+		if row.status == permissions.Undetermined {
+			if ui.Button(c, "请求").Small().Disabled(view.requesting || view.checking || w.client == nil).
+				A11yLabel("请求通知权限").Clicked() {
+				w.requestMacOSNotifications()
+			}
+			return
+		}
+		fallthrough
+	case permissions.FullDisk, permissions.Automation, permissions.LocalNetwork:
+		w.permissionPanelButton(c, row)
+	}
 }
 
 func (w *Window) permissionPanelButton(c *ui.Context, row permissionRow) {

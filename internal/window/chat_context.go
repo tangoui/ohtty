@@ -151,7 +151,7 @@ func chatForkDraft(view *chatView) string {
 
 func (w *Window) forkTerminalConversation(request ipc.Control) {
 	request.Op = "terminalFork"
-	w.call(request, func(result ipc.Result) {
+	w.callWithCodexIdentification(request, func(result ipc.Result) {
 		w.activateTabLocally(result.TabID)
 		w.setPane(result.PaneID)
 	})

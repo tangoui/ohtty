@@ -44,3 +44,16 @@ func TestExactTerminalResumeArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestGooseTerminalSessionIdentity(t *testing.T) {
+	const id = "20261202_17"
+	if got := SessionResumeArgs("goose", id); !slices.Equal(got, []string{"--resume", "--session-id", id, "--history"}) {
+		t.Fatalf("incorrect Goose resume arguments: %v", got)
+	}
+	if got := TerminalSessionID("goose", "goose session --resume --session-id="+id); got != id {
+		t.Fatalf("incorrect explicit Goose ID: %q", got)
+	}
+	if ValidSessionID("goose", "../../sessions") || ValidSessionID("goose", "--resume") {
+		t.Fatal("accepted an invalid Goose ID")
+	}
+}

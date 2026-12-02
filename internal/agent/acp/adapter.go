@@ -16,9 +16,14 @@ import (
 )
 
 // The ACP request shapes follow the AGPL MinCode OSS gateway at 5c6d22b.
-var invocation = map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp", "copilot": "--acp"}
+var invocation = map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp", "copilot": "--acp", "goose": "acp"}
 
 const HandshakeTimeout = 25 * time.Second
+
+// authenticationRequiredCode is ACP's JSON-RPC Authentication required code.
+const authenticationRequiredCode = -32000
+
+var ErrAuthenticationRequired = errors.New("ACP authentication required")
 
 func Supports(id agent.ID) bool { return invocation[string(id)] != "" }
 
@@ -27,11 +32,14 @@ type Adapter struct{}
 func (Adapter) Capabilities() agent.Capabilities { return agent.Capabilities{Approval: true} }
 
 type frame struct {
-	ID     json.RawMessage           `json:"id,omitempty"`
-	Method string                    `json:"method,omitempty"`
-	Params json.RawMessage           `json:"params,omitempty"`
-	Result json.RawMessage           `json:"result,omitempty"`
-	Error  *struct{ Message string } `json:"error,omitempty"`
+	ID     json.RawMessage `json:"id,omitempty"`
+	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *struct {
+		Code    int
+		Message string
+	} `json:"error,omitempty"`
 }
 type session struct {
 	lifetime        context.Context
@@ -223,6 +231,9 @@ func (s *session) call(ctx context.Context, method string, params any, output an
 		return errors.New("ACP process exited")
 	case result := <-reply:
 		if result.Error != nil {
+			if result.Error.Code == authenticationRequiredCode {
+				return fmt.Errorf("%s: %w", method, ErrAuthenticationRequired)
+			}
 			return fmt.Errorf("%s: %s", method, result.Error.Message)
 		}
 		if output != nil {

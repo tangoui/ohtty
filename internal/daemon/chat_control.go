@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/acp"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
@@ -156,7 +157,11 @@ func (d *Daemon) openChat(sessionID, cwd string, key model.ConversationKey, comm
 	}
 	config := chatHostConfig{ConversationID: id, Instance: instance, Generation: 1, Token: rand.Text(), Start: command, Key: key}
 	snapshot, err := launchChatHost(d.profile, config)
-	if err != nil {
+	if errors.Is(err, acp.ErrAuthenticationRequired) {
+		if err := d.recordChatAuthenticationRequired(conversation); err != nil {
+			return fail(err)
+		}
+	} else if err != nil {
 		_, _ = d.chatJournal.Append(id, []agent.ChatEvent{{ID: rand.Text(), Kind: "error", Text: err.Error()}})
 	} else {
 		d.syncChatIdentity(conversation, snapshot)

@@ -32,6 +32,8 @@ func TerminalLaunch(instance Instance, options LaunchOptions) (LaunchSpec, error
 		spec.Env = append(spec.Env, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
 	case "opencode2":
 		spec.Args = append(spec.Args, "--standalone")
+	case "goose":
+		spec.Args = append(spec.Args, "session")
 	case "kiro":
 		spec.Args = append(spec.Args, "chat", "--tui")
 	case "rovo":

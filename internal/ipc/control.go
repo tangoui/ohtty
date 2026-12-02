@@ -117,6 +117,7 @@ type Result struct {
 	ChatHost           *ChatHostSnapshot      `json:",omitempty"`
 	ToolQueued         bool                   `json:",omitempty"`
 	ChatHandoffProblem string                 `json:",omitempty"`
+	ChatAuthRequired   bool                   `json:",omitempty"`
 	ChatCandidates     []ChatCandidate        `json:",omitempty"`
 }
 

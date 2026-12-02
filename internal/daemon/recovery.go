@@ -181,7 +181,7 @@ func (d *Daemon) recoverPane(s *model.Session, previous model.Pane) (model.Pane,
 	}
 	if previous.ConversationID != "" {
 		if d.state.Settings.RestoreCommands != "ask" {
-			if pane, terminal, err := d.startConversationPane(*s, previous, true); err == nil {
+			if pane, terminal, err := d.startConversationPane(d.state, *s, previous, true); err == nil {
 				return pane, terminal
 			}
 		}
@@ -197,6 +197,13 @@ func (d *Daemon) recoverPane(s *model.Session, previous model.Pane) (model.Pane,
 		}
 	}
 	command, pending := restoreCommand(previous, status.Command, d.state.Settings)
+	if (previous.Agent == model.Codex || previous.Command.AgentKind() == model.Codex) && previous.AgentID != "" {
+		key, err := terminalConversationIdentity(previous)
+		if err != nil || requireCodexRollout(key) != nil {
+			previous.Status, previous.InterruptedAt = model.Interrupted, time.Now()
+			return previous, nil
+		}
+	}
 	pane, term, err := d.startPane(s.ID, dir, command, previous.ID, previous.AgentID, s.Name, true, pending)
 	if err != nil && (command.Kind == model.AgentTool || command.Kind == model.Claude || command.Kind == model.Codex) {
 		pane, term, err = d.startPane(s.ID, dir, model.Command{Kind: model.Shell}, previous.ID, "", s.Name, true, "")

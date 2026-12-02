@@ -44,6 +44,7 @@ type chatView struct {
 	handoffCandidates                      []ipc.ChatCandidate
 	handoffCandidatesOpen                  bool
 	handoffProblem                         string
+	handoffAuthRequired                    bool
 	retryTerminal                          bool
 }
 

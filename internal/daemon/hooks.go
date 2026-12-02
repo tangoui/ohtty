@@ -37,7 +37,13 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		!(report.Identity && report.Startup == "clear" && pane.ConversationID == "") {
 		return nil
 	}
-	if agentcatalog.ValidSessionID(provider, report.AgentID) {
+	bindIdentity := agentcatalog.ValidSessionID(provider, report.AgentID)
+	if bindIdentity && provider == "codex" && pane.AgentID != report.AgentID {
+		profile, err := chatIdentity(provider)
+		bindIdentity = err == nil && (pane.AgentProfile == "" || pane.AgentProfile == profile) &&
+			requireCodexRollout(model.ConversationKey{AgentID: provider, ProfileID: profile, NativeID: report.AgentID}) == nil
+	}
+	if bindIdentity {
 		pane.Agent, pane.AgentID = report.Agent, report.AgentID
 		if conversation, found := next.Conversations[pane.ConversationID]; found && conversation.Owner.Instance == paneID && conversation.Key.NativeID == "" {
 			conversation.Key.NativeID = report.AgentID

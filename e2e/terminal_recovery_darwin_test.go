@@ -25,6 +25,7 @@ import (
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/terminal/vt"
 	"github.com/tangoui/tango/ui/theme"
+	"golang.org/x/sys/unix"
 )
 
 func TestE2EPTYHostRecovery(t *testing.T) {
@@ -41,7 +42,11 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(root, "ohtty")
-	if packaged := os.Getenv("OHTTY_RECOVERY_BINARY"); packaged != "" {
+	installed, staged := stageRecoveryUpgrade(t, root)
+	if installed != "" {
+		t.Setenv("HOME", t.TempDir())
+		binary = filepath.Join(installed, "Contents", "Helpers", "ohtty.app", "Contents", "MacOS", "ohtty")
+	} else if packaged := os.Getenv("OHTTY_RECOVERY_BINARY"); packaged != "" {
 		binary = packaged
 	} else if out, err := exec.Command("go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v\n%s", err, out)
@@ -57,7 +62,12 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	start := func() (*exec.Cmd, *client.Client, <-chan struct{}) {
 		t.Helper()
 		cmd := exec.Command(activeBinary, "daemon", "--data-dir", root)
-		cmd.Env = append(os.Environ(), "PATH="+path)
+		if installed != "" {
+			main := filepath.Join(installed, "Contents", "MacOS", "ohtty")
+			cmd = exec.Command(main, "exec-clean", activeBinary, "daemon", "--data-dir", root)
+		}
+		cmd.Env = append(os.Environ(), "PATH="+path, "HOME="+root,
+			"CODEX_HOME="+filepath.Join(root, "codex-home"), "CLAUDE_CONFIG_DIR="+filepath.Join(root, "claude-home"))
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -183,18 +193,29 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	}
 	<-remote.Done()
 	<-exited
-	_, remote, exited = start()
+	oldDaemon, remote, exited := start()
 	_ = call(remote, ipc.Control{Op: "list"})
 	reattached := host(created.PaneID)
 	if reattached.Instance != old.Instance || reattached.PID != old.PID || reattached.HostPID != old.HostPID {
 		t.Fatalf("daemon crash replaced the process: before %d/%d after %d/%d", old.PID, old.HostPID, reattached.PID, reattached.HostPID)
+	}
+	if installed != "" {
+		if err := unix.RenameatxNp(unix.AT_FDCWD, installed, unix.AT_FDCWD, staged, unix.RENAME_SWAP); err != nil {
+			t.Fatalf("swap installed bundle: %v", err)
+		}
+		if err := oldDaemon.Process.Signal(syscall.Signal(0)); err != nil {
+			t.Fatalf("old daemon exited during the bundle swap: %v", err)
+		}
+		if err := remote.Call(t.Context(), ipc.Control{Op: "list"}, nil); err != nil {
+			t.Fatalf("old daemon lost IPC during the bundle swap: %v", err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	var replacement *client.Client
 	if err := client.RestartDaemon(ctx, profile, remote, func() error {
 		<-exited
-		if upgrade := os.Getenv("OHTTY_RECOVERY_UPGRADE"); upgrade != "" {
+		if upgrade := os.Getenv("OHTTY_RECOVERY_UPGRADE"); installed == "" && upgrade != "" {
 			activeBinary = upgrade
 		}
 		_, replacement, _ = start()
@@ -206,11 +227,47 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	if got := host(created.PaneID); got.PID != old.PID || got.HostPID != old.HostPID || got.Instance != old.Instance {
 		t.Fatalf("graceful daemon restart changed PTY identity from %d/%d to %d/%d", old.PID, old.HostPID, got.PID, got.HostPID)
 	}
+	if installed != "" {
+		t.Logf("same-path upgrade retained pty-host PID %d and shell PID %d", old.HostPID, old.PID)
+	}
 	term, err = remote.Attach(t.Context(), created.PaneID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	requirePTYText(t, term, "OHTTY_LIVE")
+	if installed != "" {
+		fixture := filepath.Join(root, "signals.py")
+		if err := os.WriteFile(fixture, []byte(ptySignalFixture), 0600); err != nil {
+			t.Fatal(err)
+		}
+		signals := call(remote, ipc.Control{Op: "create", Dir: root, Name: "Signal fixture", Command: model.Command{
+			Kind: model.Custom, Text: "exec /usr/bin/python3 signals.py",
+		}})
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = remote.Call(ctx, ipc.Control{Op: "closeSession", SessionID: signals.SessionID}, nil)
+		})
+		stream, err := remote.Attach(t.Context(), signals.PaneID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		requirePTYText(t, stream, "SIGNAL_FIXTURE_READY")
+		if err := stream.Focus(); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Resize(ipc.Grid{Cols: 97, Rows: 31}); err != nil {
+			t.Fatal(err)
+		}
+		requireLivePTYMarker(t, stream, "SIZE_97x31")
+		if _, err := stream.Write([]byte("\x03")); err != nil {
+			t.Fatal(err)
+		}
+		requireLivePTYMarker(t, stream, "INTERRUPT_RECEIVED")
+		t.Log("new pty-host passed SIGWINCH and Ctrl+C to the terminal child")
+		call(remote, ipc.Control{Op: "closeSession", SessionID: signals.SessionID})
+	}
 	if err := syscall.Kill(old.HostPID, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +324,9 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 		state := call(remote, ipc.Control{Op: "list"}).State
 		if assigned := state.Session(session.SessionID).Pane(session.PaneID).AgentID; assigned != "" {
 			agentID = assigned
+		}
+		if agent.kind == model.Codex {
+			writeCodexFixtureRollout(t, filepath.Join(root, "codex-home"), root, "Fixture recovery", agentID, time.Now())
 		}
 		call(remote, ipc.Control{Op: "notifyEvent", SessionID: session.SessionID, PaneID: session.PaneID,
 			Hook: ipc.HookReport{Agent: agent.kind, AgentID: agentID, Instance: initial.Instance, Reason: model.Done}})
@@ -375,6 +435,67 @@ func reportPTYUsage(t *testing.T, pids []int) {
 	slices.Sort(rss)
 	t.Logf("pty-host count=%d idle median RSS=%.2f MiB (%.2f MiB/host) CPU=%.1f%% peak CPU=%.1f%%",
 		len(pids), float64(rss[1])/1024, float64(rss[1])/1024/float64(len(pids)), cpu[1], cpu[2])
+}
+
+const ptySignalFixture = `
+import os
+import signal
+import sys
+
+def resized(*_):
+    size = os.get_terminal_size()
+    print(f"SIZE_{size.columns}x{size.lines}", flush=True)
+
+def interrupted(*_):
+    print("INTERRUPT_RECEIVED", flush=True)
+    sys.exit(0)
+
+signal.signal(signal.SIGWINCH, resized)
+signal.signal(signal.SIGINT, interrupted)
+print("SIGNAL_FIXTURE_READY", flush=True)
+while True:
+    signal.pause()
+`
+
+func requireLivePTYMarker(t *testing.T, stream *client.Stream, marker string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var output strings.Builder
+	for {
+		frame, err := stream.Next(ctx)
+		if err != nil || frame.Kind == ipc.StreamEnd {
+			t.Fatalf("terminal ended before %q: %v\n%s", marker, err, &output)
+		}
+		if frame.Kind == ipc.Output {
+			output.Write(frame.Payload)
+			if strings.Contains(output.String(), marker) {
+				return
+			}
+		}
+	}
+}
+
+func stageRecoveryUpgrade(t *testing.T, root string) (installed, staged string) {
+	t.Helper()
+	previous := os.Getenv("OHTTY_RECOVERY_PREVIOUS_APP")
+	next := os.Getenv("OHTTY_RECOVERY_NEXT_APP")
+	if previous == "" && next == "" {
+		return "", ""
+	}
+	if previous == "" || next == "" {
+		t.Fatal("set both OHTTY_RECOVERY_PREVIOUS_APP and OHTTY_RECOVERY_NEXT_APP")
+	}
+	installed = filepath.Join(root, "Applications", "ohtty.app")
+	staged = filepath.Join(root, "Staged", "ohtty.app")
+	for _, app := range []struct{ source, destination string }{
+		{previous, installed}, {next, staged},
+	} {
+		if out, err := exec.Command("/usr/bin/ditto", app.source, app.destination).CombinedOutput(); err != nil {
+			t.Fatalf("stage %s: %v: %s", app.source, err, out)
+		}
+	}
+	return installed, staged
 }
 
 func requirePTYText(t *testing.T, stream *client.Stream, wanted ...string) string {

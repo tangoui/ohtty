@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/platform/permissions"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/geom"
 )
 
 func TestPermissionRows(t *testing.T) {
@@ -51,6 +54,92 @@ func TestPermissionStatusLabels(t *testing.T) {
 	} {
 		if label, tone := permissionStatusLabel(permissionRow{panel: tt.panel, status: tt.status}); label != tt.label || tone != tt.tone {
 			t.Errorf("%s %q got %q/%q, want %q/%q", tt.panel, tt.status, label, tone, tt.label, tt.tone)
+		}
+	}
+}
+
+func TestPermissionSettingsExpandedRowsKeepHeaderColumns(t *testing.T) {
+	snapshot := permissions.Snapshot{
+		Notification: permissions.Undetermined,
+		Automation:   []permissions.AutomationTarget{{Name: "Terminal"}},
+	}
+	w := Window{settingsSection: permissionsSection, permissions: permissionsView{status: &snapshot}}
+	rows := permissionRows(snapshot, permissions.HasLocalNetworkPanel())
+	d := ui.NewDriver(w.settingsWorkspace, ui.DriverOptions{Width: 900, Height: 1000, Accessibility: true})
+	d.Settle()
+
+	button := func(name string) geom.Rect {
+		t.Helper()
+		node, ok := d.A11yFind(a11y.RoleButton, name)
+		if !ok {
+			t.Fatalf("missing button %q", name)
+		}
+		return geom.Rect(node.Bounds)
+	}
+	textBounds := func(label string) geom.Rect {
+		t.Helper()
+		rect, ok := d.FindText(label)
+		if !ok {
+			t.Fatalf("missing text %q", label)
+		}
+		return rect
+	}
+	toggle := func(row permissionRow) string { return row.name + " · 详细步骤" }
+	headerControls := []string{"请求通知权限", "前往通用"}
+	for _, row := range rows {
+		headerControls = append(headerControls, toggle(row))
+		switch row.panel {
+		case permissions.FullDisk, permissions.Automation, permissions.LocalNetwork:
+			headerControls = append(headerControls, row.name+" · 打开系统设置")
+		}
+	}
+	initial := make(map[string]geom.Rect)
+	for _, name := range headerControls {
+		initial[name] = button(name)
+	}
+	checkColumns := func() {
+		t.Helper()
+		for _, name := range headerControls {
+			if got := button(name).X; got != initial[name].X {
+				t.Errorf("%q x = %v, collapsed x = %v", name, got, initial[name].X)
+			}
+		}
+	}
+	for i, row := range rows {
+		d.Click(button(toggle(row)).Center())
+		checkColumns()
+		detail := textBounds(row.steps)
+		if title := textBounds(row.name); detail.X != title.X {
+			t.Errorf("%q detail x = %v, title x = %v", row.name, detail.X, title.X)
+		}
+		if gap := detail.Y - textBounds(row.use).Bottom(); gap < 8 || gap > 12 {
+			t.Errorf("%q space above details = %v, want 8–12", row.name, gap)
+		}
+		if i+1 < len(rows) {
+			next := rows[i+1]
+			bottom := detail.Bottom()
+			switch row.panel {
+			case permissions.Notifications, permissions.LoginItems:
+				bottom = button(row.name + " · 打开系统设置").Bottom()
+			case permissions.FullDisk:
+				bottom = button("重启后台服务").Bottom()
+			}
+			if gap := textBounds(next.name).Y - bottom; gap < 20 {
+				t.Errorf("%q details end %v points before %q, want room for both rows' padding", row.name, gap, next.name)
+			}
+		}
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := rows[i]
+		d.Click(button(toggle(row)).Center())
+		checkColumns()
+		if _, ok := d.FindText(row.steps); ok {
+			t.Errorf("%q details still present after collapse", row.name)
+		}
+	}
+	for _, name := range headerControls {
+		if got := button(name); got != initial[name] {
+			t.Errorf("%q bounds after collapse = %v, initially %v", name, got, initial[name])
 		}
 	}
 }

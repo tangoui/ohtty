@@ -89,6 +89,10 @@ func isolatedAgentFixture(t *testing.T, root, binary, server string, provider ag
 		"OPENAI_API_KEY=fixture", "OPENAI_MODEL=fixture-model", "OPENAI_BASE_URL=" + server + "/v1",
 		"OPENCODE_CONFIG_CONTENT=" + opencode,
 	}
+	if provider == "goose" {
+		service.Env = append(service.Env, "GOOSE_PROVIDER=openai", "GOOSE_MODEL=gpt-4o",
+			"OPENAI_HOST="+server, "GOOSE_TELEMETRY_ENABLED=false")
+	}
 	service.Stderr = os.Stderr
 	if err := service.Start(); err != nil {
 		t.Fatal(err)

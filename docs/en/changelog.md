@@ -1,0 +1,24 @@
+# Changelog
+
+Development milestones drawn from Git history. Downloadable versions are listed on [GitHub Releases](https://github.com/tangoui/ohtty/releases).
+
+## 2026-12-02
+
+- Unified terminal and chat entry points in session tabs and added in-place agent handoff within a split.
+- Added provider-supported models, reasoning effort, speed, and permissions to the chat composer, plus native conversation forking.
+- Added official agent icons to the picker, with SSH hosts and remote actions available there.
+- Refined the host drawer, sidebar, and split dividers and made dialogs adapt to window size.
+- Added retries in the original tool tab and routed notification clicks to the corresponding terminal or chat.
+- Added a macOS Permissions page with background helper status and links to the corresponding system settings.
+
+## 2026-12-01
+
+- Renamed the app to ohtty, added live-session migration, and added terminal color-scheme imports.
+- Kept PTY hosts live across daemon restarts and added saved-history replay and workspace recovery after OS restarts.
+- Added Git diffs, file previews, SSH profiles, remote files, and port forwarding.
+
+## 2026-11-30
+
+- Introduced local terminals, splits, a session sidebar, and agent alerts.
+
+[Full Git history](https://github.com/tangoui/ohtty/commits/main/)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/acp"
 	"github.com/tangoui/ohtty/internal/agenthook"
 	"github.com/tangoui/ohtty/internal/daemon"
 	"github.com/tangoui/ohtty/internal/envscrub"
@@ -223,6 +225,9 @@ func Main() {
 			return
 		case "chat-host":
 			if err := daemon.RunChatHost(os.Args[2:], os.Stdin); err != nil {
+				if errors.Is(err, acp.ErrAuthenticationRequired) {
+					os.Exit(daemon.ChatHostAuthRequiredExit)
+				}
 				log.Print(err)
 				os.Exit(1)
 			}

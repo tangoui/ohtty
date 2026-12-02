@@ -6,6 +6,7 @@
   "icon": "icon.png",
   "permissions": [],
   "macos": {
+    "sharedExecutablePackage": "./internal/bundleentry",
     "helperApps": [{ "name": "ohtty", "id": "com.ohtty.desktop.daemon", "displayName": "ohtty" }]
   }
 }

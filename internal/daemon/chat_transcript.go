@@ -33,6 +33,10 @@ func openConversationTranscript(conversation model.Conversation) (*os.File, erro
 	if key.AgentID == "claude" {
 		return claude.OpenHistory(root, conversation.CWD, key.NativeID)
 	}
+	return openCodexRollout(root, key.NativeID)
+}
+
+func openCodexRollout(root, id string) (*os.File, error) {
 	var found string
 	for _, folder := range []string{"sessions", "archived_sessions"} {
 		err := filepath.WalkDir(filepath.Join(root, folder), func(path string, entry fs.DirEntry, err error) error {
@@ -40,7 +44,7 @@ func openConversationTranscript(conversation model.Conversation) (*os.File, erro
 				return err
 			}
 			if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "rollout-") &&
-				strings.HasSuffix(entry.Name(), "-"+key.NativeID+".jsonl") {
+				strings.HasSuffix(entry.Name(), "-"+id+".jsonl") {
 				found = path
 				return fs.SkipAll
 			}

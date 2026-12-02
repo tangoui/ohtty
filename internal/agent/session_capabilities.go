@@ -27,6 +27,8 @@ func SessionSupportFor(id ID) SessionCapabilities {
 		return SessionCapabilities{Resume: Supported, Fork: Supported, Attention: Supported, Chat: true}
 	case "copilot", "kimi":
 		return SessionCapabilities{Resume: Supported, Fork: Unverified, Attention: Supported, Chat: true}
+	case "goose":
+		return SessionCapabilities{Resume: Supported, Fork: Unverified, Attention: Unverified, Chat: true}
 	case "aider":
 		return SessionCapabilities{Resume: Unsupported, Fork: Unsupported, Attention: Unsupported}
 	default:
@@ -38,7 +40,7 @@ func SessionSupportFor(id ID) SessionCapabilities {
 // and request a graceful exit while the terminal CLI is still running.
 func TerminalChatTakeover(id ID) bool {
 	switch SessionProvider(id) {
-	case "claude", "codex", "opencode", "qwen-code", "kimi", "copilot":
+	case "claude", "codex", "opencode", "qwen-code", "kimi", "copilot", "goose":
 		return true
 	default:
 		return false
@@ -53,12 +55,16 @@ func SessionProvider(id ID) ID {
 }
 
 var openCodeSession = regexp.MustCompile(`^ses_[0-9A-Za-z]{10,64}$`)
+var gooseSession = regexp.MustCompile(`^[0-9]{8}_[0-9]{1,12}$`)
 
 var uuidSession = regexp.MustCompile(`^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$`)
 
 func ValidSessionID(provider ID, id string) bool {
 	if provider == "opencode" {
 		return openCodeSession.MatchString(id)
+	}
+	if provider == "goose" {
+		return gooseSession.MatchString(id)
 	}
 	return SessionSupportFor(provider).Resume == Supported && uuidSession.MatchString(id)
 }
@@ -78,6 +84,8 @@ func SessionResumeArgs(provider ID, id string) []string {
 		return []string{"--resume=" + id}
 	case "kimi":
 		return []string{"--session", id}
+	case "goose":
+		return []string{"--resume", "--session-id", id, "--history"}
 	default:
 		return nil
 	}
@@ -94,6 +102,10 @@ func TerminalSessionID(provider ID, command string) string {
 			}
 		case "opencode":
 			if flag != "--session" && flag != "-s" {
+				continue
+			}
+		case "goose":
+			if flag != "--session-id" {
 				continue
 			}
 		case "claude", "qwen-code", "copilot", "kimi":
@@ -121,7 +133,7 @@ func SessionRoot(provider ID) (string, error) {
 		variable, fallback = "CLAUDE_CONFIG_DIR", ".claude"
 	case "codex":
 		variable, fallback = "CODEX_HOME", ".codex"
-	case "opencode":
+	case "opencode", "goose":
 		variable, fallback = "XDG_DATA_HOME", ".local/share"
 	case "qwen-code":
 		variable, fallback = "QWEN_HOME", ".qwen"
@@ -136,6 +148,9 @@ func SessionRoot(provider ID) (string, error) {
 		return "", errors.New("unknown agent session storage")
 	}
 	root := os.Getenv(variable)
+	if provider == "goose" && filepath.IsAbs(os.Getenv("GOOSE_PATH_ROOT")) {
+		root = filepath.Join(os.Getenv("GOOSE_PATH_ROOT"), "data")
+	}
 	if root == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -145,6 +160,8 @@ func SessionRoot(provider ID) (string, error) {
 	}
 	if provider == "opencode" {
 		root = filepath.Join(root, "opencode")
+	} else if provider == "goose" && !filepath.IsAbs(os.Getenv("GOOSE_PATH_ROOT")) {
+		root = filepath.Join(root, "goose")
 	}
 	path, err := filepath.Abs(root)
 	if err != nil {

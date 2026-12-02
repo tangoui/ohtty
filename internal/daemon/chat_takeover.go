@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/acp"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
 )
@@ -70,7 +71,7 @@ func (t *terminal) takeoverPromptLocked(provider model.CommandKind, command stri
 	_, rows := screen.Size()
 	// The normal composer has a visible caret immediately after the
 	// prompt (or after the exact slash command that we just entered).
-	if !visible || y < 0 || y >= rows {
+	if !visible && provider != "qwen-code" {
 		return false
 	}
 	lines := make([]string, rows)
@@ -82,6 +83,12 @@ func (t *terminal) takeoverPromptLocked(provider model.CommandKind, command stri
 	if strings.Contains(lower, "esc to interrupt") || strings.Contains(lower, "esc to cancel") ||
 		strings.Contains(lower, "esc to go back") || strings.Contains(lower, "esc interrupt") ||
 		approvalScreen(visibleText, nil) || claudeScreenReason(visibleText) != "" {
+		return false
+	}
+	if provider == "qwen-code" && !visible {
+		return qwenOpenTUIComposer(lines, command)
+	}
+	if y < 0 || y >= rows {
 		return false
 	}
 	cells := screen.Line(y).Cells
@@ -121,6 +128,9 @@ func (t *terminal) takeoverPromptLocked(provider model.CommandKind, command stri
 	case "copilot":
 		return borderedTakeoverLine(lines, y) && strings.Contains(lower, "/ commands") &&
 			strings.Contains(lower, "? help") && slashComposer(before, after, "❯", command, "")
+	case "goose":
+		return y > 0 && len(strings.TrimSpace(strings.Join(lines[y+1:], ""))) == 0 &&
+			strings.HasPrefix(lines[y-1], "╌╌╌╌") && slashComposer(before, after, ">", command, "Enter to send · Ctrl+J newline")
 	case model.Claude:
 		return slashComposer(before, after, "❯", command, "")
 	case model.Codex:
@@ -143,6 +153,68 @@ func takeoverText(cells []vt.Cell) string {
 	return text.String()
 }
 
+func (t *terminal) authenticationScreenLocked(provider agent.ID) bool {
+	if t.stopped || t.retired || t.emulator == nil {
+		return false
+	}
+	screen := t.emulator.Screen()
+	_, rows := screen.Size()
+	lines := make([]string, rows)
+	for i := range lines {
+		lines[i] = strings.Trim(takeoverText(screen.Line(i).Cells), " │┃║")
+	}
+	text := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+	all := func(markers ...string) bool {
+		for _, marker := range markers {
+			if !strings.Contains(text, marker) {
+				return false
+			}
+		}
+		return true
+	}
+	switch provider {
+	case "qwen-code":
+		for _, line := range lines {
+			switch line {
+			case "Connect a Provider":
+				return all("Qwen Account with Subscription") || all("Terms of Services and Privacy Notice")
+			case "连接服务商":
+				return all("Qwen 会员账号") || all("服务条款和隐私声明")
+			case "連接服務商":
+				return all("使用 Qwen 訂閱帳號") || all("服務條款和隱私聲明")
+			case "Waiting for sign-in…", "正在等待登录…", "正在等待登入…":
+				return all("chat.qwen.ai") || all("Esc to cancel") || all("按 Esc 取消")
+			case "Qwen OAuth Authentication", "Qwen OAuth 认证", "Qwen OAuth 認證":
+				return all("Waiting for authorization") || all("等待授权中") || all("等待授權中")
+			}
+		}
+	case "claude":
+		return all("Select login method:", "Claude account with subscription", "Anthropic Console account")
+	case "codex":
+		return all("Sign in with ChatGPT", "Sign in with Device Code")
+	case "kimi":
+		return all("Welcome to Kimi Code CLI!", "Model: not set, send /login to login")
+	case "opencode":
+		return all("Connect a provider", "No provider selected")
+	case "goose":
+		return all("No provider configured. Run 'goose configure' first.")
+	}
+	return false
+}
+
+func (d *Daemon) terminalAuthenticationScreen(sessionID string, pane model.Pane, key model.ConversationKey) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	term := d.terminals[pane.ID]
+	current := d.state.Session(sessionID).Pane(pane.ID)
+	if term == nil || term.ssh || !sameHandoffSource(current, pane, key) || terminalWriterReleased(*current) {
+		return false
+	}
+	term.mu.Lock()
+	defer term.mu.Unlock()
+	return term.authenticationScreenLocked(key.AgentID)
+}
+
 func slashComposer(before, after, prompt, command, placeholder string) bool {
 	value, hasPrompt := strings.CutPrefix(before, prompt)
 	return hasPrompt && strings.TrimSpace(value) == command &&
@@ -155,6 +227,27 @@ func takeoverDivider(text string) bool {
 
 func borderedTakeoverLine(lines []string, y int) bool {
 	return y > 0 && y+1 < len(lines) && takeoverDivider(lines[y-1]) && takeoverDivider(lines[y+1])
+}
+
+// OpenTUI draws its own caret. Use the bordered editor above Qwen's
+// directory/model footer to identify the focused prompt.
+func qwenOpenTUIComposer(lines []string, command string) bool {
+	for index := len(lines) - 1; index >= 3; index-- {
+		if !strings.HasPrefix(lines[index], "➜ ") || !strings.Contains(lines[index], " · ") {
+			continue
+		}
+		y := index - 2
+		value, ok := strings.CutPrefix(lines[y], ">")
+		if !ok || !borderedTakeoverLine(lines, y) {
+			return false
+		}
+		value = strings.TrimSpace(value)
+		if command != "" {
+			return value == command
+		}
+		return value == "Type your message or @path/to/file"
+	}
+	return false
 }
 
 func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, conversation model.Conversation) error {
@@ -181,6 +274,11 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 		return errors.New("源终端进程已变化，请重试")
 	}
 	term.mu.Lock()
+	if term.authenticationScreenLocked(conversation.Key.AgentID) {
+		term.mu.Unlock()
+		d.mu.Unlock()
+		return acp.ErrAuthenticationRequired
+	}
 	attention := d.state.Attention.Latest[pane.ID]
 	if term.takeover || !term.takeoverPromptLocked(provider, "") || len(term.inputQueue) != 0 ||
 		attention.Reason == model.Approval || attention.Reason == model.Answer || attention.Reason == model.Inferred {

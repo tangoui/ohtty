@@ -183,3 +183,47 @@ func (d *Daemon) openCodeTerminalCandidates(cwd string) []terminalChatCandidate 
 	slices.SortStableFunc(result, func(a, b terminalChatCandidate) int { return b.Updated.Compare(a.Updated) })
 	return result
 }
+
+func (d *Daemon) gooseTerminalCandidates(cwd string) []terminalChatCandidate {
+	request, err := d.chatCommand("goose", cwd, "", true)
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, request.Instance.Path, "session", "list", "--format", "json", "--working_dir", request.Directory, "--limit", "50")
+	cmd.Dir = request.Directory
+	cmd.Env = envscrub.Environ()
+	data, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	return decodeGooseTerminalCandidates(data, request.Directory)
+}
+
+func decodeGooseTerminalCandidates(data []byte, cwd string) []terminalChatCandidate {
+	var rows []struct {
+		ID, Name  string
+		Directory string    `json:"working_dir"`
+		Type      string    `json:"session_type"`
+		Created   time.Time `json:"created_at"`
+		Updated   time.Time `json:"updated_at"`
+	}
+	if json.Unmarshal(data, &rows) != nil {
+		return nil
+	}
+	var result []terminalChatCandidate
+	for _, row := range rows {
+		if row.Type != "user" || !agent.ValidSessionID("goose", row.ID) || !sameSessionDirectory(row.Directory, cwd) {
+			continue
+		}
+		title := model.ChatTitle(row.Name)
+		if title == "" {
+			title = "Goose · " + row.ID
+		}
+		result = append(result, terminalChatCandidate{ChatCandidate: ipc.ChatCandidate{
+			ID: row.ID, Title: title, Updated: row.Updated,
+		}, started: row.Created})
+	}
+	return result
+}

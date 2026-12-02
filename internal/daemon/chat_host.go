@@ -62,7 +62,7 @@ func chatAdapter(id agent.ID) agent.Adapter {
 		return claude.Adapter{}
 	case "codex":
 		return codex.Adapter{}
-	case "opencode", "qwen-code", "kimi", "copilot":
+	case "opencode", "qwen-code", "kimi", "copilot", "goose":
 		return acp.Adapter{}
 	default:
 		return nil
@@ -360,6 +360,8 @@ func callChatHost(ctx context.Context, profile ipc.Profile, id, instance string,
 	return result, err
 }
 
+const ChatHostAuthRequiredExit = 3
+
 func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSnapshot, error) {
 	executable, err := os.Executable()
 	if err != nil {
@@ -378,8 +380,8 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 	if err := command.Start(); err != nil {
 		return ipc.ChatHostSnapshot{}, err
 	}
-	stopped := make(chan struct{})
-	go func() { _ = command.Wait(); close(stopped) }()
+	stopped := make(chan error, 1)
+	go func() { stopped <- command.Wait() }()
 	timeout := 12 * time.Second
 	if acp.Supports(config.Start.Instance.AgentID) {
 		timeout = acp.HandshakeTimeout + 5*time.Second
@@ -394,7 +396,11 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 			return *value.ChatHost, nil
 		}
 		select {
-		case <-stopped:
+		case err := <-stopped:
+			var exited *exec.ExitError
+			if errors.As(err, &exited) && exited.ExitCode() == ChatHostAuthRequiredExit {
+				return ipc.ChatHostSnapshot{}, acp.ErrAuthenticationRequired
+			}
 			if detail := strings.TrimSpace(diagnostic.String()); detail != "" {
 				return ipc.ChatHostSnapshot{}, errors.New(detail)
 			}

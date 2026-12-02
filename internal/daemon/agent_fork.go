@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
-
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -25,6 +24,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 	}
 	var key model.ConversationKey
 	var parentID, cwd string
+	var pane *model.Pane
 	if request.Chat.ConversationID != "" {
 		conversation, found := next.Conversations[request.Chat.ConversationID]
 		tab := session.Tab(request.TabID)
@@ -33,8 +33,11 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 			return fail(errors.New("源对话状态已变化"))
 		}
 		key, parentID, cwd = conversation.Key, conversation.ID, conversation.CWD
+		if conversation.Owner.Surface == "terminal" {
+			pane = session.Pane(conversation.Owner.Instance)
+		}
 	} else {
-		pane := session.Pane(request.PaneID)
+		pane = session.Pane(request.PaneID)
 		source := session.TabForPane(request.PaneID)
 		if pane == nil || source == nil || source.Kind != model.TerminalTab ||
 			request.TabID != "" && source.ID != request.TabID {
@@ -53,7 +56,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 			cwd = session.Dir
 		}
 		parentID = pane.ConversationID
-		if native := key.NativeID; native == "" {
+		if key.NativeID == "" && key.AgentID != "codex" {
 			root, err := chatProviderRoot(key.AgentID)
 			if err == nil {
 				key.NativeID = terminalTranscriptID(*pane, terminalChatCandidates(root, key.AgentID, cwd))
@@ -64,18 +67,43 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 	if err != nil || profile != key.ProfileID {
 		return fail(errors.New("当前 CLI 登录目录与源对话不一致"))
 	}
+	if key.AgentID == "codex" {
+		if pane == nil {
+			if err := requireCodexRollout(key); err != nil {
+				return fail(err)
+			}
+		} else {
+			id, recent, err := d.resolveCodexTerminal(*pane, key, cwd, request.Chat.NativeID)
+			if err != nil {
+				return fail(err)
+			}
+			key.NativeID = id
+			changed, err := updateCodexTerminalIdentity(&next, pane, key)
+			if err != nil {
+				return fail(err)
+			}
+			if changed {
+				if err := d.save(next); err != nil {
+					return fail(err)
+				}
+				next = d.state.Clone()
+				session = next.Session(request.SessionID)
+			}
+			if id == "" {
+				return ipc.Result{State: new(next), ChatHandoffProblem: codexIdentityProblem, ChatCandidates: recent}
+			}
+		}
+	}
 	args := agent.SessionForkArgs(key.AgentID, key.NativeID)
 	if len(args) == 0 && (key.AgentID != "opencode" || !agent.ValidSessionID(key.AgentID, key.NativeID)) {
 		return fail(errors.New("未找到可分叉的厂商会话 ID"))
 	}
-	if key.AgentID == "claude" || key.AgentID == "codex" {
+	if key.AgentID == "claude" {
 		file, err := openConversationTranscript(model.Conversation{Key: key, CWD: cwd})
-		if err != nil && key.AgentID == "claude" {
+		if err != nil {
 			return fail(errors.New("源对话暂无已保存的记录"))
 		}
-		if file != nil {
-			_ = file.Close()
-		}
+		_ = file.Close()
 	}
 	command := model.Command{Kind: model.AgentTool, AgentName: key.AgentID}
 	options, title, err := commandOptionsWithPath(cwd, command, next.Settings.AgentPaths[key.AgentID])
@@ -86,6 +114,14 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 	if key.AgentID == "opencode" || key.AgentID == "codex" {
 		childNative, err = d.forkStoredSession(key.AgentID, cwd, key.NativeID)
 		if err != nil {
+			if key.AgentID == "codex" {
+				err = codexOperationError(err)
+				if pane != nil && errors.Is(err, errCodexRolloutMissing) {
+					// The rollout may have disappeared after preflight.
+					_, recent, _ := d.resolveCodexTerminal(*pane, key, cwd, "")
+					return ipc.Result{State: new(next), ChatHandoffProblem: err.Error(), ChatCandidates: recent}
+				}
+			}
 			return fail(err)
 		}
 		options.Args = append(options.Args, agent.SessionResumeArgs(key.AgentID, childNative)...)
@@ -96,23 +132,23 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 		childNative = newClaudeSessionID()
 		options.Args = append(options.Args, "--session-id", childNative)
 	}
-	pane, term, err := d.startPreparedAgentPane(session.ID, command, "", childNative, session.Name,
+	child, term, err := d.startPreparedAgentPane(session.ID, command, "", childNative, session.Name,
 		false, "", options, title, request.TerminalPalette, false, true)
 	if err != nil {
 		return fail(err)
 	}
-	pane.ForkedFrom = key.NativeID
-	pane.ConversationID = rand.Text()
+	child.ForkedFrom = key.NativeID
+	child.ConversationID = rand.Text()
 	childKey := key
 	childKey.NativeID = childNative
 	if next.Conversations == nil {
 		next.Conversations = make(map[string]model.Conversation)
 	}
-	next.Conversations[pane.ConversationID] = model.Conversation{ID: pane.ConversationID, Key: childKey, CWD: cwd,
+	next.Conversations[child.ConversationID] = model.Conversation{ID: child.ConversationID, Key: childKey, CWD: cwd,
 		ParentID: parentID, Composer: next.InitialComposer(childKey, parentID),
-		Owner: model.ConversationOwner{Surface: "terminal", Instance: pane.ID, Generation: 1}}
+		Owner: model.ConversationOwner{Surface: "terminal", Instance: child.ID, Generation: 1}}
 	tab := model.Tab{ID: rand.Text(), Kind: model.TerminalTab, Name: title + " · 分叉",
-		Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
+		Root: &model.Node{PaneID: child.ID}, Panes: []model.Pane{child}}
 	session.Tabs = append(session.Tabs, tab)
 	session.SelectTab(tab.ID)
 	if err := d.save(next); err != nil {
@@ -120,7 +156,7 @@ func (d *Daemon) forkTerminal(request ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	d.trackTerminal(term)
-	return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}
+	return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: child.ID, State: new(d.state.Clone())}
 }
 
 func (d *Daemon) forkStoredSession(provider agent.ID, cwd, parent string) (string, error) {

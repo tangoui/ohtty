@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/acp"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -52,8 +53,9 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	conversation, exists := d.state.Conversations[request.Chat.ConversationID]
 	d.mu.Unlock()
 	confirmTrust := exists && agent.ChatNeedsTrust(conversation.Key.AgentID) && conversation.Key.NativeID == "" && !conversation.Trusted && request.Chat.Trusted
+	retryNew := conversation.ChatAuthRequired && conversation.Key.NativeID == "" && conversation.Trusted
 	if !exists || conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation ||
-		!confirmTrust && !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) && !(restartForBypass && conversation.Key.NativeID == "") {
+		!confirmTrust && !retryNew && !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) && !(restartForBypass && conversation.Key.NativeID == "") {
 		return fail(errors.New("对话缺少可验证的恢复身份"))
 	}
 	profileID, err := chatIdentity(conversation.Key.AgentID)
@@ -72,6 +74,11 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	defer cancel()
 	if exists, err := callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "snapshot"}); err == nil && exists.ChatHost != nil {
 		return exists
+	}
+	if conversation.Key.NativeID != "" {
+		if err := requireCodexRollout(conversation.Key); err != nil {
+			return fail(err)
+		}
 	}
 	if !waitChatUnlock(ctx, filepath.Join(endpoint.Root, endpoint.Socket+".lock")) ||
 		lock != "" && !waitChatUnlock(ctx, lock) || detachedChatProcess(endpoint, conversation.Owner.Instance) {
@@ -108,11 +115,20 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 	config := chatHostConfig{ConversationID: entry.ID, Instance: entry.Owner.Instance, Generation: entry.Owner.Generation,
 		Token: rand.Text(), Start: command, WriterLock: lock, Key: entry.Key}
 	snapshot, err := launchChatHost(d.profile, config)
+	if errors.Is(err, acp.ErrAuthenticationRequired) {
+		entry.Trusted = entry.Trusted || confirmTrust
+		if err := d.recordChatAuthenticationRequired(entry); err != nil {
+			return fail(err)
+		}
+		return ipc.Result{State: new(d.State())}
+	}
 	if err != nil && !errors.Is(err, os.ErrProcessDone) {
+		err = codexOperationError(err)
 		d.finishChatHandoff(entry, "target-failed", err.Error())
 		return fail(err)
 	}
 	d.setChatSharedServer(entry, snapshot.SharedServer)
+	d.syncChatIdentity(entry, snapshot)
 	d.finishChatHandoff(entry, "", "")
 	if confirmTrust {
 		d.mu.Lock()
@@ -124,7 +140,21 @@ func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool
 			_ = d.save(next)
 		}
 		d.mu.Unlock()
-		d.syncChatIdentity(entry, snapshot)
 	}
 	return ipc.Result{State: new(d.State()), ChatHost: &snapshot}
+}
+
+func (d *Daemon) recordChatAuthenticationRequired(conversation model.Conversation) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := d.state.Clone()
+	entry := next.Conversations[conversation.ID]
+	if entry.Owner != conversation.Owner || entry.PendingHandoff != conversation.PendingHandoff {
+		return errors.New("对话归属已变化")
+	}
+	entry.Trusted = conversation.Trusted
+	entry.ChatAuthRequired = true
+	entry.PendingHandoff = model.Handoff{}
+	next.Conversations[entry.ID] = entry
+	return d.save(next)
 }

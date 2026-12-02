@@ -170,8 +170,13 @@ for line in sys.stdin:
 	if err = os.WriteFile(fixture, []byte("#!"+python+"\n"+data), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if provider == "codex" {
+		writeCodexFixtureRollout(t, filepath.Join(root, "codex-home"), root, "Fixture chat", mockChatThread, time.Now())
+	}
 	binary := filepath.Join(root, "ohtty")
-	if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
+	if packaged := os.Getenv("OHTTY_CHAT_BINARY"); packaged != "" {
+		binary = packaged
+	} else if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, output)
 	}
 	profile, err := ipc.NewProfile(root)

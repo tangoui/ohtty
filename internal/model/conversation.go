@@ -41,6 +41,7 @@ type Conversation struct {
 	AttentionCursor      uint64
 	Trusted              bool
 	CodexShared          bool `json:"codexShared,omitempty"`
+	ChatAuthRequired     bool `json:"chatAuthRequired,omitempty"`
 	ID                   string
 	Key                  ConversationKey
 	CWD                  string

@@ -23,11 +23,14 @@ func (d *Daemon) forkChat(request ipc.Control) ipc.Result {
 	key := conversation.Key
 	key.NativeID = ""
 	if conversation.Key.AgentID == "codex" && conversation.Owner.Surface == "chat" && conversation.Key.NativeID != "" && !request.Chat.ContextOnly {
+		if err := requireCodexRollout(conversation.Key); err != nil {
+			return fail(err)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 		defer cancel()
 		result, err := callChatHost(ctx, d.profile, conversation.ID, conversation.Owner.Instance, ipc.Control{Op: "fork", Chat: request.Chat})
 		if err != nil {
-			return fail(err)
+			return fail(codexOperationError(err))
 		}
 		if result.ChatHost == nil || !validAgentID(result.ChatHost.NativeID) || result.ChatHost.NativeID == conversation.Key.NativeID {
 			return fail(errors.New("厂商没有返回有效的派生会话"))

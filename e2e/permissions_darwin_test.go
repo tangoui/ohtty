@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -79,6 +80,39 @@ func TestE2EMacOSPermissions(t *testing.T) {
 				t.Fatalf("notification requests = %d", requests.Load())
 			}
 			capture("all-allowed")
+			rows := []struct{ name, detail string }{
+				{"通知", "系统设置 › 通知"},
+				{"完全磁盘访问", "输入以下路径"},
+				{"自动化 · Terminal", "调整 Terminal 的开关"},
+				{"自动化 · iTerm2", "调整 iTerm2 的开关"},
+				{"钥匙串", "选择「始终允许」"},
+				{"登录项和后台运行", "管理登录项"},
+			}
+			if permissions.HasLocalNetworkPanel() {
+				rows = append(rows, struct{ name, detail string }{"本地网络", "调整 ohtty 的权限"})
+			}
+			for _, row := range rows {
+				toggle := win.Find(a11y.RoleButton, row.name+" · 详细步骤")
+				detail := win.FindContains(a11y.RoleText, row.detail)
+				toggle.Click()
+				detail.Wait()
+				if row.name == "登录项和后台运行" {
+					capture("single-expanded")
+				}
+				toggle.Click()
+				detail.WaitGone()
+			}
+			for _, row := range rows {
+				win.Find(a11y.RoleButton, row.name+" · 详细步骤").Click()
+				win.FindContains(a11y.RoleText, row.detail).Wait()
+			}
+			win.Scroll(700, 400, 0, 400)
+			capture("all-expanded")
+			for _, row := range slices.Backward(rows) {
+				win.Find(a11y.RoleButton, row.name+" · 详细步骤").Click()
+				win.FindContains(a11y.RoleText, row.detail).WaitGone()
+			}
+			capture("collapsed")
 			win.Find(a11y.RoleButton, "前往通用").Click()
 			win.Find(a11y.RoleSwitch, "登录时启动").Wait()
 			win.Find(a11y.RoleButton, "设置 权限").Click()

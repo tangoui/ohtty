@@ -72,6 +72,7 @@ func (w *Window) page(c *ui.Context) {
 	w.renderAgentToolDialogs(c)
 	w.closeTabsDialog(c)
 	w.closePaneDialog(c)
+	w.codexIdentificationDialog(c)
 	w.daemonQuitDialog(c)
 	w.commandPalette(c)
 	w.groupDialogs(c)
@@ -362,7 +363,7 @@ func terminalPaneBorder(th *theme.Theme, focused bool) theme.Color {
 }
 
 func (w *Window) restart(id string) {
-	w.call(ipc.Control{Op: "restartPane", SessionID: w.view.session, PaneID: id}, func(r ipc.Result) {
+	w.callWithCodexIdentification(ipc.Control{Op: "restartPane", SessionID: w.view.session, PaneID: id}, func(r ipc.Result) {
 		w.removePane(r.PaneID)
 		w.syncPanes()
 		w.setPane(r.PaneID)

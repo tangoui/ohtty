@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/acp"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -56,7 +57,7 @@ func terminalConversationIdentity(pane model.Pane) (model.ConversationKey, error
 		kind = pane.Command.AgentKind()
 	}
 	id := agent.SessionProvider(agent.ID(kind))
-	if chatAdapter(id) == nil || pane.AgentID != "" && !agent.ValidSessionID(id, pane.AgentID) {
+	if chatAdapter(id) == nil || id != "codex" && pane.AgentID != "" && !agent.ValidSessionID(id, pane.AgentID) {
 		return model.ConversationKey{}, errors.New("没有可确认的厂商对话 ID")
 	}
 	profile, err := chatIdentity(id)
@@ -124,7 +125,7 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 		if targetConversation.Owner.Surface != "terminal" || targetConversation.Owner.Instance != pane.ID ||
 			targetKey.AgentID != key.AgentID || targetKey.ProfileID != key.ProfileID ||
 			request.Chat.Generation != 0 && request.Chat.Generation != targetConversation.Owner.Generation ||
-			targetKey.NativeID != "" && !agent.ValidSessionID(targetKey.AgentID, targetKey.NativeID) {
+			targetKey.AgentID != "codex" && targetKey.NativeID != "" && !agent.ValidSessionID(targetKey.AgentID, targetKey.NativeID) {
 			return fail(errors.New("源终端已不再持有此对话"))
 		}
 		if targetKey.NativeID != "" {
@@ -132,8 +133,39 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 		}
 		cwd = targetConversation.CWD
 	}
+	if request.Chat.Takeover && d.terminalAuthenticationScreen(request.SessionID, pane, key) {
+		result := d.showTerminalChat(request.SessionID, cwd, pane, key, false, targetConversation)
+		result.ChatAuthRequired = result.Error == ""
+		return result
+	}
 	var candidates []ipc.ChatCandidate
-	if key.NativeID == "" || request.Chat.NativeID != "" {
+	if key.AgentID == "codex" {
+		key.NativeID, candidates, err = d.resolveCodexTerminal(pane, key, cwd, request.Chat.NativeID)
+		if err != nil {
+			return fail(err)
+		}
+		if key.NativeID != pane.AgentID || targetConversation.ID != "" && targetConversation.Key != key {
+			d.mu.Lock()
+			next := d.state.Clone()
+			current := next.Session(request.SessionID).Pane(pane.ID)
+			if current == nil || *current != pane || targetID != "" && next.Conversations[targetID].Owner != targetConversation.Owner {
+				d.mu.Unlock()
+				return fail(errors.New("源终端状态已变化，请重试"))
+			}
+			changed, saveErr := updateCodexTerminalIdentity(&next, current, key)
+			if saveErr == nil && changed {
+				saveErr = d.save(next)
+			}
+			if saveErr == nil {
+				pane = *current
+				targetConversation = next.Conversations[targetID]
+			}
+			d.mu.Unlock()
+			if saveErr != nil {
+				return fail(saveErr)
+			}
+		}
+	} else if key.NativeID == "" || request.Chat.NativeID != "" {
 		root, err := chatProviderRoot(key.AgentID)
 		if err != nil {
 			return fail(err)
@@ -141,6 +173,8 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 		available := terminalChatCandidates(root, key.AgentID, cwd)
 		if key.AgentID == "opencode" && request.Chat.Trusted {
 			available = d.openCodeTerminalCandidates(cwd)
+		} else if key.AgentID == "goose" && request.Chat.Trusted {
+			available = d.gooseTerminalCandidates(cwd)
 		}
 		if request.Chat.NativeID != "" {
 			if !slices.ContainsFunc(available, func(candidate terminalChatCandidate) bool { return candidate.ID == request.Chat.NativeID }) {
@@ -161,6 +195,9 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if key.NativeID == "" || !terminalWriterReleased(pane) || needsTrust && request.Chat.DeferTrust {
 		result := d.showTerminalChat(request.SessionID, cwd, pane, key, true, targetConversation)
 		result.ChatCandidates = candidates
+		if key.AgentID == "codex" && key.NativeID == "" {
+			result.ChatHandoffProblem = codexIdentityProblem
+		}
 		return result
 	}
 	if agent.ChatNeedsTrust(key.AgentID) && !request.Chat.Trusted {
@@ -249,7 +286,7 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	config := chatHostConfig{ConversationID: existing.ID, Instance: existing.Owner.Instance, Generation: existing.Owner.Generation, Token: rand.Text(), Start: command, WriterLock: lock}
 	snapshot, err := launchChatHost(d.profile, config)
 	if err != nil {
-		return d.returnChatToSource(existing, target, pane.ID, err)
+		return d.returnChatToSource(existing, target, pane.ID, codexOperationError(err))
 	}
 	d.setChatSharedServer(existing, snapshot.SharedServer)
 	d.finishChatHandoff(existing, "", "")
@@ -276,6 +313,8 @@ func (d *Daemon) takeOverTerminalChat(request ipc.Control, pane model.Pane, cwd 
 	}
 	result.ChatCandidates = candidates
 	switch {
+	case key.AgentID == "codex" && key.NativeID == "":
+		result.ChatHandoffProblem = codexIdentityProblem
 	case needsTrust:
 		result.ChatHandoffProblem = "请信任工作目录以继续此对话"
 	case key.NativeID == "":
@@ -283,11 +322,15 @@ func (d *Daemon) takeOverTerminalChat(request ipc.Control, pane model.Pane, cwd 
 	case !terminalWriterReleased(pane):
 		pane = *result.State.Session(request.SessionID).Pane(request.PaneID)
 		if err := d.releaseTerminalAgent(request.SessionID, pane, conversation); err != nil {
-			result.ChatHandoffProblem = err.Error()
+			if errors.Is(err, acp.ErrAuthenticationRequired) {
+				result.ChatAuthRequired = true
+			} else {
+				result.ChatHandoffProblem = err.Error()
+			}
 			result.State = new(d.State())
 		}
 	}
-	if result.ChatHandoffProblem != "" {
+	if result.ChatAuthRequired || result.ChatHandoffProblem != "" {
 		return result
 	}
 	request.Chat.Takeover = false
@@ -327,6 +370,10 @@ func (d *Daemon) returnChatToSource(conversation model.Conversation, target ipc.
 	}
 	current.Owner = model.ConversationOwner{Surface: "terminal", Instance: paneID, Generation: current.Owner.Generation + 1}
 	message := problem.Error()
+	current.ChatAuthRequired = errors.Is(problem, acp.ErrAuthenticationRequired)
+	if current.ChatAuthRequired {
+		message = ""
+	}
 	if strings.Contains(message, "active writer") {
 		current.CodexShared = true
 		message = codexReopenProblem
@@ -484,6 +531,7 @@ func (d *Daemon) finishChatHandoff(conversation model.Conversation, stage, probl
 	}
 	if stage == "" {
 		entry.PendingHandoff = model.Handoff{}
+		entry.ChatAuthRequired = false
 	} else {
 		entry.PendingHandoff.Stage, entry.PendingHandoff.Problem = stage, problem
 	}
@@ -537,6 +585,10 @@ func (d *Daemon) chatToTerminal(request ipc.Control) ipc.Result {
 		d.mu.Unlock()
 		return fail(errors.New("当前 CLI 登录目录与原对话不一致"))
 	}
+	if err := requireCodexRollout(conversation.Key); err != nil {
+		d.mu.Unlock()
+		return fail(err)
+	}
 	operation := request.Chat.ClientID
 	if operation == "" {
 		operation = rand.Text()
@@ -585,6 +637,9 @@ func (d *Daemon) reopenChatTerminal(request ipc.Control) ipc.Result {
 	if err != nil || profile != current.Key.ProfileID {
 		return fail(errors.New("当前 CLI 登录目录与原对话不一致"))
 	}
+	if err := requireCodexRollout(current.Key); err != nil {
+		return fail(err)
+	}
 	lock, err := chatWriterLock(current.Key)
 	if err != nil {
 		return fail(err)
@@ -593,8 +648,8 @@ func (d *Daemon) reopenChatTerminal(request ipc.Control) ipc.Result {
 	return d.openHandoffTerminal(request.SessionID, current, lock, request.TerminalPalette, request.Chat.PaneID)
 }
 
-func (d *Daemon) startConversationPane(session model.Session, previous model.Pane, restore bool) (model.Pane, *terminal, error) {
-	conversation, exists := d.state.Conversations[previous.ConversationID]
+func (d *Daemon) startConversationPane(state model.State, session model.Session, previous model.Pane, restore bool) (model.Pane, *terminal, error) {
+	conversation, exists := state.Conversations[previous.ConversationID]
 	if !exists || conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != previous.ID ||
 		conversation.PendingHandoff.ID != "" || !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) {
 		return previous, nil, errors.New("此对话已由另一处持有")
@@ -602,6 +657,9 @@ func (d *Daemon) startConversationPane(session model.Session, previous model.Pan
 	profile, err := chatIdentity(conversation.Key.AgentID)
 	if err != nil || profile != conversation.Key.ProfileID {
 		return previous, nil, errors.New("当前 CLI 登录目录与原对话不一致")
+	}
+	if err := requireCodexRollout(conversation.Key); err != nil {
+		return previous, nil, err
 	}
 	lock, err := chatWriterLock(conversation.Key)
 	if err != nil {

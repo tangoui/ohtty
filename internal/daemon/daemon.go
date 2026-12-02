@@ -849,10 +849,40 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 				dir = current
 			}
 		}
+		if pane.Agent == model.Codex || pane.Command.AgentKind() == model.Codex {
+			conversation := next.Conversations[pane.ConversationID]
+			if pane.AgentID != "" || conversation.ID != "" || r.Chat.NativeID != "" {
+				key, err := terminalConversationIdentity(*pane)
+				if err != nil {
+					return fail(err)
+				}
+				cwd := dir
+				if pane.AgentDirectory != "" {
+					cwd = pane.AgentDirectory
+				}
+				if conversation.ID != "" {
+					if conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != pane.ID {
+						return fail(errors.New("此对话已由另一处持有"))
+					}
+					key, cwd = conversation.Key, conversation.CWD
+				}
+				id, recent, err := d.resolveCodexTerminal(*pane, key, cwd, r.Chat.NativeID)
+				if err != nil {
+					return fail(err)
+				}
+				if id == "" {
+					return ipc.Result{ChatHandoffProblem: codexIdentityProblem, ChatCandidates: recent}
+				}
+				key.NativeID = id
+				if _, err := updateCodexTerminalIdentity(&next, pane, key); err != nil {
+					return fail(err)
+				}
+			}
+		}
 		if tab := session.TabForPane(r.PaneID); tab != nil && tab.Kind == model.SSHTab {
 			*pane, added, err = d.launchSSH(next, session.ID, tab.HostID, pane.CurrentDir, r.PaneID, true, r.TerminalPalette)
 		} else if pane.ConversationID != "" {
-			*pane, added, err = d.startConversationPane(*session, *pane, wasInterrupted && d.hosted)
+			*pane, added, err = d.startConversationPane(next, *session, *pane, wasInterrupted && d.hosted)
 		} else {
 			*pane, added, err = d.startPane(session.ID, dir, pane.Command, r.PaneID, pane.AgentID, session.Name, wasInterrupted && d.hosted, "", r.TerminalPalette)
 		}

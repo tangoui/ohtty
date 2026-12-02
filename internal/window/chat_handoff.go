@@ -12,6 +12,7 @@ import (
 	"github.com/tangoui/tango/ui/icon"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/text"
 	"github.com/tangoui/tango/ui/theme"
 )
 
@@ -127,6 +128,7 @@ func (w *Window) requestTerminalChat(sessionID, paneID, nativeID string, trust b
 			view := w.chatView(conversationID)
 			view.handoffCandidates = result.ChatCandidates
 			view.handoffProblem = result.ChatHandoffProblem
+			view.handoffAuthRequired = result.ChatAuthRequired
 			view.next = time.Time{}
 			if current := w.state.Conversations[conversationID]; current.Owner.Surface == "chat" {
 				if result.ChatHost != nil {
@@ -154,24 +156,81 @@ func (w *Window) terminalHandoffSource(conversation model.Conversation) (*model.
 	return nil, nil
 }
 
-func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversation, view *chatView) {
-	source, _ := w.terminalHandoffSource(conversation)
+func (w *Window) chatTerminalProblem(conversation model.Conversation, view *chatView) string {
+	if w.busy {
+		return "正在切换到聊天…"
+	}
 	problem := view.handoffProblem
 	if problem == "" {
 		problem = conversation.PendingHandoff.Problem
 	}
 	if problem == "" {
 		problem = "请重试切换到聊天"
-		if w.busy {
-			problem = "正在切换到聊天…"
-		}
 	}
+	return problem
+}
+
+func chatStatus(c *ui.Context, embedded bool, title, detail string, actions func()) {
+	ui.Column(c, func() {
+		chatColumn(c, func() {
+			ui.Column(c, func() {
+				ui.Text(c, title).Size(17).Weight(text.Semibold).Layout(layout.MinW(0))
+				ui.Text(c, detail).Size(13).Secondary().Layout(layout.MinW(0))
+				actions()
+			}, layout.MaxW(420), layout.MinW(0), layout.Gap(9))
+		}, embedded)
+	}, layout.Grow(1), layout.MinH(0), layout.Center())
+}
+
+func (w *Window) chatAuthenticationStatus(c *ui.Context, tabID, paneID string, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
+	source, pane := w.terminalHandoffSource(conversation)
+	canReturn := pane != nil && pane.Status == model.Running
+	detail := "请在终端里登录或配置服务商，再继续聊天。"
+	if canReturn {
+		detail = "请回到终端完成登录或服务商配置，再切到聊天。"
+	}
+	chatStatus(c, paneID != "", provider.Name+" 需要登录", detail, func() {
+		ui.Row(c, func() {
+			label := "打开终端"
+			if canReturn {
+				label = "回到终端"
+			}
+			if ui.Button(c, label).Small().Primary().Disabled(w.busy).Clicked() {
+				if canReturn && paneID != "" {
+					w.continueChatInTerminal(view, conversation, tabID, paneID)
+				} else if canReturn {
+					w.switchChatToTerminal(*w.state.Session(w.view.session).Tab(tabID), conversation, view)
+				} else {
+					w.call(ipc.Control{Op: "createTab", SessionID: w.view.session, Dir: conversation.CWD,
+						Command: model.Command{Kind: model.AgentTool, AgentName: provider.ID}}, func(result ipc.Result) {
+						w.activateTabLocally(result.TabID)
+						w.setPane(result.PaneID)
+					})
+				}
+			}
+			if !canReturn && ui.Button(c, "登录后重试").Small().Disabled(w.busy || view.sending).Clicked() {
+				if conversation.Owner.Surface == "chat" {
+					w.operateChat(view, conversation, "chatWake", ipc.ChatRequest{Trusted: conversation.Trusted}, nil)
+				} else if source != nil {
+					w.requestTerminalChat(source.ID, pane.ID, "", false)
+				}
+			}
+		}, layout.Gap(8))
+		if view.problem != "" {
+			ui.Text(c, view.problem).Size(12).Secondary().Layout(layout.MinW(0))
+		}
+	})
+}
+
+func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversation, view *chatView) {
+	source, _ := w.terminalHandoffSource(conversation)
+	problem := w.chatTerminalProblem(conversation, view)
 	trust := agent.ChatNeedsTrust(conversation.Key.AgentID) && !w.chatDirectoryTrusted(conversation.CWD)
 	ui.Row(c, func() {
-		ui.Tooltip(c, problem, func() {
-			ui.Text(c, problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-		})
 		label := "重试"
+		if conversation.Key.AgentID == "codex" && conversation.Key.NativeID == "" {
+			label = "重新识别"
+		}
 		if trust {
 			label = "信任目录并重试"
 		}
@@ -193,7 +252,7 @@ func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversatio
 				view.handoffCandidatesOpen = !view.handoffCandidatesOpen
 			}
 		}
-	}, layout.Middle(), layout.Gap(6))
+	}, layout.End(), layout.Middle(), layout.Gap(6))
 	if source != nil && conversation.Key.NativeID == "" && view.handoffCandidatesOpen {
 		for _, item := range view.handoffCandidates {
 			ui.Key(c, item.ID, func() {

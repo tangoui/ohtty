@@ -53,8 +53,13 @@ func (w *Window) paneChat(c *ui.Context, tabID string, pane model.Pane, narrow b
 
 func (w *Window) chatBody(c *ui.Context, tabID, paneID string, conversation model.Conversation, view *chatView, provider agent.Descriptor, narrow bool) {
 	embedded := paneID != ""
+	if conversation.Owner.Surface == "terminal" && view.handoffAuthRequired ||
+		conversation.ChatAuthRequired && view.handoffProblem == "" {
+		w.chatAuthenticationStatus(c, tabID, paneID, conversation, view, provider)
+		return
+	}
 	if conversation.Owner.Surface == "terminal" {
-		ui.Column(c, func() {}, layout.Grow(1), layout.MinH(0))
+		chatStatus(c, embedded, "等待接管终端对话", w.chatTerminalProblem(conversation, view), func() {})
 		chatColumn(c, func() { w.chatTerminalRetry(c, conversation, view) }, embedded)
 		return
 	}
