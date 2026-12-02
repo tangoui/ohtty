@@ -3,6 +3,7 @@ package hookconfig
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -10,9 +11,13 @@ func TestAgentHookStatusAndPreview(t *testing.T) {
 	for _, agent := range []string{"claude", "codex", "qwen-code", "opencode", "opencode2", "kimi", "copilot", "goose"} {
 		t.Run(agent, func(t *testing.T) {
 			home := t.TempDir()
-			old := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, "Old App's", "ohtty"), Isolated: true}
+			program := "ohtty"
+			if runtime.GOOS == "windows" {
+				program += ".exe"
+			}
+			old := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, "Old App's", program), Isolated: true}
 			current := old
-			current.Executable = filepath.Join(home, "New App", "ohtty")
+			current.Executable = filepath.Join(home, "New App", program)
 			for _, executable := range []string{old.Executable, current.Executable} {
 				if err := write(executable, []byte("#!/bin/sh\n"), 0700); err != nil {
 					t.Fatal(err)

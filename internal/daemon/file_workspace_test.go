@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -109,6 +110,10 @@ func TestWorkspaceDocumentSaveAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Windows os.Stat resolves the file ID by path on the first SameFile call.
+	if !os.SameFile(before, before) {
+		t.Fatal("could not capture the original file ID")
+	}
 	data := "first line\r\nsecond line\r\n"
 	saved, conflict, err := saveWorkspaceDocument(t.Context(), root, "edit.txt", original.Revision, []byte(data))
 	if err != nil || conflict || saved.Revision == original.Revision || string(saved.Data) != data {
@@ -129,6 +134,59 @@ func TestWorkspaceDocumentSaveAndConflict(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	if err != nil || string(raw) != "agent's changes" {
 		t.Fatalf("disk = %q, %v", raw, err)
+	}
+}
+
+// Run an external edit at the cancellation checkpoint after staging the save.
+type saveCheckpointContext struct {
+	context.Context
+	checkpoint func()
+}
+
+func (ctx saveCheckpointContext) Err() error {
+	ctx.checkpoint()
+	return ctx.Context.Err()
+}
+
+func TestWorkspaceDocumentRejectsReplacementDuringSave(t *testing.T) {
+	dir := t.TempDir()
+	path := putWorkspaceFile(t, dir, "edit.txt", "original")
+	replacement := putWorkspaceFile(t, dir, "replacement", "original")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	disk, err := readWorkspaceDocument(root, "edit.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := false
+	ctx := saveCheckpointContext{t.Context(), func() {
+		staged, err := filepath.Glob(filepath.Join(dir, ".ohtty-save-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(staged) != 0 && !replaced {
+			if err := os.Rename(replacement, path); err != nil {
+				t.Fatal(err)
+			}
+			replaced = true
+		}
+	}}
+	_, conflict, err := saveWorkspaceDocument(ctx, root, "edit.txt", disk.Revision, []byte("editor"))
+	if !replaced || conflict || err == nil || err.Error() != i18n.NewError("fileWorkspace.changedWhileSaving").Error() {
+		t.Fatalf("replaced = %t, conflict = %t, err = %v", replaced, conflict, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
+		t.Fatalf("replacement after save = %q, %v", got, err)
 	}
 }
 

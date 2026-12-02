@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func undoFixture(t *testing.T) (string, *gitWriteRepo) {
 
 func TestGitUndoTracked(t *testing.T) {
 	dir, repo := undoFixture(t)
+	fixtureGit(t, dir, "config", "core.autocrlf", "false")
 	fixtureFile(t, dir, "path", "first\nold\nlast\n")
 	fixtureGit(t, dir, "add", "path")
 	fixtureGit(t, dir, "commit", "-m", "Initial")
@@ -36,8 +38,8 @@ func TestGitUndoTracked(t *testing.T) {
 	req := ipc.GitWriteRequest{Action: ipc.GitDiscardFile, Paths: [][]byte{[]byte("path")}}
 	result := repo.write(t.Context(), req, nil)
 	expectGitWriteSuccess(t, result)
-	if result.UndoID == "" || readGitFixture(t, dir, "path") != "first\nstaged\nlast\n" {
-		t.Fatalf("discard result = %+v", result)
+	if got := readGitFixture(t, dir, "path"); result.UndoID == "" || got != "first\nstaged\nlast\n" {
+		t.Fatalf("discard result = %+v, worktree = %q", result, got)
 	}
 	restore := ipc.GitWriteRequest{Action: ipc.GitRestoreUndo, UndoID: result.UndoID}
 	expectGitWriteSuccess(t, repo.write(t.Context(), restore, nil))
@@ -45,7 +47,11 @@ func TestGitUndoTracked(t *testing.T) {
 		t.Fatalf("restored bytes = %q", got)
 	}
 	info, err := os.Stat(filepath.Join(dir, "path"))
-	if err != nil || info.Mode().Perm() != 0700 {
+	wantMode := os.FileMode(0700)
+	if runtime.GOOS == "windows" {
+		wantMode = 0666 // Windows Chmod preserves only the read-only attribute.
+	}
+	if err != nil || info.Mode().Perm() != wantMode {
 		t.Fatalf("restored mode = %v, %v", info, err)
 	}
 	if got := readGitIndex(t, dir, "path"); got != "first\nstaged\nlast\n" {
