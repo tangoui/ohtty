@@ -5,13 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tangoui/ohtty/internal/envscrub"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tangoui/ohtty/internal/childproc"
+	"github.com/tangoui/ohtty/internal/envscrub"
 )
 
 const gitOutputMax = 3 << 20
@@ -64,7 +66,7 @@ func (repo gitRepository) run(ctx context.Context, stdin []byte, limit int, args
 		}
 		return repo.remoteRun(commandCtx, stdin, limit, append(argv, args...))
 	}
-	cmd := exec.CommandContext(commandCtx, repo.executable, append(argv, args...)...)
+	cmd := childproc.Background(exec.CommandContext(commandCtx, repo.executable, append(argv, args...)...))
 	cmd.Env = inspectionGitEnv()
 	if args[0] == "check-ignore" {
 		cmd.Env = append(cmd.Env, "GIT_LITERAL_PATHSPECS=0")

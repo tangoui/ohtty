@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
 )
 
@@ -28,7 +29,7 @@ func StartJSONProcess(ctx context.Context, request StartRequest, args []string) 
 	if !filepath.IsAbs(request.Instance.Path) || !filepath.IsAbs(request.Directory) {
 		return nil, errors.New("absolute agent executable and directory required")
 	}
-	cmd := exec.CommandContext(ctx, request.Instance.Path, args...)
+	cmd := childproc.Background(exec.CommandContext(ctx, request.Instance.Path, args...))
 	cmd.Dir = request.Directory
 	if request.Env == nil {
 		cmd.Env = envscrub.Environ()

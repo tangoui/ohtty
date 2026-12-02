@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
 
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -194,7 +195,7 @@ func codexNoDaemonSupported(options pty.Options) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, options.Path, "--help")
+	cmd := childproc.Background(exec.CommandContext(ctx, options.Path, "--help"))
 	cmd.Env = options.Env
 	cmd.WaitDelay = time.Second
 	output, err := cmd.Output()

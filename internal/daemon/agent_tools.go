@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -198,7 +199,7 @@ func buildToolPlan(request agent.ToolRequest) (agent.ToolPlan, error) {
 	if plan.Source == "npm" && request.Action != "install" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, plan.Executable, "root", "--global")
+		cmd := childproc.Background(exec.CommandContext(ctx, plan.Executable, "root", "--global"))
 		cmd.Env = append(envscrub.Environ(), "PATH="+path)
 		cmd.WaitDelay = 250 * time.Millisecond
 		output, err := cmd.Output()

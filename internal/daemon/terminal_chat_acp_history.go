@@ -16,6 +16,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/claude"
+	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -154,7 +155,7 @@ func (d *Daemon) openCodeTerminalCandidates(cwd string) []terminalChatCandidate 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, request.Instance.Path, "session", "list", "--format", "json", "--max-count", "50")
+	cmd := childproc.Background(exec.CommandContext(ctx, request.Instance.Path, "session", "list", "--format", "json", "--max-count", "50"))
 	cmd.Dir = request.Directory
 	cmd.Env = envscrub.Environ()
 	data, err := cmd.Output()
@@ -191,7 +192,7 @@ func (d *Daemon) gooseTerminalCandidates(cwd string) []terminalChatCandidate {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, request.Instance.Path, "session", "list", "--format", "json", "--working_dir", request.Directory, "--limit", "50")
+	cmd := childproc.Background(exec.CommandContext(ctx, request.Instance.Path, "session", "list", "--format", "json", "--working_dir", request.Directory, "--limit", "50"))
 	cmd.Dir = request.Directory
 	cmd.Env = envscrub.Environ()
 	data, err := cmd.Output()

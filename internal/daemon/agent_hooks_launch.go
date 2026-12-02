@@ -15,6 +15,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/codex"
 	"github.com/tangoui/ohtty/internal/agenthook"
+	"github.com/tangoui/ohtty/internal/childproc"
 	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -174,7 +175,7 @@ func qwenJSONFileSupported(options pty.Options) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, options.Path, "--help")
+	cmd := childproc.Background(exec.CommandContext(ctx, options.Path, "--help"))
 	cmd.Env = envscrub.Filter(options.Env)
 	cmd.WaitDelay = time.Second
 	output, err := cmd.Output()
