@@ -134,7 +134,7 @@ func TestE2ESidebarPresentation(t *testing.T) {
 		saveEvidence(win, "cards-"+appearance)
 		if appearance == "dark" {
 			win.Find(a11y.RoleButton, "设置菜单").Click()
-			win.Find(a11y.RoleMenuItem, "设置").Click()
+			win.Find(a11y.RoleMenuItem, "设置…").Click()
 			win.Find(a11y.RoleButton, "设置 外观").Click()
 			mode := win.Find(a11y.RoleCombobox, "侧栏显示方式")
 			mode.Click()

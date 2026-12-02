@@ -217,8 +217,12 @@ func (w *Window) queueSettingsSave() {
 			next.ExcludeRestore = append(next.ExcludeRestore, value)
 		}
 	}
+	w.queueSettingsWrite(next)
+}
+
+func (w *Window) queueSettingsWrite(next model.Settings) {
 	next = (model.State{Settings: next}).Clone().Settings
-	if reflect.DeepEqual(next, w.settingsLastEdit) {
+	if reflect.DeepEqual(next, w.settingsLastEdit) && (w.settingsPending != nil || w.settingsSaving || reflect.DeepEqual(next, w.state.Settings)) {
 		return
 	}
 	w.settingsLastEdit = next
@@ -307,6 +311,13 @@ func (w *Window) settingsContent(c *ui.Context) {
 			func() {
 				settingsRow(c, "项目文档", "查看使用说明与源代码", func() {
 					if ui.Button(c, "GitHub ↗").Small().Text().Clicked() {
+						w.openProjectPage("")
+					}
+				})
+			},
+			func() {
+				settingsRow(c, "GitHub 仓库", "github.com/tangoui/ohtty · 觉得好用就点个 Star 支持一下", func() {
+					if ui.Button(c, "★ Star").Small().A11yLabel("在 GitHub 上 Star ohtty").Clicked() {
 						w.openProjectPage("")
 					}
 				})
@@ -571,27 +582,80 @@ func (w *Window) openProjectPage(suffix string) {
 	}
 }
 
+func (w *Window) quickNotificationSettings() model.Settings {
+	if w.settingsPending != nil {
+		return *w.settingsPending
+	}
+	if w.settingsSaving {
+		return w.settingsLastEdit
+	}
+	return w.state.Settings
+}
+
 func (w *Window) settingsMenu(c *ui.Context) {
+	now := time.Now()
+	until := w.quickNotificationSettings().Notifications.MutedUntil.Local()
+	muted := now.Before(until)
+	muteStatus := "当前状态 · 未开启勿扰"
+	if muted {
+		muteStatus = "当前状态 · 勿扰至 " + until.Format("01-02 15:04")
+	}
+	light, dark, system := w.appearanceSetting == "light", w.appearanceSetting == "dark", w.appearanceSetting == ""
+	disconnected := w.client == nil
 	items := []ui.MenuItem{
-		{Key: "settings", Label: "设置", Icon: lucide.Settings, Shortcut: "⌘,"},
-		{Key: "shortcuts", Label: "键盘快捷键", Icon: lucide.Keyboard},
-		{Key: "health", Label: "钩子健康检查", Icon: lucide.Activity},
+		{Key: "appearance", Label: "外观", Icon: lucide.Palette, Children: []ui.MenuItem{
+			{Key: "light", Label: "浅色", Icon: lucide.Sun, Radio: &light},
+			{Key: "dark", Label: "深色", Icon: lucide.Moon, Radio: &dark},
+			{Key: "system", Label: "跟随系统", Icon: lucide.Monitor, Radio: &system},
+		}},
+		{Key: "notifications", Label: "提醒", Icon: lucide.Bell, Children: []ui.MenuItem{
+			{Key: "mute-status", Label: muteStatus, Icon: lucide.Info, Disabled: true},
+			{Divider: true},
+			{Key: "mute-hour", Label: "勿扰 1 小时", Icon: lucide.Clock, Disabled: disconnected},
+			{Key: "mute-tomorrow", Label: "到明天", Icon: lucide.Moon, Disabled: disconnected},
+			{Key: "mute-off", Label: "关闭勿扰", Icon: lucide.Bell, Disabled: disconnected || !muted},
+		}},
+		{Key: "hosts", Label: "主机…", Icon: lucide.Server, Disabled: !w.supportsSSH()},
+		{Key: "agent-tools", Label: "AI 工具…", Icon: lucide.Terminal},
+		{Key: "settings", Label: "设置…", Icon: lucide.Settings, Shortcut: "⌘,"},
 		{Divider: true},
-		{Key: "updates", Label: "检查更新", Icon: lucide.Download, Shortcut: "↗"},
-		{Key: "docs", Label: "文档", Icon: lucide.BookOpen, Shortcut: "↗"},
-		{Key: "github", Label: "GitHub", Icon: lucide.GitBranch, Shortcut: "↗"},
-		{Key: "feedback", Label: "反馈", Icon: lucide.MessageSquare, Shortcut: "↗"},
+		{Key: "help", Label: "帮助", Icon: lucide.CircleHelp, Children: []ui.MenuItem{
+			{Key: "shortcuts", Label: "键盘快捷键", Icon: lucide.Keyboard},
+			{Key: "health", Label: "钩子健康检查", Icon: lucide.Activity},
+			{Divider: true},
+			{Key: "updates", Label: "检查更新", Icon: lucide.Download, Shortcut: "↗"},
+			{Key: "docs", Label: "文档", Icon: lucide.BookOpen, Shortcut: "↗"},
+			{Key: "github", Label: "GitHub", Icon: lucide.GitBranch, Shortcut: "↗"},
+			{Key: "feedback", Label: "反馈", Icon: lucide.MessageSquare, Shortcut: "↗"},
+		}},
 		{Divider: true},
-		{Key: "quit", Label: "退出后台服务", Icon: lucide.Power, Danger: true, Disabled: w.client == nil},
+		{Key: "quit", Label: "退出后台服务", Icon: lucide.Power, Danger: true, Disabled: disconnected},
 	}
 	var tip *ui.TooltipW
-	menu := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart), func() {
+	dropdown := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).MinWidth(180).
+		Check("light", &light).Check("dark", &dark).Check("system", &system)
+	menu := dismissibleDropdown(c, dropdown, func() {
 		tip = ui.Tooltip(c, "设置菜单", func() {
 			ui.IconButton(c, lucide.Settings, "设置菜单").Size(28, 16)
 		}).Placement("right").Arrow(true)
 	})
 	tip.Disabled(menu.IsOpen())
-	switch menu.Clicked() {
+	switch choice := menu.Clicked(); choice {
+	case "light", "dark":
+		w.setAppearance(choice)
+	case "system":
+		w.setAppearance("")
+	case "mute-hour":
+		w.setNotificationMute(now.Add(time.Hour))
+	case "mute-tomorrow":
+		tomorrow := now.AddDate(0, 0, 1)
+		w.setNotificationMute(time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 0, 0, 0, 0, now.Location()))
+	case "mute-off":
+		w.setNotificationMute(time.Time{})
+	case "hosts":
+		w.openSettingsSection("主机")
+	case "agent-tools":
+		w.openSettingsSection("AI 工具")
 	case "settings":
 		w.openSettingsSection("通用")
 	case "shortcuts":
@@ -612,9 +676,17 @@ func (w *Window) settingsMenu(c *ui.Context) {
 	}
 }
 
+func (w *Window) setNotificationMute(until time.Time) {
+	next := w.quickNotificationSettings()
+	next.Notifications.MutedUntil = until
+	w.notificationSettings.MutedUntil = until
+	w.queueSettingsWrite(next)
+	w.flushSettingsSave()
+}
+
 func (w *Window) daemonQuitDialog(c *ui.Context) {
-	dialog := adaptiveModal(c, &w.confirmDaemonQuit, "退出后台服务？", confirmWidth).OkText("退出后台服务").CancelText("取消")
-	scrollModalBody(c, dialog, true, func() { ui.Text(c, "运行中的终端继续运行。后台重新启动后会自动接回。") })
+	dialog := adaptiveModal(c, &w.confirmDaemonQuit, "退出后台服务？", confirmWidth).Danger().OkText("退出后台服务").CancelText("取消")
+	scrollModalBody(c, dialog, true, func() { ui.Text(c, "退出后台服务会结束所有会话和正在运行的终端任务。") })
 	if !dialog.Ok() || w.client == nil {
 		return
 	}
@@ -622,7 +694,7 @@ func (w *Window) daemonQuitDialog(c *ui.Context) {
 	go func() {
 		ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
 		defer cancel()
-		if err := remote.Call(ctx, ipc.Control{Op: "shutdown"}, nil); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+		if err := remote.Call(ctx, ipc.Control{Op: "shutdownAll"}, nil); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			w.post(func() { w.reportProblem(err.Error()) })
 		}
 	}()

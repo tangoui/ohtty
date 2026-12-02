@@ -156,12 +156,12 @@ func TestE2EPolishThemes(t *testing.T) {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-single-"+appearance+".png"))
 		}
 		win.Find(a11y.RoleButton, "设置菜单").Click()
-		win.Find(a11y.RoleMenuItem, "设置").Wait()
+		win.Find(a11y.RoleMenuItem, "设置…").Wait()
 		win.Find(a11y.RoleMenuItem, "退出后台服务").Wait()
 		if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 			win.SaveScreenshot(filepath.Join(evidence, "t17-menu-"+appearance+".png"))
 		}
-		win.Find(a11y.RoleMenuItem, "设置").Click()
+		win.Find(a11y.RoleMenuItem, "设置…").Click()
 		win.Find(a11y.RoleText, "设置 / 通用").Wait()
 		win.Find(a11y.RoleSwitch, "登录时启动").Wait()
 		if win.Find(a11y.RoleButton, "保存").Count() != 0 {

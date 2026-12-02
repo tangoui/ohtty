@@ -12,9 +12,11 @@ import (
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/text"
+	"github.com/tangoui/tango/ui/theme"
 )
 
 type sshHostDraft struct {
@@ -34,6 +36,14 @@ type sshEditor struct {
 	appearanceOnly     bool
 	confirmDelete      bool
 	forward            *sshForwardDraft
+	probe              *sshProbeStatus
+}
+
+type sshProbeStatus struct {
+	draft           sshHostDraft
+	elapsed         time.Duration
+	detail          string
+	expanded, stale bool
 }
 
 type sshForwardFields struct {
@@ -73,31 +83,43 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 	}
 	drawer := adaptiveDrawer(c, &f.open, title).Placement(ui.DrawerRight).MaskClosable(!f.busy).Keyboard(!f.busy).Closable(!f.busy)
 	drawer.Footer(func() {
+		showProbe := !f.appearanceOnly && f.host.HasSSH()
+		align := layout.End()
+		if showProbe {
+			align = layout.Between()
+		}
 		ui.Row(c, func() {
-			if !f.appearanceOnly && f.host.HasSSH() {
-				if ui.Button(c, "测试连接").Small().Text().Disabled(f.busy || !w.supportsSSH()).Clicked() {
-					w.submitSSHHost("testSSHHost")
+			if showProbe {
+				ui.Row(c, func() {
+					if ui.Button(c, "测试连接").Small().Disabled(f.busy || !w.supportsSSH()).Clicked() {
+						w.submitSSHHost("testSSHHost")
+					}
+					if f.host.ID != "" && ui.Button(c, "连接").Small().Disabled(f.busy || !w.supportsSSH()).Clicked() {
+						id := f.host.ID
+						w.closeSettings()
+						w.runSSHEntry("ssh-tab:" + id)
+					}
+				}, layout.Middle(), layout.Gap(8), layout.Shrink(0))
+			}
+			ui.Row(c, func() {
+				if ui.Button(c, "取消").Small().Disabled(f.busy).Clicked() {
+					*f = sshEditor{}
 				}
-				if f.host.ID != "" && ui.Button(c, "连接").Small().Text().Disabled(f.busy || !w.supportsSSH()).Clicked() {
-					id := f.host.ID
-					w.closeSettings()
-					w.runSSHEntry("ssh-tab:" + id)
+				if ui.Button(c, "保存").Small().Primary().Disabled(f.busy || !w.supportsSSH()).Clicked() {
+					w.submitSSHHost("saveSSHHost")
 				}
-			}
-			ui.Div(c, layout.Grow(1))
-			if ui.Button(c, "取消").Small().Disabled(f.busy).Clicked() {
-				*f = sshEditor{}
-			}
-			if ui.Button(c, "保存").Small().Primary().Disabled(f.busy || !w.supportsSSH()).Clicked() {
-				w.submitSSHHost("saveSSHHost")
-			}
-		}, layout.Grow(1), layout.MinW(0), layout.Middle(), layout.Gap(8))
+			}, layout.Middle(), layout.Gap(8), layout.Shrink(0))
+		}, layout.Grow(1), layout.MinW(0), layout.Middle(), layout.Gap(8), align, layout.WrapItems())
 	}).Body(func() {
+		if f.probe != nil && !f.probe.stale {
+			f.probe.draw(c)
+		}
 		if f.message != "" {
 			label := ui.Text(c, f.message).Secondary()
 			if f.failed {
 				label.Color(c.Theme.Error.Text)
 			}
+			ui.Div(c, layout.H(10))
 		}
 		if f.appearanceOnly {
 			w.sshAppearanceSettings(c, &f.host)
@@ -119,6 +141,14 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 			w.sshConnectionSettings(c)
 		}
 	})
+	if probe := f.probe; probe != nil && !probe.stale && !reflect.DeepEqual(probe.draft, f.sshHostDraft) {
+		if f.busy {
+			probe.stale = true
+		} else {
+			f.probe = nil
+		}
+		c.Invalidate()
+	}
 	dirty := !reflect.DeepEqual(f.sshHostDraft, f.initial) ||
 		(f.forward != nil && f.forward.sshForwardFields != f.forward.initial)
 	f.dismiss.finish(c, &f.open, drawer.Closed(), dirty)
@@ -134,6 +164,59 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 			w.submitSSHHost("deleteSSHHost")
 		}
 	}
+}
+
+func (p *sshProbeStatus) draw(c *ui.Context) {
+	title, role := "正在测试…", a11y.RoleStatus
+	color := c.Theme.TextSecondary
+	glyph := lucide.CircleCheck
+	pending := p.elapsed == 0 && p.detail == ""
+	switch {
+	case p.detail != "":
+		title, _, _ = strings.Cut(p.detail, " · ")
+		if end := strings.IndexAny(title, "。，\n"); end > 0 {
+			title = title[:end]
+		}
+		if runes := []rune(title); len(runes) > 48 {
+			title = string(runes[:48]) + "…"
+		}
+		role, color, glyph = a11y.RoleAlert, c.Theme.Error.Text, lucide.CircleAlert
+	case !pending:
+		title = fmt.Sprintf("连接和认证成功 · %d ms", max(1, p.elapsed.Round(time.Millisecond).Milliseconds()))
+		color = c.Theme.Success.Text
+	}
+	ui.Column(c, func() {
+		ui.Row(c, func() {
+			if pending {
+				ui.Spin(c).Indicator(lucide.LoaderCircle).IndicatorSize(14)
+			} else {
+				ui.Icon(c, glyph).Size(14).Color(color)
+			}
+			ui.Text(c, title).Color(color).Weight(text.Medium).Size(c.Theme.FontSizeSM).
+				Layout(layout.Grow(1), layout.MinW(0))
+		}, layout.Middle(), layout.Gap(8)).Semantics(role, title).A11y(func(node *a11y.Node) {
+			node.Live = a11y.LivePolite
+			if pending {
+				node.States |= a11y.Busy
+			}
+		})
+		if p.detail != "" {
+			label := "查看详情"
+			if p.expanded {
+				label = "收起详情"
+			}
+			if ui.Button(c, label).Small().Text().Layout(layout.Self(layout.AlignStart)).Clicked() {
+				p.expanded = !p.expanded
+				c.Invalidate()
+			}
+			if p.expanded {
+				ui.Text(c, p.detail).Size(c.Theme.FontSizeSM).Secondary().Layout(layout.MinW(0))
+			}
+		}
+	}, layout.PadVH(9, 12), layout.Gap(4), layout.MinW(0)).
+		Bg(theme.Mix(c.Theme.BgContainer, color, .075)).
+		Border(1, theme.Mix(c.Theme.BorderSecondary, color, .26)).Radius(c.Theme.RadiusSM)
+	ui.Div(c, layout.H(12))
 }
 
 func sshDraftRow(c *ui.Context, title, description string, draw func()) {
@@ -174,7 +257,7 @@ func sshInputRow(c *ui.Context, label, description, placeholder string, value *s
 func (w *Window) sshConnectionSettings(c *ui.Context) {
 	f, h := &w.sshForm, &w.sshForm.host
 	locked := h.ID != ""
-	sshDraftCard(c,
+	rows := []func(){
 		sshInputRow(c, "名称", "在会话和设置中显示", "例如 dev-server", &h.Name, false, false),
 		func() {
 			sshDraftRow(c, "地址", "主机名或 IP", func() {
@@ -184,11 +267,17 @@ func (w *Window) sshConnectionSettings(c *ui.Context) {
 		},
 		sshInputRow(c, "用户名", "远程登录账号", "用户名", &h.User, locked, false),
 		sshInputRow(c, "默认目录", "新建 SSH 终端时进入", "~（主目录）", &h.DefaultDir, false, false),
-	)
-	if locked {
-		ui.Div(c, layout.H(12))
-		ui.Text(c, "要变更连接身份，请添加新的主机配置。现有 SSH 会话仍使用自己的连接。").Size(12).Secondary()
 	}
+	if locked {
+		rows = append(rows, func() {
+			ui.Row(c, func() {
+				ui.Icon(c, lucide.Info).Size(14).Color(c.Theme.TextSecondary)
+				ui.Text(c, "要变更连接身份，请添加新的主机配置。现有 SSH 会话仍使用自己的连接。").
+					Size(c.Theme.FontSizeSM).Secondary().Layout(layout.MinW(0))
+			}, layout.PadVH(10, 12), layout.AlignItems(layout.AlignStart), layout.Gap(8))
+		})
+	}
+	sshDraftCard(c, rows...)
 	ui.Div(c, layout.H(12))
 	w.sshAppearanceSettings(c, h)
 	if locked {
@@ -395,10 +484,29 @@ func (w *Window) submitSSHHost(op string) {
 		req.SSHHost, req.SSHSecret, req.SSHTOTP = host, f.secret, f.totp
 	}
 	f.busy, f.failed = true, false
-	f.message = "正在保存…"
+	f.message, f.probe = "", nil
 	if op == "testSSHHost" {
-		f.message = "正在测试连接…"
+		draft := f.sshHostDraft
+		draft.host.ForwardRules = slices.Clone(draft.host.ForwardRules)
+		probe := &sshProbeStatus{draft: draft}
+		f.probe = probe
+		started := time.Now()
+		w.sshSettingsRequest(req, 11*time.Second, func(_ ipc.Result, err error) {
+			if f.probe != probe {
+				return
+			}
+			f.busy = false
+			if probe.stale || !reflect.DeepEqual(probe.draft, f.sshHostDraft) {
+				f.probe = nil
+			} else if err != nil {
+				probe.detail = err.Error()
+			} else {
+				probe.elapsed = time.Since(started)
+			}
+		})
+		return
 	}
+	f.message = "正在保存…"
 	w.sshSettingsRequest(req, 11*time.Second, func(_ ipc.Result, err error) {
 		if !f.open || !f.busy {
 			return
@@ -406,10 +514,6 @@ func (w *Window) submitSSHHost(op string) {
 		f.busy = false
 		if err != nil {
 			f.message, f.failed = err.Error(), true
-			return
-		}
-		if op == "testSSHHost" {
-			f.message = "SSH 连接和认证成功"
 			return
 		}
 		*f = sshEditor{}

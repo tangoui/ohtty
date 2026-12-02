@@ -5,8 +5,12 @@ import (
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/icon"
 	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/text"
 )
 
 func (w *Window) conversationMenuItems(session model.Session, entry conversationTab) []ui.MenuItem {
@@ -48,7 +52,7 @@ func (w *Window) conversationMenuItems(session model.Session, entry conversation
 	}
 }
 
-func (w *Window) sidebarConversationMenu(c *ui.Context, session model.Session, entry conversationTab, title string) bool {
+func (w *Window) sidebarConversationMenu(c *ui.Context, session model.Session, entry conversationTab, title string, selected bool) bool {
 	shape := entry.shape()
 	label := title + " · " + shape + "形态菜单"
 	glyph := lucide.Terminal
@@ -59,10 +63,9 @@ func (w *Window) sidebarConversationMenu(c *ui.Context, session model.Session, e
 	ui.Row(c, func() {
 		choice := dismissibleDropdown(c, ui.Dropdown(c, w.conversationMenuItems(session, entry)[:2]).Trigger(ui.TriggerClick), func() {
 			if w.sidebarPixels() < 224 {
-				ui.IconButton(c, glyph, label).Size(22, 13)
+				shapeMenuTrigger(c, "", label, glyph, selected)
 			} else {
-				ui.Button(c, shape).Small().Icon(lucide.ChevronDown).A11yLabel(label).
-					Layout(layout.H(22), layout.Shrink(0))
+				shapeMenuTrigger(c, shape, label, lucide.ChevronDown, selected)
 			}
 		}).Clicked()
 		if choice != "" {
@@ -71,6 +74,40 @@ func (w *Window) sidebarConversationMenu(c *ui.Context, session model.Session, e
 		}
 	}, layout.Shrink(0), layout.Middle())
 	return chosen
+}
+
+func shapeMenuTrigger(c *ui.Context, title, label string, glyph *icon.Icon, selected bool) {
+	color := c.Theme.TextSecondary
+	if selected {
+		color = c.Theme.Text
+	}
+	padding := layout.PadVH(0, 5)
+	if title == "" {
+		padding = layout.W(22)
+	}
+	var pictogram *ui.IconW
+	var caption *ui.Label
+	button := ui.Row(c, func() {
+		pictogram = ui.Icon(c, glyph).Size(12).Color(color)
+		if title != "" {
+			caption = ui.Text(c, title).Size(c.Theme.FontSizeSM).Weight(text.Regular).Color(color).NoWrap()
+		}
+	}, layout.H(20), layout.Center(), layout.Shrink(0), layout.Gap(3), padding).
+		Semantics(a11y.RoleButton, label).Border(1, c.Theme.BorderSecondary).Radius(c.Theme.RadiusSM)
+	action := button.Focusable(input.CursorPointer)
+	if selected || action.Hovered {
+		button.Border(1, c.Theme.Border)
+	}
+	if action.Hovered {
+		button.Bg(c.Theme.ItemHoverBg)
+		pictogram.Color(c.Theme.Text)
+		if caption != nil {
+			caption.Color(c.Theme.Text)
+		}
+	}
+	if action.FocusVisible {
+		button.Border(1, c.Theme.FocusRing)
+	}
 }
 
 func (w *Window) conversationAction(session model.Session, entry conversationTab, action string) {

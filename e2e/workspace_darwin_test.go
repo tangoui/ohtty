@@ -38,6 +38,13 @@ func workspaceFixture(t *testing.T) (string, *daemon.Daemon, *client.Client) {
 
 func workspaceFixtureWithState(t *testing.T, seed func(string) model.State) (string, *daemon.Daemon, *client.Client) {
 	t.Helper()
+	return workspaceFixtureWithDaemon(t, seed, func(db *store.Store, _ ipc.Profile) (*daemon.Daemon, error) {
+		return daemon.Open(db, nil)
+	})
+}
+
+func workspaceFixtureWithDaemon(t *testing.T, seed func(string) model.State, open func(*store.Store, ipc.Profile) (*daemon.Daemon, error)) (string, *daemon.Daemon, *client.Client) {
+	t.Helper()
 	if os.Getenv(automation.EnvE2E) == "" || testing.Short() {
 		t.Skip("set TANGO_E2E=1")
 	}
@@ -63,7 +70,7 @@ func workspaceFixtureWithState(t *testing.T, seed func(string) model.State) (str
 			t.Fatal(err)
 		}
 	}
-	d, err := daemon.Open(db, nil)
+	d, err := open(db, profile)
 	if err != nil {
 		t.Fatal(err)
 	}

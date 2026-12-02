@@ -155,7 +155,11 @@ func TestConversationTabAppearanceAndHeader(t *testing.T) {
 				t.Fatalf("header height = %v, want 36", header.Bounds.H)
 			}
 			find(a11y.RoleRadio, "聊天")
-			find(a11y.RoleButton, "修复续接 · 聊天形态菜单")
+			shape := find(a11y.RoleButton, "修复续接 · 聊天形态菜单").Bounds
+			row := find(a11y.RoleButton, "标签页 修复续接").Bounds
+			if shape.H != 20 || shape.Y-row.Y != (row.H-shape.H)/2 {
+				t.Fatalf("shape menu must be 20 px and centered in the sidebar row: button=%+v row=%+v", shape, row)
+			}
 
 			// Supply the ownership update that the handoff RPC broadcasts, while
 			// exercising the real segments and selection with an offline UI driver.

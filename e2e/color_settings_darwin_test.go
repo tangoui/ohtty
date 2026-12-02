@@ -72,7 +72,7 @@ func TestE2EPTYHostReportsEffectivePalette(t *testing.T) {
 	waitTerminalText(t, win, "ENV=:0;15:xterm-256color:truecolor")
 
 	win.Find(a11y.RoleButton, "设置菜单").Click()
-	win.Find(a11y.RoleMenuItem, "设置").Click()
+	win.Find(a11y.RoleMenuItem, "设置…").Click()
 	win.Find(a11y.RoleButton, "设置 外观").Click()
 	win.Find(a11y.RoleButton, "Catppuccin Latte").Click()
 	win.Find(a11y.RoleButton, "Catppuccin Latte").WaitState(a11y.Selected)
@@ -111,7 +111,7 @@ func TestE2ETerminalAppearance(t *testing.T) {
 			term.Wait()
 		}
 		win.Find(a11y.RoleButton, "设置菜单").Click()
-		win.Find(a11y.RoleMenuItem, "设置").Click()
+		win.Find(a11y.RoleMenuItem, "设置…").Click()
 		win.Find(a11y.RoleButton, "设置 外观").Click()
 		if selectSize := win.Find(a11y.RoleCombobox, "终端字号").Node(); selectSize.Value != "16 px" {
 			t.Fatalf("legacy 16 px setting = %+v", selectSize)
@@ -169,7 +169,7 @@ func TestE2ESSHHostAppearance(t *testing.T) {
 		app := automation.Launch(t, repositoryRoot, "--data-dir", root, "--appearance", mode)
 		win := ohttyWindow(app)
 		win.Find(a11y.RoleButton, "设置菜单").Click()
-		win.Find(a11y.RoleMenuItem, "设置").Click()
+		win.Find(a11y.RoleMenuItem, "设置…").Click()
 		win.Find(a11y.RoleButton, "设置 主机").Click()
 		win.Find(a11y.RoleButton, "编辑 prod-01").Click()
 		toggle := win.Find(a11y.RoleSwitch, "标为生产环境")

@@ -126,7 +126,7 @@ func TestE2ENotificationClick(t *testing.T) {
 		return
 	}
 	win.Find(a11y.RoleButton, "设置菜单").Click()
-	win.Find(a11y.RoleMenuItem, "设置").Click()
+	win.Find(a11y.RoleMenuItem, "设置…").Click()
 	win.Find(a11y.RoleButton, "返回应用").Wait()
 	click(notificationTarget{Session: "fixture-chat-session", Tab: "fixture-chat-tab", Sequence: 999})
 	win.Find(a11y.RoleTextbox, "聊天消息").WaitState(a11y.Focused)

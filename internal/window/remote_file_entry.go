@@ -5,7 +5,6 @@ import (
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
-	"github.com/tangoui/tango/ui/layout"
 )
 
 var remoteFilesEntry = ui.MenuItem{Key: "openRemoteFiles", Label: "打开远程文件", Icon: lucide.FolderOpen}
@@ -66,8 +65,7 @@ func (w *Window) openSSHTabFiles(session model.Session, tab model.Tab, pane stri
 func (w *Window) sshFileMenu(c *ui.Context, s model.Session, tab model.Tab, title string, shape bool) bool {
 	action := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{remoteFilesEntry}).Trigger(ui.TriggerClick), func() {
 		if shape {
-			ui.Button(c, "终端").Small().Icon(lucide.ChevronDown).
-				A11yLabel(title+" · 终端形态菜单").Layout(layout.H(20), layout.Shrink(0))
+			shapeMenuTrigger(c, "终端", title+" · 终端形态菜单", lucide.ChevronDown, w.tabs.active == tab.ID)
 		} else {
 			ui.IconButton(c, lucide.Ellipsis, "标签页操作 "+title).Size(20, 14)
 		}

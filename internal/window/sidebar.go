@@ -528,7 +528,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 				sidebarStatusMarker(c, state)
 			}
 			if entry.group != nil && !entry.agentSplit {
-				menuAction = w.sidebarConversationMenu(c, session, entry, title)
+				menuAction = w.sidebarConversationMenu(c, session, entry, title, selected)
 			} else if brand != "" && !entry.agentSplit {
 				sidebarModeMarker(c, tab.Kind == model.ChatTab, selected)
 			} else if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
