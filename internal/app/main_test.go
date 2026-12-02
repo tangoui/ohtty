@@ -48,9 +48,10 @@ func TestSingleInstanceDuringHotReload(t *testing.T) {
 }
 
 func TestRouteWindowRequest(t *testing.T) {
-	args := windowArgs(ipc.Profile{Root: "/tmp/profile", Scope: "test"}, "id")
+	root := filepath.Join(t.TempDir(), "profile")
+	args := windowArgs(ipc.Profile{Root: root, Scope: "test"}, "id")
 	got, err := parseLaunch(args, "ohtty")
-	if err != nil || got.daemon || got.session != "id" || got.profile.Root != "/tmp/profile" {
+	if err != nil || got.daemon || got.session != "id" || got.profile.Root != root {
 		t.Fatalf("forwarded %v: %+v, %v", args, got, err)
 	}
 	if !reflect.DeepEqual(windowArgs(ipc.Profile{}, ""), []string{"window"}) {

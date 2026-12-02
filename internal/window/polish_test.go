@@ -242,7 +242,7 @@ func TestSessionRowsShowMetadataAndSelectedState(t *testing.T) {
 	if !ok || second.Bounds.Y <= first.Bounds.Y || first.States.Has(a11y.Selected) || !second.States.Has(a11y.Selected) {
 		t.Fatalf("rows: %+v / %+v", first, second)
 	}
-	if !strings.Contains(first.Description, "本机 · ~/workspace/build · codex") || !strings.Contains(second.Description, "失败 · 退出 7") {
+	if !strings.Contains(first.Description, "本机 · "+filepath.Join("~", "workspace", "build")+" · codex") || !strings.Contains(second.Description, "失败 · 退出 7") {
 		t.Fatalf("metadata: %s / %s", first.Description, second.Description)
 	}
 	if _, ok := d.FindText("需要处理"); ok {

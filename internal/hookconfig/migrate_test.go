@@ -30,11 +30,18 @@ func TestMigratingHooksPreservesChainAndBacksUpFiles(t *testing.T) {
 	if err != nil || len(changes) != 3 {
 		t.Fatalf("preview returned %d changes, %v", len(changes), err)
 	}
+	modes := make(map[string]os.FileMode)
 	for i, change := range changes {
 		before, err := os.ReadFile(change.Path)
 		if err != nil || !bytes.Equal(before, change.Before) {
 			t.Fatalf("preview modified %s: %v", change.Path, err)
 		}
+		// Windows exposes only the read-only bit, so compare with the mode the file had before migrating.
+		info, err := os.Stat(change.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		modes[change.Path] = info.Mode().Perm()
 		want := strings.Replace(input[i], "'"+legacyExecutable+"'", "'"+program+"'", 1)
 		if i == 2 {
 			want = strings.Replace(input[i], "'"+legacyExecutable+"'", string(jsonString(program)), 1)
@@ -56,8 +63,8 @@ func TestMigratingHooksPreservesChainAndBacksUpFiles(t *testing.T) {
 			t.Fatalf("original backup for %s: %v", change.Path, err)
 		}
 		info, err := os.Stat(change.Path)
-		if err != nil || info.Mode().Perm() != 0640 {
-			t.Fatalf("config permissions for %s: %v", change.Path, err)
+		if err != nil || info.Mode().Perm() != modes[change.Path] {
+			t.Fatalf("config permissions for %s: %v, %v", change.Path, info, err)
 		}
 	}
 	if changes, err := config.MigrationPreview(); err != nil || len(changes) != 0 {

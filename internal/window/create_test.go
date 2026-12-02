@@ -82,7 +82,7 @@ func TestSidebarCreateMenu(t *testing.T) {
 		if !ok {
 			t.Fatal("missing recent directory group")
 		}
-		for _, label := range []string{"~", "~/recent"} {
+		for _, label := range []string{"~", filepath.Join("~", "recent")} {
 			if item, ok := d.A11yFind(a11y.RoleMenuItem, label); !ok || item.Parent != recent.ID {
 				t.Errorf("%q does not belong to the recent directory group: %+v", label, item)
 			}

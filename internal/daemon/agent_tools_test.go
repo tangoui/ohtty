@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -28,8 +29,12 @@ func TestToolOperationConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Shutdown(context.Background())
-	script := filepath.Join(dir, "npm")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+	script, body := filepath.Join(dir, "npm"), "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		// Windows resolves commands through PATHEXT, and npm installs itself as npm.cmd.
+		script, body = filepath.Join(dir, "npm.cmd"), "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)

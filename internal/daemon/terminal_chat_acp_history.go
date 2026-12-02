@@ -43,7 +43,7 @@ func qwenTerminalCandidates(dir, cwd string) []terminalChatCandidate {
 	}
 	defer root.Close()
 	project := filepath.Join("projects", claude.EncodedProject(cwd), "chats")
-	entries, _ := fs.ReadDir(root.FS(), project)
+	entries, _ := fs.ReadDir(root.FS(), filepath.ToSlash(project))
 	var result []terminalChatCandidate
 	for _, entry := range entries {
 		id, found := strings.CutSuffix(entry.Name(), ".runtime.json")
@@ -88,7 +88,7 @@ func kimiTerminalCandidates(dir, cwd string) []terminalChatCandidate {
 	// The vendor uses the MD5 of the canonical directory to address its
 	// session folder. This value does not authenticate the directory.
 	project := filepath.Join("sessions", fmt.Sprintf("%x", md5.Sum([]byte(cwd))))
-	entries, _ := fs.ReadDir(root.FS(), project)
+	entries, _ := fs.ReadDir(root.FS(), filepath.ToSlash(project))
 	var result []terminalChatCandidate
 	for _, entry := range entries {
 		id := entry.Name()

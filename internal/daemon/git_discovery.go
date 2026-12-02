@@ -136,7 +136,8 @@ func listWorktrees(ctx context.Context, repo gitRepository, root *os.Root) ([]ip
 		key, value, _ := bytes.Cut(field, []byte{' '})
 		switch string(key) {
 		case "worktree":
-			current = ipc.GitRepositoryEntry{Path: bytes.Clone(value), Kind: "worktree"}
+			// Git prints forward slashes on Windows; compare and report worktrees with native separators.
+			current = ipc.GitRepositoryEntry{Path: []byte(filepath.FromSlash(string(value))), Kind: "worktree"}
 		case "branch":
 			current.Branch = strings.TrimPrefix(string(value), "refs/heads/")
 		case "detached":

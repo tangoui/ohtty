@@ -3,6 +3,7 @@ package window
 import (
 	"math"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,7 +92,7 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 			w.tabCreationControls(c)
 		}
 	}, layout.H(workspaceTitleHeight), layout.Gap(4), layout.Middle(),
-		layout.Padding(geom.Insets{Left: 2, Right: 8, Bottom: titleControlBottomInset()}))
+		layout.Padding(geom.Insets{Left: 2, Right: 8, Bottom: titleControlBottomInset()})).Bg(tabBarBackground(c.Theme))
 	return session
 }
 
@@ -426,6 +427,15 @@ func activeTabBackground(th *theme.Theme) theme.Color {
 	return theme.Hex("#ffffff")
 }
 
+// tabBarBackground keeps the white active tab visible where the light layout is almost white.
+// macOS already uses a darker layout color in tuneWindowTheme.
+func tabBarBackground(th *theme.Theme) theme.Color {
+	if th.Dark || runtime.GOOS == "darwin" {
+		return th.BgLayout
+	}
+	return theme.Mix(th.BgLayout, theme.Hex("#000000"), .03)
+}
+
 func (w *Window) finishTabDrag(c *ui.Context, scroll *ui.ScrollBox, bounds []tabBounds) {
 	if w.tabDrag.id == "" {
 		return
@@ -544,7 +554,7 @@ func (w *Window) paintTabLeadingFade(c *ui.Context, strip *ui.Box, scroll *ui.Sc
 		fade.X = view.Right() - tabLeadingGutter
 		start, end = fade.Right(), fade.X
 	}
-	background := c.Theme.BgLayout
+	background := tabBarBackground(c.Theme)
 	edge := theme.Mix(background, c.Theme.TextSecondary, .12)
 	strip.PaintOver(func(list *paint.List, _ geom.Rect) {
 		list.Add(paint.LinearGradient{

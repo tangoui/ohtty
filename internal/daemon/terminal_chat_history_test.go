@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"crypto/md5"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -69,6 +71,23 @@ func TestQwenTerminalCandidatesScope(t *testing.T) {
 	}
 	rows := terminalChatCandidates(root, "qwen-code", project)
 	if len(rows) != 1 || rows[0].ID != good || rows[0].started.Unix() != 1796193481 {
+		t.Fatalf("unexpected candidates: %+v", rows)
+	}
+}
+
+func TestKimiTerminalCandidatesScope(t *testing.T) {
+	root, project := t.TempDir(), t.TempDir()
+	t.Setenv("KIMI_SHARE_DIR", root)
+	want := canonicalChatDirectory(project)
+	id := "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+	dir := filepath.Join(root, "sessions", fmt.Sprintf("%x", md5.Sum([]byte(want))), id)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "context.jsonl"), []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rows := terminalChatCandidates(root, "kimi", project); len(rows) != 1 || rows[0].ID != id {
 		t.Fatalf("unexpected candidates: %+v", rows)
 	}
 }

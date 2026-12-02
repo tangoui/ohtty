@@ -14,10 +14,11 @@ func TestExternalNotificationKeepsOnlyTerminalIdentifiers(t *testing.T) {
 		"ITERM_SESSION_ID": "w0t0p0:abc", "ORCA_TERMINAL_HANDLE": "term_123",
 		"ORCA_SESSION_ID": "session-123", "ORCA_PAIRING_CODE": "pairing-secret", "CLAUDE_CODE_MESSAGING_TOKEN": "agent-secret",
 	}
-	host := captureTerminalHost(func(key string) (string, bool) { v, ok := env[key]; return v, ok }, "/dev/ttys004", "/tmp/project")
+	project := t.TempDir()
+	host := captureTerminalHost(func(key string) (string, bool) { v, ok := env[key]; return v, ok }, "/dev/ttys004", project)
 	if host.BundleID != "com.stablyai.orca" || host.Program != "Orca" || host.SessionID != "terminal-A" ||
 		host.ITermSessionID != "w0t0p0:abc" || host.OrcaTerminal != "term_123" || host.OrcaSession != "session-123" ||
-		host.TTY != "/dev/ttys004" || host.CWD != "/tmp/project" {
+		host.TTY != "/dev/ttys004" || host.CWD != project {
 		t.Fatalf("missing terminal identifiers: %+v", host)
 	}
 	b, err := json.Marshal(targetForEvent(model.AttentionEvent{TerminalHost: host}))

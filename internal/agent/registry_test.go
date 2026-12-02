@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -27,19 +28,22 @@ func TestCatalogMatchesOrca14283(t *testing.T) {
 }
 
 func TestProbeGUIAndLoginPATH(t *testing.T) {
-	gui, login := t.TempDir(), t.TempDir()
-	for _, dir := range []string{gui, login} {
-		if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\n"), 0700); err != nil {
+	// Windows file systems have no execute bit, so the Unix lookup cannot see a fixture there.
+	if runtime.GOOS != "windows" {
+		gui, login := t.TempDir(), t.TempDir()
+		for _, dir := range []string{gui, login} {
+			if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		host := Host{GOOS: "darwin", GUIPath: gui, LoginPath: login}
+		inventory, err := Probe(context.Background(), host, "codex")
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	host := Host{GOOS: "darwin", GUIPath: gui, LoginPath: login}
-	inventory, err := Probe(context.Background(), host, "codex")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if inventory.GUI.Path != filepath.Join(gui, "codex") || inventory.Login.Path != filepath.Join(login, "codex") || inventory.Status != "different" {
-		t.Fatalf("PATH inventory = %+v", inventory)
+		if inventory.GUI.Path != filepath.Join(gui, "codex") || inventory.Login.Path != filepath.Join(login, "codex") || inventory.Status != "different" {
+			t.Fatalf("PATH inventory = %+v", inventory)
+		}
 	}
 	win := t.TempDir()
 	if err := os.WriteFile(filepath.Join(win, "codex.EXE"), []byte("fixture"), 0600); err != nil {
