@@ -100,7 +100,7 @@ Check [GitHub Releases](https://github.com/tangoui/ohtty/releases) for builds. I
 ~~~sh
 git clone https://github.com/tangoui/ohtty.git
 cd ohtty
-go install github.com/tangoui/tango/cmd/tan@v0.5.1-0.20261202080753-fd0ea257be94
+go install github.com/tangoui/tango/cmd/tan@v0.5.1
 tan build
 ~~~
 

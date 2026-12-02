@@ -7,7 +7,7 @@
 ~~~sh
 git clone https://github.com/tangoui/ohtty.git
 cd ohtty
-go install github.com/tangoui/tango/cmd/tan@v0.4.1-0.20261201004012-570bf98593db
+go install github.com/tangoui/tango/cmd/tan@v0.5.1
 tan doctor
 tan build
 ~~~
