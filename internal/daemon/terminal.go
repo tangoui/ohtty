@@ -44,7 +44,7 @@ type terminal struct {
 	agentKind                model.CommandKind
 	command                  commandTracker
 	lastApproval             string
-	lastTurn                 string
+	hookReports              hookDedup
 	lastOutput               time.Time
 	events                   []vt.Event
 	onEvents                 func(*terminal, []vt.Event)

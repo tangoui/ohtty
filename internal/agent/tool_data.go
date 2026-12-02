@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,6 +102,7 @@ func runToolUninstall(home string, id ID, selection string, argv []string) error
 	}
 	defer root.Close()
 	command := exec.Command(argv[0], argv[1:]...)
+	command.Env = envscrub.Environ()
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := command.Run(); err != nil {
 		return err

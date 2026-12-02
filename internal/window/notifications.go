@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/hookconfig"
+	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/layout"
@@ -14,6 +15,7 @@ import (
 func (w *Window) openSettings() {
 	w.settingsOpen = true
 	w.notificationSettings = w.state.Clone().Settings.Notifications
+	w.agentHookMode = w.state.Settings.HookMode()
 	w.defaultDir = w.state.Settings.DefaultDir
 	w.startAtLogin = w.state.Settings.StartAtLogin
 	w.saveTerminalHistory = !w.state.Settings.DisableHistory
@@ -68,7 +70,10 @@ func (w *Window) previewHooks(undo bool) {
 }
 
 func (w *Window) hookPreviewDialog(c *ui.Context) {
-	preview := ui.Modal(c, &w.hookPreview, "确认钩子配置变更").Width(780).OkText("确认写入").CancelText("取消")
+	preview := ui.Modal(c, &w.hookPreview, "预览钩子配置变更").Width(780).OkText("完成").CancelText("取消")
+	if w.manager.profile.Scope != "" {
+		preview.OkText("确认写入")
+	}
 	preview.Body(func() {
 		ui.Column(c, func() {
 			if w.hookRisk {
@@ -78,6 +83,10 @@ func (w *Window) hookPreviewDialog(c *ui.Context) {
 		}, layout.Gap(8))
 	})
 	if preview.Ok() {
+		w.hookPreview = false
+		if w.manager.profile.Scope == "" {
+			return
+		}
 		config, err := w.hookConfig()
 		if err != nil {
 			w.settingsError = err.Error()
@@ -173,4 +182,24 @@ func (w *Window) attentionTime(s model.Session) uint64 {
 		}
 	}
 	return sequence
+}
+
+func (w *Window) codexHookTrustDialog(c *ui.Context) {
+	dialog := ui.Modal(c, &w.codexHookPreviewOpen, "信任 ohtty 自带的 Codex 提醒钩子").
+		Width(730).OkText("信任并开启").CancelText("取消")
+	dialog.Body(func() {
+		ui.Scroll(c, func() {
+			ui.Column(c, func() {
+				for _, hook := range w.codexHookPreview.CodexHooks {
+					ui.Text(c, hook.Event)
+					ui.Text(c, hook.Command).Secondary()
+					ui.Text(c, hook.Hash).Secondary()
+				}
+			}, layout.Gap(5))
+		}, layout.H(330), layout.Fill())
+	})
+	if dialog.Ok() && len(w.codexHookPreview.CodexHooks) > 0 {
+		w.codexHookPreviewOpen = false
+		w.call(ipc.Control{Op: "codexHookTrust", Dir: w.defaultDirectory(), Name: w.codexHookPreview.CodexHookConsent}, nil)
+	}
 }

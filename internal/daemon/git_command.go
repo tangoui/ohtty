@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"io"
 	"os"
 	"os/exec"
@@ -113,8 +114,9 @@ func (repo gitRepository) filterOverrides(ctx context.Context) ([]string, error)
 }
 
 func inspectionGitEnv() []string {
-	env := make([]string, 0, len(os.Environ())+9)
-	for _, entry := range os.Environ() {
+	inherited := envscrub.Environ()
+	env := make([]string, 0, len(inherited)+9)
+	for _, entry := range inherited {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
 		if !strings.HasPrefix(key, "GIT_") && key != "LC_ALL" {

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -27,28 +26,7 @@ func chatIdentity(id agent.ID) (string, error) {
 }
 
 func chatProviderRoot(id agent.ID) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	path := os.Getenv("CODEX_HOME")
-	if path == "" {
-		path = filepath.Join(home, ".codex")
-	}
-	if id == "claude" {
-		path = os.Getenv("CLAUDE_CONFIG_DIR")
-		if path == "" {
-			path = filepath.Join(home, ".claude")
-		}
-	}
-	path, err = filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
-	}
-	return path, nil
+	return agent.SessionRoot(id)
 }
 
 func (d *Daemon) chatCommand(id agent.ID, cwd, native string, trusted bool) (agent.StartRequest, error) {
@@ -74,7 +52,7 @@ func (d *Daemon) chatCommand(id agent.ID, cwd, native string, trusted bool) (age
 	if inventory.Selected().Path == "" {
 		return agent.StartRequest{}, errors.New("agent CLI is unavailable")
 	}
-	return agent.StartRequest{Instance: inventory.Selected(), Directory: cwd, ResumeExact: native, Trusted: trusted}, nil
+	return agent.StartRequest{Instance: inventory.Selected(), Directory: canonicalChatDirectory(cwd), ResumeExact: native, Trusted: trusted}, nil
 }
 
 func (d *Daemon) createChat(request ipc.Control) ipc.Result {
@@ -103,9 +81,10 @@ func (d *Daemon) createChat(request ipc.Control) ipc.Result {
 	if err != nil {
 		return fail(err)
 	}
-	waitForTrust := request.Chat.AgentID == "claude" && !request.Chat.Trusted
+	request.Chat.AgentID = agent.SessionProvider(request.Chat.AgentID)
+	waitForTrust := agent.ChatNeedsTrust(request.Chat.AgentID) && !request.Chat.Trusted
 	if waitForTrust && !request.Chat.DeferTrust {
-		return fail(errors.New("confirm the workspace before opening Claude chat"))
+		return fail(errors.New("confirm the workspace before opening this agent chat"))
 	}
 	if len(request.Chat.Text)+len(request.Chat.Context) > 64<<10 {
 		return fail(errors.New("草稿超过 64 KiB"))
@@ -139,6 +118,10 @@ func (d *Daemon) openChat(sessionID, cwd string, key model.ConversationKey, comm
 		Owner: model.ConversationOwner{Surface: "chat", Instance: instance, Generation: 1}}
 	d.mu.Lock()
 	next := d.state.Clone()
+	conversation.Composer = next.InitialComposer(key, parent)
+	if draft.Model != "" || draft.Effort != "" {
+		conversation.Composer.Model, conversation.Composer.Effort = draft.Model, draft.Effort
+	}
 	if parent != "" {
 		conversation.ParentCheckpoint = next.Conversations[parent].AttentionCursor
 	}
@@ -178,20 +161,26 @@ func (d *Daemon) openChat(sessionID, cwd string, key model.ConversationKey, comm
 	return ipc.Result{SessionID: sessionID, TabID: tabID, State: new(d.State()), ChatHost: &snapshot}
 }
 
-func (d *Daemon) syncChatIdentity(conversation model.Conversation, snapshot ipc.ChatHostSnapshot) {
-	if snapshot.NativeID == "" || snapshot.NativeID == conversation.Key.NativeID {
-		return
+func (d *Daemon) syncChatIdentity(conversation model.Conversation, snapshot ipc.ChatHostSnapshot) error {
+	if snapshot.NativeID == "" {
+		return nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	next := d.state.Clone()
-	current, known := next.Conversations[conversation.ID]
-	if !known || current.Owner != conversation.Owner || current.Key.NativeID != "" {
-		return
+	current, known := d.state.Conversations[conversation.ID]
+	if !known || current.Owner != conversation.Owner {
+		return errors.New("对话归属已变化")
 	}
+	if current.Key.NativeID == snapshot.NativeID {
+		return nil
+	}
+	if current.Key.NativeID != "" {
+		return errors.New("厂商对话 ID 已变化")
+	}
+	next := d.state.Clone()
 	current.Key.NativeID = snapshot.NativeID
 	next.Conversations[current.ID] = current
-	_ = d.save(next)
+	return d.save(next)
 }
 
 func (d *Daemon) chatOperation(request ipc.Control) ipc.Result {
@@ -224,6 +213,9 @@ func (d *Daemon) chatOperation(request ipc.Control) ipc.Result {
 	}
 	title := ""
 	if request.Op == "chatSend" {
+		if err := composerSendSnapshot(conversation, &request.Chat); err != nil {
+			return fail(err)
+		}
 		if conversation.Title == "" {
 			title = model.ChatTitle(request.Chat.Text)
 			if title == "" {
@@ -244,6 +236,13 @@ func (d *Daemon) chatOperation(request ipc.Control) ipc.Result {
 		}
 		defer cleanup()
 		request.Chat.Images = files
+	}
+	if request.Op == "chatSend" && confirmedClaudeBypass(conversation, request.Chat) {
+		var err error
+		conversation, err = d.prepareClaudeBypass(conversation, &request.Chat)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 	defer cancel()

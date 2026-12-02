@@ -14,7 +14,7 @@ import (
 )
 
 func TestACPProviderUpdates(t *testing.T) {
-	providers := map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp"}
+	providers := map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp", "copilot": "--acp"}
 	for name, flag := range providers {
 		if invocation[name] != flag {
 			t.Fatalf("%s invocation %q", name, invocation[name])
@@ -34,7 +34,7 @@ func TestACPExactResumeAndWriterRelease(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 is used by the ACP fixture")
 	}
-	for _, id := range []agent.ID{"opencode", "opencode2", "qwen-code", "kimi"} {
+	for _, id := range []agent.ID{"opencode", "opencode2", "qwen-code", "kimi", "copilot"} {
 		t.Run(string(id), func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "acp-agent")

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/appenv"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/ssh/transport"
@@ -24,14 +25,17 @@ import (
 const hostProtocol = "1"
 
 type hostConfig struct {
+	QwenEvents               bool
 	SSHCommand               []string
 	WriterLock               string
+	ResourceLease            string
 	SSH                      []model.SSHHost
 	SSHDirectory             string
 	Session, Instance, Token string
 	Options                  pty.Options
 	TerminalPalette          *ipc.TerminalPalette
 	RestoreHistory           bool
+	AgentTeams               bool `json:",omitempty"`
 }
 
 type hostCredential struct {
@@ -86,6 +90,13 @@ func RunPTYHost(args []string, stdin io.Reader) error {
 		}
 		defer release()
 	}
+	if config.ResourceLease != "" {
+		release, err := lockHostFile(config.ResourceLease, false)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	listener, err := ipc.Listen(endpoint)
 	if err != nil {
 		return err
@@ -98,6 +109,16 @@ func RunPTYHost(args []string, stdin io.Reader) error {
 		sshProcess = startRemoteProcess(profile, config)
 		process = sshProcess
 	} else {
+		if config.Options.Env == nil {
+			config.Options.Env = envscrub.Environ()
+		} else {
+			config.Options.Env = envscrub.Filter(config.Options.Env)
+		}
+		if config.AgentTeams {
+			config.Options.Env = append(config.Options.Env, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
+		}
+		stopEvents := attachQwenEvents(profile, args[1], &config)
+		defer stopEvents()
 		local, err := pty.Start(config.Options)
 		if err != nil {
 			return errors.New("PTY host could not start the child process")

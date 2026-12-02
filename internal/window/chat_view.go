@@ -1,7 +1,6 @@
 package window
 
 import (
-	"crypto/rand"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/tangoui/tango/sys/clipboard"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
-	"github.com/tangoui/tango/ui/geom"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
@@ -51,7 +49,7 @@ func chatColumn(c *ui.Context, body func()) {
 
 func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
 	location := homePath(w.home, conversation.CWD)
-	meta := compactDirectoryLabel(location) + " · " + chatModelLabel(view.model) + " · 当前 CLI 登录"
+	meta := compactDirectoryLabel(location) + " · " + composerModelLabel(w.composerState(view), conversation.Composer.Model) + " · 当前 CLI 登录"
 	ui.Row(c, func() {
 		pickerIcon(c, agentPickerRow{key: string(provider.ID), label: provider.Name})
 		if view.title == "" && conversation.Title == "" && len(view.rows) == 0 {
@@ -74,7 +72,8 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 			w.continueChatInTerminal(view, conversation, tab.ID)
 		}
 		options := []ui.MenuItem{
-			{Key: "fork", Label: "派生会话", Icon: lucide.GitFork, Disabled: blocked},
+			{Key: "fork", Label: "分叉对话", Icon: lucide.GitFork, Disabled: conversation.Key.NativeID == "" ||
+				conversation.PendingHandoff.ID != "" || agent.SessionSupportFor(provider.ID).Fork != agent.Supported},
 			{Key: "context", Label: "用上下文新建", Icon: lucide.MessageCircle, Disabled: len(view.rows) == 0},
 			{Key: "id", Label: "复制对话 ID", Icon: lucide.Copy, Disabled: conversation.Key.NativeID == ""},
 			{Divider: true},
@@ -84,7 +83,8 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 			ui.Icon(c, lucide.Ellipsis).Size(16).Color(c.Theme.TextSecondary)
 		}).Clicked() {
 		case "fork":
-			w.forkFromChat(view, conversation, provider.ID != "codex" || view.host == nil)
+			w.forkTerminalConversation(ipc.Control{SessionID: w.view.session, TabID: tab.ID,
+				Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation}})
 		case "context":
 			w.openChatContext(provider.ID, "", conversation.CWD, "", chatForkDraft(view))
 		case "id":
@@ -217,15 +217,15 @@ func (w *Window) chatWelcome(c *ui.Context, conversation model.Conversation, vie
 		ui.Text(c, "和 "+provider.Name+" 开始对话").Size(20).Weight(text.Semibold)
 		location := homePath(w.home, conversation.CWD)
 		ui.Tooltip(c, location, func() {
-			ui.Text(c, compactDirectoryLabel(location)+" · "+chatModelLabel(view.model)).Size(12).Secondary().NoWrap().Ellipsis()
+			ui.Text(c, compactDirectoryLabel(location)+" · "+composerModelLabel(w.composerState(view), conversation.Composer.Model)).Size(12).Secondary().NoWrap().Ellipsis()
 		})
 	}, layout.Middle(), layout.Gap(8), layout.PadVH(0, 10))
 	if conversation.Owner.Surface != "chat" {
 		return
 	}
-	if provider.ID == "claude" && !conversation.Trusted && conversation.Key.NativeID == "" {
+	if agent.ChatNeedsTrust(provider.ID) && !conversation.Trusted && conversation.Key.NativeID == "" {
 		ui.Row(c, func() {
-			ui.Text(c, "允许 Claude Code 在这个目录运行后即可发送。").Size(12).Secondary().Layout(layout.Grow(1), layout.MinW(0))
+			ui.Text(c, "允许 "+provider.Name+" 在这个目录运行后即可发送。").Size(12).Secondary().Layout(layout.Grow(1), layout.MinW(0))
 			if ui.Button(c, "信任目录并启动").Small().Disabled(view.sending).Clicked() {
 				w.operateChat(view, conversation, "chatWake", ipc.ChatRequest{Trusted: true}, nil)
 			}
@@ -343,6 +343,7 @@ func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view
 			Bg(c.Theme.ItemHoverBg).Border(1, c.Theme.BorderSecondary).Radius(7)
 	}
 	w.chatComposer(c, conversation, view, provider)
+	w.composerStatus(c, conversation)
 }
 
 func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
@@ -376,7 +377,7 @@ func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, vi
 		}
 		view.composerFocused = field.Focused()
 		w.chatComposerActions(c, conversation, view, provider)
-	}, layout.PadVH(6, 9), layout.Gap(4), layout.Margin(geom.Insets{Bottom: 14})).
+	}, layout.PadVH(6, 9), layout.Gap(4)).
 		Border(1, c.Theme.BorderSecondary).Radius(12)
 }
 
@@ -392,82 +393,6 @@ func chatContextPreview(c *ui.Context, quoted string, open bool, toggle func()) 
 			ui.Scroll(c, func() { ui.RichText(c, ui.Span{Text: quoted, Mono: true}).Size(12).Pre() }, layout.H(105))
 		}
 	}, layout.MinW(0), layout.Gap(4))
-}
-
-func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
-	ui.Row(c, func() {
-		models := []ui.MenuItem{{Key: "default", Label: "CLI 默认模型"}, {Key: "custom", Label: "输入模型 ID…"}}
-		if provider.ID == "claude" {
-			models = append(models, ui.MenuItem{Key: "sonnet", Label: "Sonnet"}, ui.MenuItem{Key: "opus", Label: "Opus"}, ui.MenuItem{Key: "haiku", Label: "Haiku"})
-		}
-		switch choice := chatDropdown(c, chatModelLabel(view.model), models); choice {
-		case "default":
-			view.model = ""
-		case "custom":
-			view.customModel = true
-		case "":
-		default:
-			view.model = choice
-		}
-		effort := map[string]string{"": "默认", "low": "低", "medium": "中", "high": "高", "xhigh": "很高"}[view.effort]
-		switch choice := chatDropdown(c, "思考 "+effort, []ui.MenuItem{
-			{Key: "default", Label: "默认强度"}, {Key: "low", Label: "低"}, {Key: "medium", Label: "中"}, {Key: "high", Label: "高"}, {Key: "xhigh", Label: "很高"},
-		}); choice {
-		case "default":
-			view.effort = ""
-		case "":
-		default:
-			view.effort = choice
-		}
-		attachments := []ui.MenuItem{{Key: "file", Label: "@ 引用文件", Icon: lucide.FileText}, {Key: "terminal", Label: "引用终端输出", Icon: lucide.Terminal}}
-		if provider.ID == "codex" {
-			attachments = append(attachments, ui.MenuItem{Key: "image", Label: "添加图片", Icon: lucide.Image})
-		}
-		switch chatDropdown(c, "@ 附件", attachments) {
-		case "file":
-			w.pickChatReference(conversation, view)
-		case "terminal":
-			w.attachChatTerminal(conversation, view)
-		case "image":
-			w.pickChatImage(view)
-		}
-		ui.Row(c, func() {}, layout.Grow(1), layout.MinW(0))
-		if view.host != nil && view.host.Working {
-			view.submit = false
-			if ui.Button(c, "停止").Icon(lucide.Square).Small().Disabled(view.sending).Clicked() {
-				w.operateChat(view, conversation, "chatInterrupt", ipc.ChatRequest{}, nil)
-			}
-			return
-		}
-		blocked := view.sending || view.host == nil || conversation.PendingHandoff.ID != "" ||
-			strings.TrimSpace(view.draft) == "" && view.context == "" && len(view.images) == 0
-		clicked := ui.Button(c, "↑").A11yLabel("发送").Small().Primary().Disabled(blocked).Clicked()
-		if (clicked || view.submit) && !blocked {
-			draft, quoted := view.draft, view.context
-			w.operateChat(view, conversation, "chatSend", ipc.ChatRequest{ClientID: rand.Text(), Text: draft, Context: quoted,
-				Model: view.model, Effort: view.effort, Images: view.images}, func(ipc.Result) {
-				if view.draft == draft {
-					view.draft = ""
-				}
-				if view.context == quoted {
-					view.context, view.contextOpen = "", false
-				}
-				view.images = nil
-				w.scheduleChatDraft(conversation, view)
-			})
-		}
-		view.submit = false
-	}, layout.Middle(), layout.Gap(6), layout.PadVH(0, 4))
-	if view.customModel {
-		modal := ui.Modal(c, &view.customModel, "聊天模型").Width(360).NoFooter()
-		modal.Body(func() {
-			ui.Input(c, &view.model).A11yLabel("聊天模型").Placeholder("CLI 默认模型")
-			if ui.Button(c, "完成").Small().Clicked() {
-				view.model = strings.TrimSpace(view.model)
-				view.customModel = false
-			}
-		})
-	}
 }
 
 func chatDropdown(c *ui.Context, label string, options []ui.MenuItem) string {

@@ -251,6 +251,9 @@ type Window struct {
 	hookDiff                           string
 	settingsError                      string
 	hookPreview                        bool
+	codexHookPreview                   ipc.Result
+	codexHookPreviewOpen               bool
+	agentHookMode                      model.AgentHookMode
 	hookRisk                           bool
 	renameID, renameName               string
 	renameFocus                        bool
@@ -552,7 +555,7 @@ func (w *Window) call(request ipc.Control, done func(ipc.Result)) {
 	w.problem = ""
 	go func() {
 		timeout := 8 * time.Second
-		if request.Op == "chatCreate" || request.Op == "terminalToChat" {
+		if request.Op == "chatCreate" || request.Op == "terminalToChat" || request.Op == "terminalFork" {
 			timeout = 40 * time.Second
 		} else if request.Command.AgentKind() == model.Claude || request.Command.AgentKind() == model.Codex || request.Command.Kind == model.AgentTool || request.Op == "remoteAgentTerminal" {
 			timeout = 26 * time.Second
@@ -658,7 +661,7 @@ func (w *Window) shortcuts() {
 			return false
 		}
 		view := w.chats[tab.ConversationID]
-		if view == nil || !view.composerFocused || view.customModel {
+		if view == nil || !view.composerFocused || view.composer.modelsOpen || view.composer.confirmOpen {
 			return false
 		}
 		if k.Event.Down && !k.Event.Repeat {

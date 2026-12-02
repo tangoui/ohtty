@@ -12,6 +12,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agenthook"
 	"github.com/tangoui/ohtty/internal/daemon"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/window"
 	"github.com/tangoui/tango"
@@ -177,8 +178,17 @@ func run() error {
 }
 
 func main() {
+	if err := envscrub.ScrubProcess(); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "exec-clean":
+			if len(os.Args) < 3 {
+				os.Exit(2)
+			}
+			os.Exit(invokeOriginal(os.Args[2:]))
 		case "hooks":
 			if err := migrateHooks(os.Args[2:]); err != nil {
 				log.Print(err)

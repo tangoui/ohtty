@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
@@ -36,6 +37,7 @@ func launchPTYHost(profile ipc.Profile, pane, name string, config hostConfig) (*
 		return nil, ipc.HostState{}, err
 	}
 	cmd := exec.Command(executable, hostArguments(profile, pane, name)...)
+	cmd.Env = envscrub.Environ()
 	cmd.Stdin = bytes.NewReader(data)
 	detachHost(cmd)
 	if err := cmd.Start(); err != nil {

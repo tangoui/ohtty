@@ -29,6 +29,9 @@ type HookReport struct {
 	Reason                             model.Reason
 	ClearApproval                      bool
 	ClearAnswer                        bool
+	Identity                           bool `json:",omitempty"`
+	Prompt                             bool `json:",omitempty"`
+	Origin, Event, Startup             string
 	ToolUseID                          string
 }
 
@@ -75,30 +78,36 @@ type Control struct {
 	Chat            ChatRequest       `json:",omitzero"`
 }
 
+type CodexHookDeclaration struct {
+	Event, Command, Hash string
+}
+
 type Result struct {
-	LegacyPalettePanes []string              `json:",omitempty"`
-	RemoteOutput       *RemoteOutput         `json:",omitempty"`
-	Transfers          []FileTransfer        `json:",omitempty"`
-	ForwardRules       []model.SSHForward    `json:",omitempty"`
-	SSHKnown           []auth.KnownHostEntry `json:",omitempty"`
-	SSH                *model.SSHStatus      `json:",omitempty"`
-	SSHHosts           []model.SSHHost       `json:",omitempty"`
-	SSHWarnings        []string              `json:",omitempty"`
-	SessionID          string                `json:",omitempty"`
-	PaneID             string                `json:",omitempty"`
-	TabID              string                `json:",omitempty"`
-	State              *model.State          `json:",omitempty"`
-	Error              string                `json:",omitempty"`
-	Code               string                `json:",omitempty"`
-	Attention          *model.Attention      `json:",omitempty"`
-	Inspect            *InspectionResult     `json:",omitempty"`
-	Host               *HostState            `json:",omitempty"`
-	Agents             []agent.Inventory     `json:",omitempty"`
-	ToolPlan           *agent.ToolPlan       `json:",omitempty"`
-	Chat               *ChatResult           `json:",omitempty"`
-	ChatHost           *ChatHostSnapshot     `json:",omitempty"`
-	ToolQueued         bool                  `json:",omitempty"`
-	ChatCandidates     []ChatCandidate       `json:",omitempty"`
+	CodexHooks         []CodexHookDeclaration `json:",omitempty"`
+	CodexHookConsent   string                 `json:",omitempty"`
+	LegacyPalettePanes []string               `json:",omitempty"`
+	RemoteOutput       *RemoteOutput          `json:",omitempty"`
+	Transfers          []FileTransfer         `json:",omitempty"`
+	ForwardRules       []model.SSHForward     `json:",omitempty"`
+	SSHKnown           []auth.KnownHostEntry  `json:",omitempty"`
+	SSH                *model.SSHStatus       `json:",omitempty"`
+	SSHHosts           []model.SSHHost        `json:",omitempty"`
+	SSHWarnings        []string               `json:",omitempty"`
+	SessionID          string                 `json:",omitempty"`
+	PaneID             string                 `json:",omitempty"`
+	TabID              string                 `json:",omitempty"`
+	State              *model.State           `json:",omitempty"`
+	Error              string                 `json:",omitempty"`
+	Code               string                 `json:",omitempty"`
+	Attention          *model.Attention       `json:",omitempty"`
+	Inspect            *InspectionResult      `json:",omitempty"`
+	Host               *HostState             `json:",omitempty"`
+	Agents             []agent.Inventory      `json:",omitempty"`
+	ToolPlan           *agent.ToolPlan        `json:",omitempty"`
+	Chat               *ChatResult            `json:",omitempty"`
+	ChatHost           *ChatHostSnapshot      `json:",omitempty"`
+	ToolQueued         bool                   `json:",omitempty"`
+	ChatCandidates     []ChatCandidate        `json:",omitempty"`
 }
 
 type HostState struct {

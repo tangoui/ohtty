@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/tangoui/ohtty/internal/envscrub"
 )
 
 type JSONProcess struct {
@@ -29,9 +30,10 @@ func StartJSONProcess(ctx context.Context, request StartRequest, args []string) 
 	}
 	cmd := exec.CommandContext(ctx, request.Instance.Path, args...)
 	cmd.Dir = request.Directory
-	cmd.Env = request.Env
-	if cmd.Env == nil {
-		cmd.Env = os.Environ()
+	if request.Env == nil {
+		cmd.Env = envscrub.Environ()
+	} else {
+		cmd.Env = envscrub.Filter(request.Env)
 	}
 	if request.Instance.SearchPath != "" {
 		cmd.Env = append(cmd.Env, "PATH="+request.Instance.SearchPath)

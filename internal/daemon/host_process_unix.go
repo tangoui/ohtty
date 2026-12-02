@@ -4,13 +4,13 @@ package daemon
 
 import (
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"golang.org/x/sys/unix"
 )
@@ -22,7 +22,7 @@ func processKey(pid int) string {
 		return ""
 	}
 	cmd := exec.Command("/bin/ps", "-p", strconv.Itoa(pid), "-o", "lstart=,stat=")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(envscrub.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	parts := strings.Fields(string(out))
 	if err != nil || len(parts) < 2 || strings.HasPrefix(parts[len(parts)-1], "Z") {

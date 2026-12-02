@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/pty"
@@ -148,7 +149,7 @@ func buildToolPlan(request agent.ToolRequest) (agent.ToolPlan, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, plan.Executable, "root", "--global")
-		cmd.Env = append(os.Environ(), "PATH="+path)
+		cmd.Env = append(envscrub.Environ(), "PATH="+path)
 		cmd.WaitDelay = 250 * time.Millisecond
 		output, err := cmd.Output()
 		root, resolveErr := filepath.EvalSymlinks(strings.TrimSpace(string(output)))
@@ -269,7 +270,7 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 	}
 	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: id, Installer: plan.InstallerGroup()}
 	options := pty.Options{Path: plan.Executable, Args: append([]string{plan.Executable}, plan.Args...), Dir: directory, Cols: 80, Rows: 24}
-	options.Env = append(os.Environ(), "PATH="+plan.SearchPath)
+	options.Env = append(envscrub.Environ(), "PATH="+plan.SearchPath)
 	if len(request.ToolCleanup) > 0 {
 		executable, err := os.Executable()
 		if err != nil {

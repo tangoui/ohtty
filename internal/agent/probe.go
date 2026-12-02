@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,7 +136,7 @@ func readVersion(ctx context.Context, instance Instance) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, instance.Path, "--version")
-	cmd.Env = append(os.Environ(), "PATH="+instance.SearchPath)
+	cmd.Env = append(envscrub.Environ(), "PATH="+instance.SearchPath)
 	cmd.WaitDelay = 250 * time.Millisecond
 	var output versionOutput
 	cmd.Stdout, cmd.Stderr = &output, &output

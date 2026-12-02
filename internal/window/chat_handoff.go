@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -23,18 +24,18 @@ func terminalChatEligible(tab *model.Tab, pane *model.Pane) bool {
 		return false
 	}
 	return isChatAgentPane(pane) || pane.Command.Kind == model.Shell && !pane.AgentStartedAt.IsZero() &&
-		(pane.Agent == model.Claude || pane.Agent == model.Codex)
+		agent.SessionSupportFor(agent.ID(pane.Agent)).Chat
 }
 
 func isChatAgentPane(pane *model.Pane) bool {
 	if pane.Status == model.Running && pane.Command.Kind == model.Shell {
-		return pane.Foreground == string(model.Claude) || pane.Foreground == string(model.Codex)
+		return agent.SessionSupportFor(agent.DetectProgram(pane.Foreground)).Chat
 	}
 	kind := pane.Agent
 	if kind == "" {
 		kind = pane.Command.AgentKind()
 	}
-	return kind == model.Claude || kind == model.Codex
+	return agent.SessionSupportFor(agent.ID(kind)).Chat
 }
 
 func (w *Window) tabChatPane(tab model.Tab) string {
@@ -126,7 +127,7 @@ func (w *Window) chatTerminalBanner(c *ui.Context, conversation model.Conversati
 				}
 			} else {
 				label := "在聊天中接管"
-				if conversation.Key.AgentID == "claude" && !w.chatDirectoryTrusted(conversation.CWD) {
+				if agent.ChatNeedsTrust(conversation.Key.AgentID) && !w.chatDirectoryTrusted(conversation.CWD) {
 					label = "信任目录并接管"
 				}
 				if w.busy {

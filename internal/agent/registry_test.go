@@ -52,12 +52,17 @@ func TestProbeGUIAndLoginPATH(t *testing.T) {
 }
 
 func TestTerminalLaunchArgv(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_CHILD_SESSION", "fixture")
+	t.Setenv("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "0")
 	path := filepath.Join(t.TempDir(), "CLI tools", "claude")
 	got, err := TerminalLaunch(Instance{AgentID: "claude-agent-teams", Path: path}, LaunchOptions{Directory: t.TempDir(), Model: "sonnet", Effort: "high"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(got.Args, []string{path, "--model", "sonnet", "--effort", "high"}) || !slices.Contains(got.Env, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1") {
-		t.Fatalf("launch = %+v", got)
+		t.Fatalf("unexpected launch arguments or missing Agent Teams override: %v", got.Args)
+	}
+	if slices.Contains(got.Env, "CLAUDE_CODE_CHILD_SESSION=fixture") || slices.Contains(got.Env, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0") {
+		t.Fatal("launch kept markers or overrides from the parent session")
 	}
 }

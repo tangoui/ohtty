@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tangoui/ohtty/internal/appenv"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/tango/sys/pty"
 )
 
@@ -24,7 +25,7 @@ func Prepare(root string, opts *pty.Options) error {
 	}
 	env := opts.Env
 	if env == nil {
-		env = os.Environ()
+		env = envscrub.Environ()
 	}
 	if appenv.FromList(env, "SHELL_INTEGRATED") != "" {
 		return nil

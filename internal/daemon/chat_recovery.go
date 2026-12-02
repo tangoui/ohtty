@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
@@ -40,15 +41,19 @@ func detachedChatProcess(endpoint ipc.Profile, instance string) bool {
 }
 
 func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
+	return d.wakeChatWithComposer(request, false)
+}
+
+func (d *Daemon) wakeChatWithComposer(request ipc.Control, restartForBypass bool) ipc.Result {
 	if !d.hosted {
 		return fail(ipc.ErrProtocol)
 	}
 	d.mu.Lock()
 	conversation, exists := d.state.Conversations[request.Chat.ConversationID]
 	d.mu.Unlock()
-	confirmTrust := exists && conversation.Key.AgentID == "claude" && conversation.Key.NativeID == "" && !conversation.Trusted && request.Chat.Trusted
+	confirmTrust := exists && agent.ChatNeedsTrust(conversation.Key.AgentID) && conversation.Key.NativeID == "" && !conversation.Trusted && request.Chat.Trusted
 	if !exists || conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation ||
-		!confirmTrust && !validAgentID(conversation.Key.NativeID) {
+		!confirmTrust && !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) && !(restartForBypass && conversation.Key.NativeID == "") {
 		return fail(errors.New("对话缺少可验证的恢复身份"))
 	}
 	profileID, err := chatIdentity(conversation.Key.AgentID)
@@ -56,7 +61,7 @@ func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
 		return fail(errors.New("厂商登录目录已变化，请使用原账号恢复"))
 	}
 	lock := ""
-	if !confirmTrust {
+	if conversation.Key.NativeID != "" {
 		lock, err = chatWriterLock(conversation.Key)
 		if err != nil {
 			return fail(err)
@@ -79,12 +84,20 @@ func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
 	d.mu.Lock()
 	next := d.state.Clone()
 	entry := next.Conversations[conversation.ID]
+	if restartForBypass && !confirmedClaudeBypass(entry, request.Chat) {
+		d.mu.Unlock()
+		return fail(errors.New("Claude 权限选择已变化"))
+	}
+	command.ClaudeAllowBypass = restartForBypass
 	if entry.Owner != conversation.Owner || entry.PendingHandoff != conversation.PendingHandoff {
 		d.mu.Unlock()
 		return fail(errors.New("对话归属已变化"))
 	}
 	entry.Owner.Instance = rand.Text()
 	entry.Owner.Generation++
+	if restartForBypass {
+		entry.ComposerConfirmation = entry.Owner.Generation
+	}
 	entry.PendingHandoff = model.Handoff{ID: rand.Text(), Target: "chat", Stage: "starting"}
 	next.Conversations[entry.ID] = entry
 	err = d.save(next)
@@ -93,7 +106,7 @@ func (d *Daemon) wakeChat(request ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	config := chatHostConfig{ConversationID: entry.ID, Instance: entry.Owner.Instance, Generation: entry.Owner.Generation,
-		Token: rand.Text(), Start: command, WriterLock: lock}
+		Token: rand.Text(), Start: command, WriterLock: lock, Key: entry.Key}
 	snapshot, err := launchChatHost(d.profile, config)
 	if err != nil && !errors.Is(err, os.ErrProcessDone) {
 		d.finishChatHandoff(entry, "target-failed", err.Error())

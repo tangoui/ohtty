@@ -26,11 +26,12 @@ func CodexCompletionSummary(message string) string {
 type Reason string
 
 const (
-	Approval Reason = "approval"
-	Answer   Reason = "answer"
-	Inferred Reason = "inferred"
-	Failure  Reason = "failure"
-	Done     Reason = "done"
+	Approval       Reason = "approval"
+	Answer         Reason = "answer"
+	Inferred       Reason = "inferred"
+	Failure        Reason = "failure"
+	Done           Reason = "done"
+	TerminalNotice Reason = "terminal-notice"
 )
 
 func (r Reason) Label() string {
@@ -45,6 +46,8 @@ func (r Reason) Label() string {
 		return "失败"
 	case Done:
 		return "跑完"
+	case TerminalNotice:
+		return "终端提醒"
 	}
 	return ""
 }
@@ -61,6 +64,8 @@ func (r Reason) Priority() int {
 		return 70
 	case Done:
 		return 60
+	case TerminalNotice:
+		return 55
 	}
 	return 0
 }

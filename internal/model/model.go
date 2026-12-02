@@ -76,6 +76,7 @@ func (c Command) AgentKind() CommandKind {
 }
 
 type Pane struct {
+	ForkedFrom       string      `json:"forkedFrom,omitempty"`
 	AgentProfile     string      `json:"agentProfile,omitempty"`
 	AgentDirectory   string      `json:"agentDirectory,omitempty"`
 	AgentStartedAt   time.Time   `json:"agentStartedAt,omitzero"`
@@ -122,17 +123,34 @@ type Session struct {
 	FileRoot        string `json:"fileRoot,omitempty"`
 }
 
+type AgentHookMode string
+
+const (
+	AgentHooksGlobal    AgentHookMode = "global"
+	AgentHooksPerLaunch AgentHookMode = "per-launch"
+)
+
 type Settings struct {
-	AgentPaths      map[agent.ID]string          `json:"agentPaths,omitempty"`
-	AgentChoices    map[string]AgentLaunchChoice `json:"agentChoices,omitempty"`
-	DisableHistory  bool                         `json:"disableTerminalHistory,omitempty"`
-	RestoreCommands string                       `json:"restoreCommands,omitempty"`
-	ExcludeRestore  []string                     `json:"excludeRestore,omitempty"`
-	HistoryEpoch    uint64                       `json:"terminalHistoryEpoch,omitempty"`
-	StartAtLogin    bool                         `json:"startAtLogin"`
-	Notifications   NotificationSettings         `json:"notifications,omitzero"`
-	Recents         []string                     `json:"recentDirectories,omitempty"`
-	DefaultDir      string                       `json:"defaultDirectory,omitempty"`
+	ChatComposers    map[string]agent.ComposerSelection `json:"chatComposers,omitempty"`
+	AgentHookMode    AgentHookMode                      `json:"agentHookMode,omitempty"`
+	CodexHookConsent string                             `json:"codexHookConsent,omitempty"`
+	AgentPaths       map[agent.ID]string                `json:"agentPaths,omitempty"`
+	AgentChoices     map[string]AgentLaunchChoice       `json:"agentChoices,omitempty"`
+	DisableHistory   bool                               `json:"disableTerminalHistory,omitempty"`
+	RestoreCommands  string                             `json:"restoreCommands,omitempty"`
+	ExcludeRestore   []string                           `json:"excludeRestore,omitempty"`
+	HistoryEpoch     uint64                             `json:"terminalHistoryEpoch,omitempty"`
+	StartAtLogin     bool                               `json:"startAtLogin"`
+	Notifications    NotificationSettings               `json:"notifications,omitzero"`
+	Recents          []string                           `json:"recentDirectories,omitempty"`
+	DefaultDir       string                             `json:"defaultDirectory,omitempty"`
+}
+
+func (s Settings) HookMode() AgentHookMode {
+	if s.AgentHookMode == AgentHooksPerLaunch {
+		return AgentHooksPerLaunch
+	}
+	return AgentHooksGlobal
 }
 
 type AgentLaunchChoice struct {
@@ -154,7 +172,7 @@ type State struct {
 }
 
 func NewState() State {
-	return State{SchemaVersion: 1, Settings: Settings{StartAtLogin: true}}
+	return State{SchemaVersion: 1, Settings: Settings{StartAtLogin: true, AgentHookMode: AgentHooksPerLaunch}}
 }
 
 func (s State) Clone() State {
@@ -165,6 +183,7 @@ func (s State) Clone() State {
 	s.Conversations = maps.Clone(s.Conversations)
 	s.Attention = s.Attention.Clone()
 	s.Settings.AgentChoices = maps.Clone(s.Settings.AgentChoices)
+	s.Settings.ChatComposers = maps.Clone(s.Settings.ChatComposers)
 	s.Settings.AgentPaths = maps.Clone(s.Settings.AgentPaths)
 	s.Settings.Notifications = s.Settings.Notifications.clone()
 	s.Settings.Recents = slices.Clone(s.Settings.Recents)

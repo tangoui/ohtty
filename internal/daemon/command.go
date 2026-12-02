@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/envscrub"
 
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -82,13 +83,17 @@ func (d *Daemon) startPreparedPane(sessionID string, command model.Command, id, 
 }
 
 func (d *Daemon) startPreparedPaneMode(sessionID string, command model.Command, id, agentID, sessionName string, restore bool, pending string, options pty.Options, title string, palette *ipc.TerminalPalette, codexShared bool, writerLock ...string) (model.Pane, *terminal, error) {
+	return d.startPreparedAgentPane(sessionID, command, id, agentID, sessionName, restore, pending, options, title, palette, codexShared, false, writerLock...)
+}
+
+func (d *Daemon) startPreparedAgentPane(sessionID string, command model.Command, id, agentID, sessionName string, restore bool, pending string, options pty.Options, title string, palette *ipc.TerminalPalette, codexShared, fork bool, writerLock ...string) (model.Pane, *terminal, error) {
 	dir := options.Dir
 	if id == "" {
 		id = rand.Text()
 	}
 	instance := rand.Text()
 	if options.Env == nil {
-		options.Env = os.Environ()
+		options.Env = envscrub.Environ()
 	}
 	options.Env = withTerminalColorEnv(options.Env, palette)
 	options.Env = append(options.Env,
@@ -102,25 +107,24 @@ func (d *Daemon) startPreparedPaneMode(sessionID string, command model.Command, 
 			options.Env = append(options.Env, "OHTTY_RECOVERY_COMMAND="+pending)
 		}
 	}
-	provider := command.AgentKind()
+	provider := model.CommandKind(agent.SessionProvider(agent.ID(command.AgentKind())))
 	if command.Kind == model.Custom {
 		provider = commandAgent(command.Text)
 	}
-	if validAgentID(agentID) {
-		switch command.AgentKind() {
-		case model.Claude:
-			options.Args = append(options.Args, "--resume", agentID)
-		case model.Codex:
-			options.Args = append(options.Args, "resume", agentID)
-		}
-	} else if restore {
-		switch command.AgentKind() {
+	var resourceLease string
+	if command.Kind != model.Custom {
+		resourceLease = d.prepareAgentHooks(provider, &options, instance, codexShared)
+	}
+	if resume := agent.SessionResumeArgs(agent.ID(provider), agentID); !fork && len(resume) != 0 && command.Kind != model.Custom {
+		options.Args = append(options.Args, resume...)
+	} else if restore && !fork {
+		switch provider {
 		case model.Claude:
 			options.Args = append(options.Args, "--continue")
 		case model.Codex:
 			options.Args = append(options.Args, "resume", "--last")
 		}
-	} else if provider == model.Claude && command.Kind != model.Custom {
+	} else if (provider == model.Claude || provider == "qwen-code") && command.Kind != model.Custom && !fork {
 		agentID = newClaudeSessionID()
 		options.Args = append(options.Args, "--session-id", agentID)
 	}
@@ -129,7 +133,7 @@ func (d *Daemon) startPreparedPaneMode(sessionID string, command model.Command, 
 	}
 	now := time.Now()
 	pane := model.Pane{ID: id, Command: command, Status: model.Running, LastCommand: title, AgentID: agentID, CurrentDir: dir, LastActivity: now}
-	if provider == model.Claude || provider == model.Codex {
+	if agent.SessionSupportFor(agent.ID(provider)).Resume == agent.Supported {
 		pane.Agent, pane.AgentStartedAt, pane.AgentDirectory = provider, now, dir
 		pane.AgentProfile, _ = chatIdentity(agent.ID(provider))
 	}
@@ -141,7 +145,9 @@ func (d *Daemon) startPreparedPaneMode(sessionID string, command model.Command, 
 				sessionName = filepath.Base(dir)
 			}
 		}
-		config := hostConfig{Session: sessionID, Instance: instance, Token: rand.Text() + rand.Text(), Options: options, RestoreHistory: restore, TerminalPalette: palette}
+		config := hostConfig{Session: sessionID, Instance: instance, Token: rand.Text() + rand.Text(), Options: options, RestoreHistory: restore, TerminalPalette: palette, ResourceLease: resourceLease}
+		config.AgentTeams = command.Kind == model.AgentTool && command.AgentName == "claude-agent-teams"
+		config.QwenEvents = provider == "qwen-code" && command.Kind != model.Custom && qwenJSONFileSupported(options)
 		if len(writerLock) > 0 {
 			config.WriterLock = writerLock[0]
 		}
@@ -149,7 +155,7 @@ func (d *Daemon) startPreparedPaneMode(sessionID string, command model.Command, 
 		if err != nil {
 			return model.Pane{}, nil, err
 		}
-		term.agentKind = command.AgentKind()
+		term.agentKind = provider
 		term.fallbackOnExit = restore && (term.agentKind == model.Claude || term.agentKind == model.Codex)
 		if command.Kind == model.Custom {
 			term.agentKind = commandAgent(command.Text)
@@ -289,7 +295,7 @@ func commandOptionsWithPath(dir string, command model.Command, preferred string)
 				}
 			}
 			if err == nil {
-				opts.Env = append(os.Environ(), "PATH="+path)
+				opts.Env = append(envscrub.Environ(), "PATH="+path)
 			}
 		}
 		if err != nil {

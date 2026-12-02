@@ -55,9 +55,9 @@ func terminalConversationIdentity(pane model.Pane) (model.ConversationKey, error
 	if kind == "" {
 		kind = pane.Command.AgentKind()
 	}
-	id := agent.ID(kind)
-	if chatAdapter(id) == nil || pane.AgentID != "" && !validAgentID(pane.AgentID) {
-		return model.ConversationKey{}, errors.New("没有可确认的 Claude 或 Codex 对话 ID")
+	id := agent.SessionProvider(agent.ID(kind))
+	if chatAdapter(id) == nil || pane.AgentID != "" && !agent.ValidSessionID(id, pane.AgentID) {
+		return model.ConversationKey{}, errors.New("没有可确认的厂商对话 ID")
 	}
 	profile, err := chatIdentity(id)
 	if err == nil && pane.AgentProfile != "" && pane.AgentProfile != profile {
@@ -119,7 +119,7 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if targetID != "" {
 		targetKey := targetConversation.Key
 		if targetConversation.Owner.Surface != "terminal" || targetConversation.Owner.Instance != pane.ID ||
-			targetKey.AgentID != key.AgentID || targetKey.ProfileID != key.ProfileID || !validAgentID(targetKey.NativeID) {
+			targetKey.AgentID != key.AgentID || targetKey.ProfileID != key.ProfileID || !agent.ValidSessionID(targetKey.AgentID, targetKey.NativeID) {
 			return fail(errors.New("源终端已不再持有此对话"))
 		}
 		key.NativeID = targetKey.NativeID
@@ -144,11 +144,11 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 			}
 		}
 	}
-	if key.NativeID == "" || !terminalWriterReleased(pane) || key.AgentID == "claude" && !request.Chat.Trusted && request.Chat.DeferTrust {
+	if key.NativeID == "" || !terminalWriterReleased(pane) || agent.ChatNeedsTrust(key.AgentID) && !request.Chat.Trusted && request.Chat.DeferTrust {
 		result := d.showTerminalChat(request.SessionID, cwd, pane, key)
 		result.ChatCandidates = candidates
 		if request.Chat.Takeover && key.NativeID != "" && !terminalWriterReleased(pane) &&
-			(key.AgentID != "claude" || request.Chat.Trusted) && result.Error == "" && result.State != nil {
+			(!agent.ChatNeedsTrust(key.AgentID) || request.Chat.Trusted) && result.Error == "" && result.State != nil {
 			target := result.State.Session(result.SessionID).Tab(result.TabID)
 			conversation := result.State.Conversations[target.ConversationID]
 			if conversation.Owner.Surface != "terminal" {
@@ -172,8 +172,8 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 		return result
 	}
 	d.mu.Unlock()
-	if key.AgentID == "claude" && !request.Chat.Trusted {
-		return fail(errors.New("请确认工作目录后再交接 Claude"))
+	if agent.ChatNeedsTrust(key.AgentID) && !request.Chat.Trusted {
+		return fail(errors.New("请确认工作目录后再续接此对话"))
 	}
 	command, err := d.chatCommand(key.AgentID, cwd, key.NativeID, request.Chat.Trusted)
 	if err != nil {
@@ -405,7 +405,7 @@ func (d *Daemon) chatToTerminal(request ipc.Control) ipc.Result {
 	conversation, exists := next.Conversations[request.Chat.ConversationID]
 	session := next.Session(request.SessionID)
 	if !exists || session == nil || session.Tab(request.TabID) == nil || session.Tab(request.TabID).ConversationID != conversation.ID ||
-		conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation || !validAgentID(conversation.Key.NativeID) ||
+		conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation || !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) ||
 		conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Stage == "releasing" {
 		d.mu.Unlock()
 		return fail(errors.New("对话尚未保存或正在交接"))
@@ -482,7 +482,7 @@ func (d *Daemon) reopenChatTerminal(request ipc.Control) ipc.Result {
 func (d *Daemon) startConversationPane(session model.Session, previous model.Pane, restore bool) (model.Pane, *terminal, error) {
 	conversation, exists := d.state.Conversations[previous.ConversationID]
 	if !exists || conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != previous.ID ||
-		conversation.PendingHandoff.ID != "" || !validAgentID(conversation.Key.NativeID) {
+		conversation.PendingHandoff.ID != "" || !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) {
 		return previous, nil, errors.New("此对话已由另一处持有")
 	}
 	profile, err := chatIdentity(conversation.Key.AgentID)

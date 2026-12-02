@@ -94,7 +94,7 @@ func (w *Window) chatDirectoryTrusted(directory string) bool {
 		return true
 	}
 	for _, conversation := range w.state.Conversations {
-		if conversation.Key.AgentID == "claude" && conversation.CWD == directory && conversation.Trusted {
+		if agent.ChatNeedsTrust(conversation.Key.AgentID) && conversation.CWD == directory && conversation.Trusted {
 			return true
 		}
 	}
@@ -116,7 +116,7 @@ func (w *Window) openChatContext(provider agent.ID, pane, directory, draft, quot
 		sessionID, pane, directory = "", "", w.home
 	}
 	w.call(ipc.Control{Op: "chatCreate", SessionID: sessionID, PaneID: pane, Dir: directory,
-		Chat: ipc.ChatRequest{AgentID: provider, Trusted: provider == "claude" && w.chatDirectoryTrusted(directory),
+		Chat: ipc.ChatRequest{AgentID: provider, Trusted: agent.ChatNeedsTrust(provider) && w.chatDirectoryTrusted(directory),
 			DeferTrust: true, Text: draft, Context: quoted}}, func(result ipc.Result) { w.openDraftChat(result, "") })
 }
 
@@ -147,4 +147,12 @@ func chatForkDraft(view *chatView) string {
 		}
 	}
 	return chatContextDraft("原对话", body.String())
+}
+
+func (w *Window) forkTerminalConversation(request ipc.Control) {
+	request.Op = "terminalFork"
+	w.call(request, func(result ipc.Result) {
+		w.activateTabLocally(result.TabID)
+		w.setPane(result.PaneID)
+	})
 }

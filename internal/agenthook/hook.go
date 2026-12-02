@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	agentcatalog "github.com/tangoui/ohtty/internal/agent"
@@ -28,6 +29,9 @@ type payload struct {
 	TurnID           string `json:"turn-id"`
 	Tool             string `json:"tool_name"`
 	ToolUseID        string `json:"tool_use_id"`
+	StructuredTurnID string `json:"turn_id"`
+	Source           string `json:"source"`
+	AgentType        string `json:"agent_type"`
 	ToolInput        struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
@@ -39,15 +43,23 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 		return ipc.HookReport{}, errors.New("invalid hook input")
 	}
 	report := ipc.HookReport{Agent: model.CommandKind(agent), AgentID: model.SafeSummary(p.SessionID), TurnID: model.SafeSummary(p.TurnID)}
+	report.Event = p.Event
+	report.Startup = p.Source
+	if report.TurnID == "" {
+		report.TurnID = model.SafeSummary(p.StructuredTurnID)
+	}
 	switch agent {
 	case "claude":
+		if p.AgentType != "" && strings.HasPrefix(p.AgentType, "teammate") {
+			return ipc.HookReport{}, nil
+		}
 		report.ToolUseID = model.SafeSummary(p.ToolUseID)
 		switch p.Event {
 		case "PreToolUse":
 			if p.Tool == "AskUserQuestion" {
 				report.Reason, report.Summary = model.Answer, p.Tool
 			}
-		case "PostToolUse":
+		case "PostToolUse", "PostToolUseFailure":
 			report.ClearAnswer = p.Tool == "AskUserQuestion"
 		case "PermissionRequest":
 			report.Reason, report.Summary = model.Approval, p.Tool
@@ -64,9 +76,15 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 			report.Summary = p.Message
 		case "Stop":
 			report.Reason, report.Summary = model.Done, p.Assistant
+		case "SessionStart":
+			report.Identity = true
+		case "UserPromptSubmit":
+			report.Prompt = true
 		}
 	case "codex":
+		report.ToolUseID = model.SafeSummary(p.ToolUseID)
 		if p.Type == "agent-turn-complete" {
+			report.Event = "notify"
 			report.Reason, report.AgentID, report.Summary = model.Done, model.SafeSummary(p.ThreadID), model.CodexCompletionSummary(p.CodexAssistant)
 		}
 		switch p.Event {
@@ -77,6 +95,12 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 			}
 		case "PostToolUse":
 			report.ClearApproval = true
+		case "Stop":
+			report.Reason, report.Summary = model.Done, model.CodexCompletionSummary(p.Assistant)
+		case "SessionStart":
+			report.Identity = true
+		case "UserPromptSubmit":
+			report.Prompt = true
 		}
 	default:
 		item, known := agentcatalog.Lookup(agentcatalog.ID(agent))
@@ -102,7 +126,9 @@ func Run(args []string, in io.Reader, env func(string) (string, bool)) {
 	pane := appenv.Value(env, "PANE_ID")
 	session := appenv.Value(env, "SESSION_ID")
 	instance := appenv.Value(env, "PANE_INSTANCE")
-	if endpoint == "" || pane == "" || session == "" || instance == "" {
+	external := endpoint == "" && pane == "" && session == "" && instance == "" &&
+		appenv.Value(env, "HOOK_SOURCE") == ""
+	if !external && (endpoint == "" || pane == "" || session == "" || instance == "") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Millisecond)
@@ -126,16 +152,31 @@ func Run(args []string, in io.Reader, env func(string) (string, bool)) {
 		}
 	}
 	report, err := Decode(args[0], b)
-	if err != nil || (report.Reason == "" && !report.ClearApproval && !report.ClearAnswer) {
+	if err != nil || (report.Reason == "" && !report.ClearApproval && !report.ClearAnswer && !report.Identity && !report.Prompt) {
 		return
 	}
 	report.Instance = instance
+	report.Origin = appenv.Value(env, "HOOK_SOURCE")
+	if p := report.Event; p == "notify" {
+		report.Origin = "notify"
+	}
+	if external && ((report.Agent != model.Claude && report.Agent != model.Codex) || report.Reason == "") {
+		return
+	}
 	profile, err := ipc.NewProfile(endpoint)
 	if err != nil {
 		return
 	}
 	remote, err := client.Dial(ctx, profile)
 	request := ipc.Control{Op: "notifyEvent", SessionID: session, PaneID: pane, Hook: report}
+	if external {
+		if err == nil {
+			defer remote.Close()
+			request.Op = "notifyExternalEvent"
+			_ = remote.Call(ctx, request, nil)
+		}
+		return
+	}
 	if err != nil {
 		latest, resolveErr := ipc.NewProfile(endpoint)
 		if resolveErr == nil {

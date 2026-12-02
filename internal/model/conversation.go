@@ -32,19 +32,22 @@ type Handoff struct {
 }
 
 type Conversation struct {
-	Draft            string `json:"draft,omitempty"`
-	DraftContext     string `json:"draftContext,omitempty"`
-	Title            string `json:"title,omitempty"`
-	AttentionCursor  uint64
-	Trusted          bool
-	CodexShared      bool `json:"codexShared,omitempty"`
-	ID               string
-	Key              ConversationKey
-	CWD              string
-	ParentID         string
-	ParentCheckpoint uint64
-	Owner            ConversationOwner
-	PendingHandoff   Handoff
+	Composer             agent.ComposerSelection `json:"composer,omitzero"`
+	ComposerRevision     uint64                  `json:"composerRevision,omitempty"`
+	ComposerConfirmation uint64                  `json:"composerConfirmation,omitempty"`
+	Draft                string                  `json:"draft,omitempty"`
+	DraftContext         string                  `json:"draftContext,omitempty"`
+	Title                string                  `json:"title,omitempty"`
+	AttentionCursor      uint64
+	Trusted              bool
+	CodexShared          bool `json:"codexShared,omitempty"`
+	ID                   string
+	Key                  ConversationKey
+	CWD                  string
+	ParentID             string
+	ParentCheckpoint     uint64
+	Owner                ConversationOwner
+	PendingHandoff       Handoff
 }
 
 func ChatTitle(message string) string {

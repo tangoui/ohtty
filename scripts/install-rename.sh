@@ -43,10 +43,19 @@ if ! /usr/bin/cmp -s "$source_app/Contents/MacOS/ohtty" "$executable"; then
 fi
 
 launch_log=$(/usr/bin/mktemp -t ohtty-rename)
-/usr/bin/nohup "$helper" daemon </dev/null >"$launch_log" 2>&1 &
-if ! "$executable" wait-daemon; then
-    printf '后台日志保存在 %s\n' "$launch_log" >&2
-    exit 1
+launch_label=com.ohtty.desktop.daemon
+launch_target="gui/$(/usr/bin/id -u)/$launch_label"
+login_plist="$HOME/Library/LaunchAgents/$launch_label.plist"
+registered_helper=$(/usr/bin/plutil -extract ProgramArguments.0 raw "$login_plist" 2>/dev/null || :)
+if [ "$applications" = /Applications ] && [ "$registered_helper" = "$helper" ] &&
+    /bin/launchctl kickstart "$launch_target" >"$launch_log" 2>&1 && "$executable" wait-daemon; then
+    :
+else
+    /usr/bin/nohup "$executable" exec-clean "$helper" daemon </dev/null >>"$launch_log" 2>&1 &
+    if ! "$executable" wait-daemon; then
+        printf '后台日志保存在 %s\n' "$launch_log" >&2
+        exit 1
+    fi
 fi
 /bin/rm -f "$launch_log"
 "$executable" install-compat "$applications"

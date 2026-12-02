@@ -37,6 +37,18 @@ tan build
 
 The app bundle is written under `build/`. Run the tests with `go test ./...`.
 
+### Starting the app after a macOS upgrade
+
+Use LaunchAgent to start the daemon when its login item is registered. The migration installer tries `launchctl kickstart` for the registered helper and falls back to launching it with a filtered environment.
+
+When launching from an agent session, run the window through `exec-clean` so the caller's Claude, Codex, and terminal session markers stay out of the new instance. Avoid calling `open` directly from an agent session.
+
+```sh
+/Applications/ohtty.app/Contents/MacOS/ohtty exec-clean /usr/bin/open -a /Applications/ohtty.app
+```
+
+The filter preserves user settings such as `PATH`, `SSH_AUTH_SOCK`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`.
+
 ## License
 
 [GNU AGPL-3.0](LICENSE)

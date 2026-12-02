@@ -208,6 +208,7 @@ func (w *Window) queueSettingsSave() {
 	next.DefaultDir = strings.TrimSpace(w.defaultDir)
 	next.StartAtLogin = w.startAtLogin
 	next.Notifications = w.notificationSettings
+	next.AgentHookMode = w.agentHookMode
 	next.DisableHistory = !w.saveTerminalHistory
 	next.RestoreCommands = w.restoreCommands
 	next.ExcludeRestore = nil
@@ -458,6 +459,35 @@ func (w *Window) alertSettings(c *ui.Context) {
 
 func (w *Window) hookSettings(c *ui.Context) {
 	settingsGroup(c, "Agent 钩子",
+		func() {
+			settingsRow(c, "提醒模式", "用于新启动的 AI 终端", func() {
+				for _, mode := range []struct {
+					key   model.AgentHookMode
+					label string
+				}{
+					{model.AgentHooksPerLaunch, "按次加载（不改全局配置）"}, {model.AgentHooksGlobal, "全局钩子"},
+				} {
+					if ui.Button(c, mode.label).Small().Disabled(w.agentHookMode == mode.key).Clicked() {
+						w.agentHookMode = mode.key
+						w.queueSettingsSave()
+					}
+				}
+			})
+		},
+		func() {
+			enabled := w.state.Settings.CodexHookConsent != ""
+			settingsRow(c, "信任 ohtty 自带的 Codex 提醒钩子", "仅适用于预览中确认的声明", func() {
+				if enabled {
+					if ui.Button(c, "关闭").Small().Clicked() {
+						w.call(ipc.Control{Op: "codexHookTrust"}, nil)
+					}
+				} else if ui.Button(c, "预览并开启").Small().Clicked() {
+					w.call(ipc.Control{Op: "codexHookPreview", Dir: w.defaultDirectory()}, func(result ipc.Result) {
+						w.codexHookPreview, w.codexHookPreviewOpen = result, true
+					})
+				}
+			})
+		},
 		func() {
 			settingsRow(c, "Claude 与 Codex", "预览钩子修改，安装后在 Codex /hooks 中信任 ohtty 命令", func() {
 				if ui.Button(c, "预览安装钩子").Small().Text().Clicked() {

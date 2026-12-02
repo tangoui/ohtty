@@ -19,7 +19,7 @@ import (
 
 func openConversationTranscript(conversation model.Conversation) (*os.File, error) {
 	key := conversation.Key
-	if !validAgentID(key.NativeID) {
+	if (key.AgentID != "claude" && key.AgentID != "codex") || !agent.ValidSessionID(key.AgentID, key.NativeID) {
 		return nil, os.ErrNotExist
 	}
 	profile, err := chatIdentity(key.AgentID)

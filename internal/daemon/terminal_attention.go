@@ -28,6 +28,15 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 		if e.Kind == vt.EventCommandEnd && e.HasExitCode {
 			d.gitChangedLocked(t.sessionID)
 		}
+		if e.Kind == vt.EventNotification {
+			current := d.state.Attention.Latest[t.paneID]
+			summary := model.SafeSummary(strings.TrimSpace(strings.TrimSpace(e.Title) + " " + e.Body))
+			if summary != "" && (current.Reason != model.Approval && current.Reason != model.Answer) &&
+				!(current.Summary == summary && now.Sub(current.At) < 2*time.Second) {
+				_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: t.sessionID, PaneID: t.paneID,
+					Reason: model.TerminalNotice, Source: "osc", Summary: summary, At: now})
+			}
+		}
 		if e.Kind == vt.EventDirectory {
 			d.updateDirectoryLocked(t, e.Directory)
 		}
@@ -46,9 +55,9 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 }
 
 func (d *Daemon) recordShellAgentLocked(t *terminal, line string, at time.Time) {
-	provider := commandAgent(line)
+	provider := model.CommandKind(agentcatalog.SessionProvider(agentcatalog.ID(commandAgent(line))))
 	pane := d.state.Session(t.sessionID).Pane(t.paneID)
-	if t.ssh || pane == nil || pane.Command.Kind != model.Shell || provider != model.Claude && provider != model.Codex {
+	if t.ssh || pane == nil || pane.Command.Kind != model.Shell || agentcatalog.SessionSupportFor(agentcatalog.ID(provider)).Resume != agentcatalog.Supported {
 		return
 	}
 	pane.Agent, pane.AgentStartedAt, pane.AgentDirectory = provider, at, t.cwd
@@ -57,6 +66,7 @@ func (d *Daemon) recordShellAgentLocked(t *terminal, line string, at time.Time) 
 	}
 	pane.AgentStoppedAt = time.Time{}
 	pane.ConversationID = ""
+	t.hookReports = hookDedup{}
 	pane.AgentID = explicitTerminalAgentID(provider, line)
 	pane.AgentProfile, _ = chatIdentity(agentcatalog.ID(provider))
 }
@@ -73,17 +83,7 @@ func (d *Daemon) finishShellAgentLocked(t *terminal, at time.Time) {
 }
 
 func explicitTerminalAgentID(provider model.CommandKind, line string) string {
-	fields := strings.Fields(line)
-	for i, field := range fields {
-		argument := provider == model.Codex && field == "resume" ||
-			provider == model.Claude && (field == "--resume" || field == "-r" || field == "--session-id")
-		if argument && i+1 < len(fields) {
-			if id := strings.Trim(fields[i+1], "\"'"); validAgentID(id) {
-				return id
-			}
-		}
-	}
-	return ""
+	return agentcatalog.TerminalSessionID(agentcatalog.ID(provider), line)
 }
 
 func (d *Daemon) updateForegroundLocked(t *terminal, program, development string, at time.Time) {

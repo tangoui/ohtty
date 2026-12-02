@@ -239,6 +239,9 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 			ui.Tooltip(c, tip, func() {
 				ui.Text(c, description).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
 			})
+			if installed && operation.pane == "" && queued == "" {
+				ui.Text(c, agentSessionSupportLabel(tool.ID, view.remoteHost != "")).Size(11).Secondary().NoWrap().Ellipsis()
+			}
 		}, layout.Grow(1), layout.MinW(0), layout.Gap(2))
 		ui.Column(c, func() {
 			ui.Text(c, version).Size(12).Secondary().NoWrap()
@@ -396,4 +399,21 @@ func (w *Window) interruptAgentTool(operation agentToolOperation) {
 			w.post(func() { w.agentTools.status = err.Error() })
 		}
 	}()
+}
+
+func agentSessionSupportLabel(id agent.ID, remote bool) string {
+	support := agent.SessionSupportFor(id)
+	if remote {
+		return "终端提醒与屏幕推测"
+	}
+	if support.Resume == agent.Unsupported {
+		return "不支持续接或分叉 · 终端提醒"
+	}
+	if support.Resume == agent.Unverified {
+		return "续接与分叉待验证 · 终端提醒"
+	}
+	if support.Fork != agent.Supported {
+		return "可续接 · 分叉待验证"
+	}
+	return "可续接 · 可分叉"
 }

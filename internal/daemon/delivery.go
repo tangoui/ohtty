@@ -35,6 +35,16 @@ func (d *Daemon) deliverOne(n Notifier) bool {
 		return false
 	default:
 	}
+	if len(d.externalNotices) > 0 {
+		event := d.externalNotices[0]
+		d.externalNotices = d.externalNotices[1:]
+		settings := d.state.Settings.Notifications
+		d.mu.Unlock()
+		if settings.Allows(event.Reason, "", time.Now()) {
+			_, _ = n.Send("外部终端 · "+event.Source, event, !settings.PlaySound())
+		}
+		return true
+	}
 	next := d.state.Clone()
 	if len(next.Attention.Withdraw) > 0 {
 		pending := slices.Clone(next.Attention.Withdraw)

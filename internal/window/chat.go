@@ -20,7 +20,7 @@ import (
 )
 
 type chatView struct {
-	draft, model, effort, problem          string
+	draft, problem                         string
 	savedDraft                             string
 	context, savedContext                  string
 	draftLoaded                            bool
@@ -37,7 +37,8 @@ type chatView struct {
 	expandedTools                          map[string]bool
 	notice, noticeID, noticeDetail         string
 	noticeOpen                             bool
-	contextOpen, customModel               bool
+	contextOpen                            bool
+	composer                               composerView
 	focusComposer, composerFocused, submit bool
 	title                                  string
 	handoffCandidates                      []ipc.ChatCandidate
@@ -125,7 +126,7 @@ func (w *Window) operateChat(view *chatView, conversation model.Conversation, op
 	sessionID := w.view.session
 	go func() {
 		timeout := 22 * time.Second
-		if operation == "chatWake" {
+		if operation == "chatWake" || operation == "chatSend" {
 			timeout = 40 * time.Second
 		}
 		ctx, cancel := context.WithTimeout(w.ctx, timeout)

@@ -21,6 +21,7 @@ func (w *Window) page(c *ui.Context) {
 	if w.settingsOpen {
 		w.settingsWorkspace(c)
 		w.hookPreviewDialog(c)
+		w.codexHookTrustDialog(c)
 		w.renderAgentToolDialogs(c)
 		return
 	}

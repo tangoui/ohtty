@@ -30,6 +30,9 @@ func canonicalChatDirectory(dir string) string {
 }
 
 func terminalChatCandidates(root string, provider agent.ID, cwd string) []terminalChatCandidate {
+	if provider != "claude" && provider != "codex" {
+		return nil
+	}
 	want := canonicalChatDirectory(cwd)
 	var candidates []terminalChatCandidate
 	read := func(path string) {

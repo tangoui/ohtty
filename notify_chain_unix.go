@@ -3,7 +3,7 @@
 package main
 
 import (
-	"os"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"os/exec"
 	"syscall"
 )
@@ -13,7 +13,7 @@ func invokeOriginal(args []string) int {
 	if err != nil {
 		return 127
 	}
-	if err := syscall.Exec(path, args, os.Environ()); err != nil {
+	if err := syscall.Exec(path, args, envscrub.Environ()); err != nil {
 		return 126
 	}
 	return 0

@@ -2,7 +2,7 @@ package agent
 
 import (
 	"errors"
-	"os"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"path"
 	"path/filepath"
 	"slices"
@@ -23,7 +23,7 @@ func TerminalLaunch(instance Instance, options LaunchOptions) (LaunchSpec, error
 	if len(options.Model) > 128 || len(options.Effort) > 32 || strings.ContainsAny(options.Model+options.Effort, "\x00\r\n") {
 		return LaunchSpec{}, errors.New("模型或推理强度无效")
 	}
-	spec := LaunchSpec{Path: instance.Path, Directory: options.Directory, Args: []string{instance.Path}, Env: os.Environ()}
+	spec := LaunchSpec{Path: instance.Path, Directory: options.Directory, Args: []string{instance.Path}, Env: envscrub.Environ()}
 	if instance.SearchPath != "" {
 		spec.Env = append(spec.Env, "PATH="+instance.SearchPath)
 	}

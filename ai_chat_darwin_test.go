@@ -44,8 +44,8 @@ func testAIChatRoundTrip(t *testing.T, provider string) {
 import json,os,sys,time
 thread="12345678-1234-1234-1234-123456789012"
 fork="22345678-1234-1234-1234-123456789012"
-if sys.argv[1:2]==["resume"]:
-    assert sys.argv[2] in (thread,fork), sys.argv
+if "resume" in sys.argv and "app-server" not in sys.argv:
+    assert sys.argv[sys.argv.index("resume")+1] in (thread,fork), sys.argv
     print("FIXTURE TERMINAL "+sys.argv[2],flush=True)
     while sys.argv[2]==thread and os.path.exists("hold-terminal"):
         time.sleep(0.05)
@@ -67,7 +67,13 @@ for line in sys.stdin:
         assert req["params"]["threadId"] in (thread,fork), req
     result={}
     if method.startswith("thread/"):
-        result={"thread":{"id":fork if method=="thread/fork" else req["params"].get("threadId",thread),"turns":[]}}
+        result={"thread":{"id":fork if method=="thread/fork" else req["params"].get("threadId",thread),"turns":[]},"model":"fixture-one","modelProvider":"local","reasoningEffort":"medium","approvalPolicy":"on-request","sandbox":{"type":"readOnly","networkAccess":False}}
+    if method=="configRequirements/read":
+        result={"supportsIndependentSpeedModes":True}
+    if method=="model/list":
+        def model(id,label,efforts,speed):
+            return {"model":id,"displayName":label,"defaultReasoningEffort":efforts[0],"supportedReasoningEfforts":[{"reasoningEffort":x} for x in efforts],"serviceTiers":[{"id":"priority","name":"Fast"}] if speed else []}
+        result={"data":[model("fixture-one","Fixture One",["low","medium","high","xhigh","max"],True),model("fixture-two","Fixture Two",["low"],False)]}
     if method=="turn/start":
         result={"turn":{"id":"turn"}}
     emit({"id":req["id"],"result":result})
@@ -82,8 +88,8 @@ for line in sys.stdin:
 		data = `
 import json,sys
 thread="12345678-1234-1234-1234-123456789012"
-if sys.argv[1:2]==["--resume"]:
-    assert sys.argv[2] == thread, sys.argv
+if "--resume" in sys.argv and "-p" not in sys.argv:
+    assert sys.argv[sys.argv.index("--resume")+1] == thread, sys.argv
     print("FIXTURE TERMINAL "+thread,flush=True)
     sys.exit(0)
 assert "-p" in sys.argv, sys.argv
@@ -91,9 +97,21 @@ if "--resume" in sys.argv:
     assert sys.argv[sys.argv.index("--resume")+1] == thread
 def emit(obj):
     print(json.dumps(obj),flush=True)
+bypass="--allow-dangerously-skip-permissions" in sys.argv
+if bypass:
+    assert "--resume" in sys.argv, sys.argv
 emit({"type":"system","subtype":"init","session_id":thread})
 for line in sys.stdin:
     req=json.loads(line)
+    if req.get("type")=="control_request":
+        subtype=req["request"]["subtype"]
+        result={}
+        if subtype=="initialize":
+            result={"current_permission_mode":"default","models":[{"value":"default","resolvedModel":"fixture","displayName":"Fixture"}]}
+        if subtype=="set_permission_mode":
+            assert bypass or req["request"]["mode"]!="bypassPermissions", req
+            result={"mode":req["request"]["mode"]}
+        emit({"type":"control_response","response":{"subtype":"success","request_id":req["request_id"],"response":result}})
     if req.get("type")=="user":
         emit({"type":"stream_event","event":{"delta":{"type":"text_delta","text":"FIXTURE CHAT"}}})
         emit({"type":"result","result":"fixture completed"})
@@ -113,8 +131,8 @@ for line in sys.stdin:
 	launch := func() (*exec.Cmd, *client.Client, <-chan struct{}) {
 		t.Helper()
 		command := exec.Command(binary, "daemon", "--data-dir", root)
-		command.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"CODEX_HOME="+filepath.Join(root, "codex-home"), "CLAUDE_CONFIG_DIR="+filepath.Join(root, "claude-home"))
+		command.Env = []string{"PATH=" + root + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + root, "TMPDIR=" + root, "LANG=en_US.UTF-8",
+			"CODEX_HOME=" + filepath.Join(root, "codex-home"), "CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude-home")}
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -192,10 +210,11 @@ for line in sys.stdin:
 		}
 		dark, darkWindow := open("dark")
 		checkEmpty(darkWindow, "dark")
-		dark.Quit()
+		checkE2EChatComposer(t, darkWindow, "dark")
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", session, "--appearance", "light")
 		window := ohttyWindow(app)
 		checkEmpty(window, "light")
+		checkE2EChatComposer(t, window, "light")
 		window.Find(a11y.RoleButton, "查看").Click()
 		window.FindContains(a11y.RoleText, "将旧字段 default_model 改为 model").Wait()
 		window.Find(a11y.RoleButton, "移除上下文").Click()
@@ -227,18 +246,38 @@ for line in sys.stdin:
 			t.Fatal("tool output was expanded by default")
 		}
 		capture(window, "approval", "light")
+		captureComposer(t, window, "stopping", "light")
 		app.Quit()
-		dark, darkWindow = open("dark")
 		approval = darkWindow.Find(a11y.RoleButton, "批准")
 		approval.Wait()
 		darkWindow.Find(a11y.RoleButton, "移除上下文").WaitGone()
 		darkWindow.Find(a11y.RoleButton, "工具调用 · git status --short").Wait()
 		capture(darkWindow, "approval", "dark")
+		captureComposer(t, darkWindow, "stopping", "dark")
 		approval.Click()
 		approval.WaitGone()
 		dark.Quit()
 	} else {
-		call(remote, ipc.Control{Op: "chatSend", Chat: ipc.ChatRequest{ConversationID: conversation, Generation: initial.ChatHost.Generation, ClientID: "first", Text: "hello"}})
+		wait("Claude did not announce permission settings", func() bool {
+			result := history(remote)
+			return result.ChatHost != nil && result.ChatHost.Composer != nil && len(result.ChatHost.Composer.Permissions) > 0
+		})
+		if initial.ChatHost.ClaudeBypassReady {
+			t.Fatal("ordinary startup already enables bypass")
+		}
+		selection := agent.ComposerSelection{Permission: "bypassPermissions"}
+		saved := call(remote, ipc.Control{Op: "chatComposerSave", Chat: ipc.ChatRequest{ConversationID: conversation,
+			Generation: initial.ChatHost.Generation, Composer: &selection, ComposerConfirmed: true}})
+		choice := saved.State.Conversations[conversation]
+		call(remote, ipc.Control{Op: "chatSend", Chat: ipc.ChatRequest{ConversationID: conversation,
+			Generation: initial.ChatHost.Generation, Composer: &selection, ComposerRevision: choice.ComposerRevision, ClientID: "first", Text: "hello"}})
+		previousGeneration := initial.ChatHost.Generation
+		wait("Claude did not resume the same conversation following confirmation", func() bool {
+			result := history(remote)
+			return result.ChatHost != nil && result.ChatHost.ClaudeBypassReady &&
+				result.ChatHost.NativeID == mockChatThread && result.ChatHost.Generation != previousGeneration
+		})
+		initial = history(remote)
 	}
 	wait("missing chat output", func() bool {
 		for _, event := range history(remote).Chat.Events {

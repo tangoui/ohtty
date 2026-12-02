@@ -201,7 +201,7 @@ func (w *Window) repeatAgentChoice() {
 		return
 	}
 	choice := w.lastAgentChoice(scope.Host)
-	if choice.Surface == "chat" && choice.AgentID == "claude" {
+	if choice.Surface == "chat" && agent.ChatNeedsTrust(choice.AgentID) {
 		w.openAgentPicker(scope)
 		return
 	}
@@ -219,7 +219,7 @@ func (w *Window) launchAgentChoice(scope pickerScope, choice model.AgentLaunchCh
 		return
 	}
 	if choice.Surface == "chat" {
-		if !w.chatPickerCapable(choice.AgentID) || choice.AgentID == "claude" && !w.agentPicker.trusted {
+		if !w.chatPickerCapable(choice.AgentID) || agent.ChatNeedsTrust(choice.AgentID) && !w.agentPicker.trusted {
 			return
 		}
 		if filepath.IsAbs(scope.Directory) {
@@ -229,15 +229,9 @@ func (w *Window) launchAgentChoice(scope pickerScope, choice model.AgentLaunchCh
 			}
 			w.agentPicker.open = false
 			w.call(ipc.Control{Op: "chatCreate", SessionID: sessionID, PaneID: w.recentTerminalPane(), Dir: scope.Directory,
-				RememberAgent: true, Chat: ipc.ChatRequest{AgentID: choice.AgentID, Trusted: w.agentPicker.trusted, Model: choice.Model, Effort: choice.Effort}},
+				RememberAgent: true, Chat: ipc.ChatRequest{AgentID: choice.AgentID, Trusted: w.agentPicker.trusted}},
 				func(result ipc.Result) {
 					w.openDraftChat(result, "")
-					if session := w.state.Session(result.SessionID); session != nil {
-						if tab := session.Tab(result.TabID); tab != nil {
-							view := w.chatView(tab.ConversationID)
-							view.model, view.effort = choice.Model, choice.Effort
-						}
-					}
 				})
 		}
 		return
@@ -270,5 +264,5 @@ func (w *Window) launchAgentChoice(scope pickerScope, choice model.AgentLaunchCh
 }
 
 func (w *Window) chatPickerCapable(id agent.ID) bool {
-	return w.client != nil && w.client.Welcome.Capabilities&ipc.ChatV1 != 0 && (id == "claude" || id == "codex")
+	return w.client != nil && w.client.Welcome.Capabilities&ipc.ChatV1 != 0 && agent.SessionSupportFor(id).Chat
 }

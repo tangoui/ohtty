@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"os"
 	"os/exec"
 	"strings"
@@ -46,6 +47,7 @@ func readLoginPath(ctx context.Context, shell string) (string, error) {
 	const marker = "ohtty-login-path="
 	command := exec.CommandContext(ctx, shell, "-l", "-c", "printf '\\n"+marker+"%s\\n' \"$PATH\"")
 	command.WaitDelay = time.Second
+	command.Env = envscrub.Environ()
 	data, err := command.Output()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return "", errors.New("检测登录 Shell 的 PATH 超时，请重试")

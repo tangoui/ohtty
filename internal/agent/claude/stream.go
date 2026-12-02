@@ -21,10 +21,16 @@ func (Adapter) Capabilities() agent.Capabilities {
 }
 
 type run struct {
-	process *agent.JSONProcess
-	events  chan agent.ChatEvent
-	mutex   sync.Mutex
-	pending map[string]json.RawMessage
+	process             *agent.JSONProcess
+	events              chan agent.ChatEvent
+	mutex               sync.Mutex
+	pending             map[string]json.RawMessage
+	composerReplies     map[string]chan composerReply
+	composerReady       chan struct{}
+	composer            agent.ComposerState
+	appliedComposer     agent.ComposerSelection
+	permissionUncertain bool
+	bypassReady         bool
 }
 
 func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run, error) {
@@ -35,11 +41,15 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 	if request.ResumeExact != "" {
 		args = append(args, "--resume", request.ResumeExact)
 	}
+	if request.ClaudeAllowBypass {
+		args = append(args, "--allow-dangerously-skip-permissions")
+	}
 	process, err := agent.StartJSONProcess(ctx, request, args)
 	if err != nil {
 		return nil, err
 	}
-	r := &run{process: process, events: make(chan agent.ChatEvent, 128), pending: make(map[string]json.RawMessage)}
+	r := &run{process: process, events: make(chan agent.ChatEvent, 128), pending: make(map[string]json.RawMessage),
+		composerReplies: make(map[string]chan composerReply), composerReady: make(chan struct{}), bypassReady: request.ClaudeAllowBypass}
 	if request.ResumeExact != "" {
 		configRoot := os.Getenv("CLAUDE_CONFIG_DIR")
 		for _, entry := range request.Env {
@@ -61,6 +71,9 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 	go func() {
 		defer close(r.events)
 		process.Read(func(raw json.RawMessage) {
+			if r.receiveComposer(raw) {
+				return
+			}
 			event := decode(raw)
 			if event.Kind == "" {
 				return
@@ -81,6 +94,7 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 			}
 		})
 	}()
+	go r.discoverComposer(ctx)
 	return r, nil
 }
 
@@ -106,13 +120,13 @@ func (r *run) Send(ctx context.Context, p agent.Prompt) error {
 	if len(p.Images) > 0 {
 		return errors.New("this Claude chat does not support images")
 	}
-	if p.Model != "" {
-		if err := r.control("set_model", map[string]any{"model": p.Model}); err != nil {
+	if p.Composer == nil && p.Model != "" {
+		if err := r.callComposer(ctx, "set_model", map[string]any{"model": p.Model}, nil); err != nil {
 			return err
 		}
 	}
-	if p.Effort != "" {
-		if err := r.control("set_effort", map[string]any{"effort": p.Effort}); err != nil {
+	if p.Composer == nil && p.Effort != "" {
+		if err := r.callComposer(ctx, "apply_flag_settings", map[string]any{"settings": map[string]any{"effortLevel": p.Effort}}, nil); err != nil {
 			return err
 		}
 	}

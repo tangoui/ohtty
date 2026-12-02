@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
@@ -315,6 +316,14 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 			{Key: "locate", Label: "在侧栏中定位会话"},
 			{Key: "copyDirectory", Label: "复制标签目录", Disabled: directory == "" || w.manager == nil},
 		}
+		if pane := s.Pane(chatPane); pane != nil {
+			provider := agent.ID(pane.Agent)
+			if provider == "" {
+				provider = agent.ID(pane.Command.AgentKind())
+			}
+			items = append([]ui.MenuItem{{Key: "fork", Label: "分叉对话", Icon: lucide.GitFork,
+				Disabled: agent.SessionSupportFor(provider).Fork != agent.Supported}}, items...)
+		}
 		if chatPane != "" {
 			items = append([]ui.MenuItem{
 				{Key: "chat", Label: "在聊天中继续", Icon: lucide.MessageCircle, Shortcut: "⌘⇧J"},
@@ -324,6 +333,8 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, entry model.Tab, title 
 		}
 		ui.ContextMenuAt(c, tab.ID(), point, items, func(key string) {
 			switch key {
+			case "fork":
+				w.forkTerminalConversation(ipc.Control{SessionID: s.ID, TabID: id, PaneID: chatPane})
 			case "chat":
 				w.confirmTerminalHandoff(chatPane)
 			case "quote":

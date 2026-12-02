@@ -248,7 +248,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 		height += pickerRowHeight
 	}
 	extra := float32(0)
-	if chat && p.choice.Surface == "chat" && p.choice.AgentID == "claude" {
+	if chat && p.choice.Surface == "chat" && agent.ChatNeedsTrust(p.choice.AgentID) {
 		extra = 34
 	}
 	if p.scope.NewSession {
@@ -334,8 +334,8 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 		}
 		rowsBox.Reveal(revealY, revealHeight)
 	}
-	if chat && p.choice.Surface == "chat" && p.choice.AgentID == "claude" {
-		ui.Row(c, func() { ui.Checkbox(c, "确认允许 Claude 在此工作目录运行", &p.trusted) }, layout.H(34), layout.Middle(), layout.PadVH(0, 14))
+	if chat && p.choice.Surface == "chat" && agent.ChatNeedsTrust(p.choice.AgentID) {
+		ui.Row(c, func() { ui.Checkbox(c, "确认允许此 Agent 在工作目录运行", &p.trusted) }, layout.H(34), layout.Middle(), layout.PadVH(0, 14))
 	}
 	pickerDivider(c)
 	ui.Row(c, func() {
@@ -479,7 +479,7 @@ func (w *Window) activatePickerRow(p *agentPicker, row agentPickerRow, alternate
 				choice.Surface = "chat"
 			}
 		}
-		if choice.AgentID == "claude" && choice.Surface == "chat" && !p.trusted {
+		if agent.ChatNeedsTrust(choice.AgentID) && choice.Surface == "chat" && !p.trusted {
 			p.choice.Surface = "chat"
 			p.problem = "请确认当前工作目录"
 			return

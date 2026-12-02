@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agent/acp"
 	"github.com/tangoui/ohtty/internal/agent/claude"
 	"github.com/tangoui/ohtty/internal/agent/codex"
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/envscrub"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/ohtty/internal/store"
@@ -55,11 +57,13 @@ func newChatHost(config chatHostConfig, run agent.Run, journal *store.ChatJourna
 }
 
 func chatAdapter(id agent.ID) agent.Adapter {
-	switch id {
+	switch agent.SessionProvider(id) {
 	case "claude":
 		return claude.Adapter{}
 	case "codex":
 		return codex.Adapter{}
+	case "opencode", "qwen-code", "kimi", "copilot":
+		return acp.Adapter{}
 	default:
 		return nil
 	}
@@ -99,10 +103,12 @@ func (h *chatHost) snapshot() ipc.ChatHostSnapshot {
 	}
 	slices.SortFunc(pending, func(a, b agent.ChatEvent) int { return strings.Compare(a.Request, b.Request) })
 	shared, connectsToShared := h.run.(interface{ UsesSharedServer() bool })
+	bypass, canBypass := h.run.(interface{ BypassReady() bool })
 	return ipc.ChatHostSnapshot{Instance: h.config.Instance, Generation: h.config.Generation,
 		PID: h.run.PID(), HostPID: os.Getpid(), NativeID: h.nativeID, Cursor: h.cursor,
 		Pending: pending, Working: h.working, Failure: h.failure, ProcessKey: h.processKey,
-		SharedServer: connectsToShared && shared.UsesSharedServer()}
+		Composer: h.composerState(), SharedServer: connectsToShared && shared.UsesSharedServer(),
+		ClaudeBypassReady: canBypass && bypass.BypassReady()}
 }
 
 func (h *chatHost) send(ctx context.Context, request ipc.ChatRequest) error {
@@ -120,13 +126,17 @@ func (h *chatHost) send(ctx context.Context, request ipc.ChatRequest) error {
 	if h.snapshot().Working {
 		return errors.New("wait for the current turn")
 	}
+	if err := h.prepareComposer(ctx, &request); err != nil {
+		h.deliveries[request.ClientID] = err
+		return err
+	}
 	if err := h.record(agent.ChatEvent{ID: "draft:" + request.ClientID, Kind: "user-pending", Role: "user", Text: request.Text}); err != nil {
 		return err
 	}
 	h.mu.Lock()
 	h.working = true
 	h.mu.Unlock()
-	err := h.run.Send(ctx, agent.Prompt{ClientID: request.ClientID, Text: request.Text, Model: request.Model, Effort: request.Effort, Images: request.Images})
+	err := h.run.Send(ctx, agent.Prompt{ClientID: request.ClientID, Text: request.Text, Model: request.Model, Effort: request.Effort, Images: request.Images, Composer: request.Composer})
 	h.deliveries[request.ClientID] = err
 	if err != nil {
 		h.mu.Lock()
@@ -289,7 +299,9 @@ func (h *chatHost) serve(conn net.Conn) {
 		case "release":
 			h.actuate.Lock()
 			state := h.snapshot()
-			if state.Working || len(state.Pending) > 0 {
+			if req.Chat.VerifyReleaseIdentity && (req.Chat.Generation != state.Generation || req.Chat.NativeID != state.NativeID) {
+				result = fail(errors.New("原宿主的对话 ID 已变化"))
+			} else if state.Working || len(state.Pending) > 0 {
 				result = fail(errors.New("chat still has active work"))
 			} else {
 				result = fail(h.run.Release(ctx))
@@ -358,6 +370,7 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 		return ipc.ChatHostSnapshot{}, err
 	}
 	command := exec.Command(executable, "chat-host", profile.Root, config.ConversationID)
+	command.Env = envscrub.Environ()
 	command.Stdin = bytes.NewReader(data)
 	var diagnostic bytes.Buffer
 	command.Stderr = &diagnostic

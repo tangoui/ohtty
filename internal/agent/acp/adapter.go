@@ -16,7 +16,7 @@ import (
 )
 
 // The ACP request shapes follow the AGPL MinCode OSS gateway at 5c6d22b.
-var invocation = map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp"}
+var invocation = map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp", "copilot": "--acp"}
 
 func Supports(id agent.ID) bool { return invocation[string(id)] != "" }
 
@@ -32,16 +32,21 @@ type frame struct {
 	Error  *struct{ Message string } `json:"error,omitempty"`
 }
 type session struct {
-	lifetime context.Context
-	eventMu  sync.RWMutex
-	closed   bool
-	process  *agent.JSONProcess
-	events   chan agent.ChatEvent
-	mutex    sync.Mutex
-	sequence atomic.Uint64
-	replies  map[string]chan frame
-	pending  map[string]agent.ChatEvent
-	id       string
+	lifetime        context.Context
+	eventMu         sync.RWMutex
+	closed          bool
+	process         *agent.JSONProcess
+	events          chan agent.ChatEvent
+	mutex           sync.Mutex
+	sequence        atomic.Uint64
+	replies         map[string]chan frame
+	pending         map[string]agent.ChatEvent
+	id              string
+	directory       string
+	nativeFork      bool
+	provider        string
+	composer        composerConfig
+	composerDefault agent.ComposerSelection
 }
 
 func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run, error) {
@@ -55,7 +60,7 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 		cancel()
 		return nil, err
 	}
-	item := &session{lifetime: lifetime, process: process, events: make(chan agent.ChatEvent, 2048), replies: map[string]chan frame{}, pending: map[string]agent.ChatEvent{}}
+	item := &session{lifetime: lifetime, process: process, events: make(chan agent.ChatEvent, 2048), replies: map[string]chan frame{}, pending: map[string]agent.ChatEvent{}, directory: request.Directory}
 	go func() {
 		process.Read(func(raw json.RawMessage) { item.receive(lifetime, raw) })
 		cancel()
@@ -68,33 +73,42 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 	defer stop()
 	var init struct {
 		ProtocolVersion   int
-		AgentCapabilities struct{ LoadSession bool }
+		AgentCapabilities struct {
+			LoadSession         bool
+			SessionCapabilities struct{ Fork *struct{} }
+		}
 	}
 	err = item.call(handshake, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]string{"name": "ohtty", "version": "1"}}, &init)
 	if err == nil && init.ProtocolVersion != 1 {
 		err = errors.New("unknown ACP protocol version")
 	}
+	var settings composerSessionReply
 	if err == nil {
 		options := map[string]any{"cwd": request.Directory, "mcpServers": []any{}}
-		if request.ResumeExact != "" && init.AgentCapabilities.LoadSession {
+		item.nativeFork = init.AgentCapabilities.SessionCapabilities.Fork != nil
+		if request.ForkExact != "" {
+			settings, err = item.forkSessionSettings(handshake, request.ForkExact)
+		} else if request.ResumeExact != "" && init.AgentCapabilities.LoadSession {
 			options["sessionId"] = request.ResumeExact
-			err = item.call(handshake, "session/load", options, nil)
-			item.id = request.ResumeExact
+			err = item.call(handshake, "session/load", options, &settings)
+			settings.SessionID = request.ResumeExact
 		} else if request.ResumeExact == "" {
-			var result struct{ SessionID string }
-			err = item.call(handshake, "session/new", options, &result)
-			item.id = result.SessionID
+			err = item.call(handshake, "session/new", options, &settings)
 		} else {
 			err = errors.New("ACP agent cannot load the exact session")
 		}
 	}
-	if err != nil || item.id == "" {
+	if err != nil || settings.SessionID == "" {
 		cancel()
 		if err == nil {
 			err = errors.New("ACP agent did not return a session ID")
 		}
 		return nil, err
 	}
+	item.mutex.Lock()
+	item.id, item.provider, item.composer = settings.SessionID, string(request.Instance.AgentID), settings.composerConfig
+	item.composerDefault = item.composer.state(item.provider).Current
+	item.mutex.Unlock()
 	item.emit(lifetime, agent.ChatEvent{Kind: "session", Text: item.id})
 	return item, nil
 }
@@ -135,6 +149,7 @@ func (s *session) receive(ctx context.Context, raw json.RawMessage) {
 		return
 	}
 	if request.Method == "session/update" {
+		s.receiveComposer(request.Params)
 		if event := updateEvent(request.Params); event.Kind != "" {
 			s.emit(ctx, event)
 		}
@@ -269,6 +284,31 @@ func (s *session) Resolve(ctx context.Context, decision agent.Decision) error {
 	return err
 }
 func (s *session) Release(ctx context.Context) error { return s.process.Release(ctx) }
-func (s *session) Fork(context.Context) (string, error) {
-	return "", errors.New("ACP fork is unavailable for this profile")
+func (s *session) Fork(ctx context.Context) (string, error) {
+	return s.forkSession(ctx, s.id)
+}
+
+func (s *session) forkSession(ctx context.Context, parent string) (string, error) {
+	reply, err := s.forkSessionSettings(ctx, parent)
+	return reply.SessionID, err
+}
+
+type composerSessionReply struct {
+	SessionID string
+	composerConfig
+}
+
+func (s *session) forkSessionSettings(ctx context.Context, parent string) (composerSessionReply, error) {
+	if !s.nativeFork {
+		return composerSessionReply{}, errors.New("ACP fork is unavailable for this profile")
+	}
+	var result composerSessionReply
+	args := map[string]any{"sessionId": parent, "cwd": s.directory, "mcpServers": []any{}}
+	if err := s.call(ctx, "session/fork", args, &result); err != nil {
+		return composerSessionReply{}, err
+	}
+	if result.SessionID == "" || result.SessionID == parent {
+		return composerSessionReply{}, errors.New("ACP did not create a child session")
+	}
+	return result, nil
 }

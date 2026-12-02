@@ -1,0 +1,5 @@
+{
+  "name": "ohtty-attention",
+  "version": "1.0.0",
+  "description": "Report the current Claude conversation and attention events to ohtty."
+}

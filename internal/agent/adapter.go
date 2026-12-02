@@ -7,11 +7,13 @@ type Capabilities struct {
 }
 
 type StartRequest struct {
-	Instance    Instance
-	Directory   string
-	ResumeExact string
-	Env         []string
-	Trusted     bool
+	Instance          Instance
+	Directory         string
+	ResumeExact       string
+	ForkExact         string
+	Env               []string
+	Trusted           bool
+	ClaudeAllowBypass bool
 }
 
 type Prompt struct {
@@ -20,6 +22,7 @@ type Prompt struct {
 	Model    string
 	Effort   string
 	Images   []string
+	Composer *ComposerSelection
 }
 
 type Decision struct {

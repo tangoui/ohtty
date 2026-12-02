@@ -43,6 +43,7 @@ type run struct {
 	pending   map[string]string
 	thread    string
 	turn      string
+	composer  composerConfig
 }
 
 type rpcTransport interface {
@@ -132,14 +133,17 @@ func openRun(ctx context.Context, request agent.StartRequest, process rpcTranspo
 	if err == nil {
 		params := map[string]any{"cwd": request.Directory}
 		method := "thread/start"
-		if request.ResumeExact != "" {
+		if request.ForkExact != "" {
+			method = "thread/fork"
+			params["threadId"] = request.ForkExact
+		} else if request.ResumeExact != "" {
 			method = "thread/resume"
 			params["threadId"] = request.ResumeExact
 			params["excludeTurns"] = false
 		}
 		err = r.call(setup, method, params, &state)
 	}
-	if err == nil && (state.Thread.ID == "" || request.ResumeExact != "" && state.Thread.ID != request.ResumeExact) {
+	if err == nil && (state.Thread.ID == "" || state.Thread.ID == request.ForkExact || request.ResumeExact != "" && state.Thread.ID != request.ResumeExact) {
 		err = errors.New("Codex returned a different conversation ID")
 	}
 	if err == nil && shared && state.Thread.Status.Type == "active" {
@@ -152,6 +156,8 @@ func openRun(ctx context.Context, request agent.StartRequest, process rpcTranspo
 		return nil, err
 	}
 	r.thread = state.Thread.ID
+	r.setComposerBaseline(state)
+	go r.discoverComposer(ctx)
 	// Emit identity and saved history before live turns can be requested.
 	events := []agent.ChatEvent{{ID: "session:" + state.Thread.ID, Kind: "session", Text: state.Thread.ID}}
 	for _, turn := range state.Thread.Turns {
@@ -178,7 +184,9 @@ func openRun(ctx context.Context, request agent.StartRequest, process rpcTranspo
 }
 
 type threadResult struct {
-	Thread struct {
+	Model, ModelProvider, ServiceTier, ReasoningEffort string
+	ApprovalPolicy, Sandbox                            json.RawMessage
+	Thread                                             struct {
 		ID     string
 		Status struct{ Type string }
 		Turns  []struct {
@@ -231,15 +239,23 @@ func (r *run) Send(ctx context.Context, p agent.Prompt) error {
 	if p.ClientID != "" {
 		params["clientUserMessageId"] = p.ClientID
 	}
-	if p.Model != "" {
+	if p.Composer != nil {
+		if err := r.composerTurnParams(params, *p.Composer); err != nil {
+			return err
+		}
+	}
+	if p.Composer == nil && p.Model != "" {
 		params["model"] = p.Model
 	}
-	if p.Effort != "" {
+	if p.Composer == nil && p.Effort != "" {
 		params["effort"] = p.Effort
 	}
 	var result struct{ Turn struct{ ID string } }
 	if err := r.call(ctx, "turn/start", params, &result); err != nil {
 		return err
+	}
+	if p.Composer != nil {
+		r.markComposerApplied(*p.Composer)
 	}
 	r.mutex.Lock()
 	if r.turn == "" {

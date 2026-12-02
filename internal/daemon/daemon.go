@@ -49,6 +49,8 @@ type Daemon struct {
 	attentionWatchers map[*ipc.Peer]uint64
 	attentionFocus    map[streamKey]string
 	deliveryWake      chan struct{}
+	externalNotices   []model.AttentionEvent
+	externalHooks     hookDedup
 	inspectSlots      chan struct{}
 	gitWatchers       map[*ipc.Peer]struct{}
 	gitVersions       map[string]uint64
@@ -278,6 +280,11 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return d.remoteAgentTerminal(r)
 		}
 		return d.previewRemoteTool(r)
+	case "codexHookPreview", "codexHookTrust":
+		if caps&ipc.AgentToolsV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.codexHookControl(r)
 	case "setTerminalPalette":
 		return d.updateTerminalPalette(r)
 	case "sshForwardStart", "sshForwardPause", "sshForwardStop", "sshForwardList":
@@ -287,11 +294,21 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return fail(ipc.ErrProtocol)
 		}
 		return d.wakeChat(r)
+	case "chatComposerSave":
+		if caps&ipc.ChatComposerV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.saveChatComposer(r.Chat)
 	case "chatDraft":
 		if caps&ipc.ChatV1 == 0 {
 			return fail(ipc.ErrProtocol)
 		}
 		return d.saveChatDraft(r.Chat)
+	case "terminalFork":
+		if caps&ipc.ChatV1 == 0 {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.forkTerminal(r)
 	case "chatFork":
 		if caps&ipc.ChatV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -359,6 +376,11 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return fail(ipc.ErrProtocol)
 		}
 		return fail(d.receiveHook(r.SessionID, r.PaneID, r.Hook))
+	case "notifyExternalEvent":
+		if caps&ipc.AttentionV1 == 0 || r.SessionID != "" || r.PaneID != "" {
+			return fail(ipc.ErrProtocol)
+		}
+		return fail(d.receiveExternalHook(r.Hook))
 	case "attentionSync", "attentionAck", "attentionRead", "attentionFocus":
 		if caps&ipc.AttentionV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -766,7 +788,15 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 		removed = d.terminals[r.PaneID]
 	case "settings":
 		next.Settings = r.Settings
+		next.Settings.CodexHookConsent = d.state.Settings.CodexHookConsent
+		if next.Settings.AgentHookMode == "" {
+			next.Settings.AgentHookMode = d.state.Settings.AgentHookMode
+		}
+		if next.Settings.AgentHookMode != "" && next.Settings.AgentHookMode != model.AgentHooksGlobal && next.Settings.AgentHookMode != model.AgentHooksPerLaunch {
+			return fail(ipc.ErrProtocol)
+		}
 		next.Settings.AgentChoices = d.state.Settings.AgentChoices
+		next.Settings.ChatComposers = d.state.Settings.ChatComposers
 		next.Settings.AgentPaths = d.state.Settings.AgentPaths
 		next.Settings.HistoryEpoch = d.state.Settings.HistoryEpoch
 		if d.hosted && r.Settings.DisableHistory != d.state.Settings.DisableHistory {
