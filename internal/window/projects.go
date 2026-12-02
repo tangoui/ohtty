@@ -1,17 +1,26 @@
 package window
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/text"
+	"github.com/tangoui/tango/ui/theme"
 )
 
 func (w *Window) commandPalette(c *ui.Context) {
 	if !w.paletteOpen {
 		return
 	}
+	width := chooserWidth.fit(c.Size().W)
+	commandTheme := c.ThemeFor(theme.CompCommand)
+	style := text.Style{Size: commandTheme.FontSize}
+	tokens := commandTheme.Components.Command
+	modalPadding := c.ThemeFor(theme.CompModal).Components.Modal.Padding
+	labelWidth := width - 2*(modalPadding+tokens.ListPadding+tokens.ItemPaddingInline) - tokens.ItemIconSize - tokens.ItemGap - 8
 	var items []ui.CommandItem
 	if !w.paletteAttention {
 		items = []ui.CommandItem{
@@ -44,16 +53,19 @@ func (w *Window) commandPalette(c *ui.Context) {
 		if w.paletteAttention {
 			label += " · " + status.label
 		}
+		directory := w.sessionDirectory(session)
+		location := inspectLabel(homePath(w.home, directory))
 		items = append(items, ui.CommandItem{Value: "session:" + session.ID, Group: "会话",
-			Label: label, Keywords: []string{session.Dir, w.sessionDirectory(session)}, Icon: lucide.Terminal})
+			Label:    paletteLocation(label, location, labelWidth, style),
+			Keywords: []string{session.Dir, directory, location}, Icon: lucide.Terminal})
 	}
 	dialogTitle, empty := "命令面板", "没有匹配的会话或操作"
 	if w.paletteAttention {
 		dialogTitle, empty = "提醒中心", "没有待处理会话"
 	}
-	ui.Modal(c, &w.paletteOpen, dialogTitle).Width(520).NoFooter().Closable(false).Body(func() {
+	adaptiveModal(c, &w.paletteOpen, dialogTitle, chooserWidth).NoFooter().Closable(false).Body(func() {
 		item, selected := ui.Command(c, items).Placeholder("搜索会话").Empty(empty).
-			MaxHeight(400).Layout(layout.Fill()).Selected()
+			MaxHeight(panelBodyHeight(c.Size().H, modalChrome(c, false)+tokens.InputHeight)).Layout(layout.Fill()).Selected()
 		if !selected {
 			return
 		}
@@ -71,4 +83,23 @@ func (w *Window) commandPalette(c *ui.Context) {
 			}
 		}
 	})
+}
+
+// Keep the end of a long path, where the project or directory name is.
+func paletteLocation(label, location string, width float32, style text.Style) string {
+	if location == "" || location == label {
+		return label
+	}
+	prefix := label + "  ·  "
+	if text.Width(prefix+location, style) <= width {
+		return prefix + location
+	}
+	path := []rune(location)
+	start := sort.Search(len(path), func(i int) bool {
+		return text.Width(prefix+"…"+string(path[i:]), style) <= width
+	})
+	if start == len(path) {
+		return label
+	}
+	return prefix + "…" + string(path[start:])
 }

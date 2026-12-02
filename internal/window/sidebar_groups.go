@@ -215,15 +215,15 @@ func (w *Window) finishSidebarDrag(c *ui.Context) {
 }
 
 func (w *Window) groupDialogs(c *ui.Context) {
-	create := ui.Modal(c, &w.groupCreateOpen, "新建分组").OkText("创建").CancelText("取消")
-	create.Body(func() { ui.Input(c, &w.groupCreateName).A11yLabel("新分组名称") })
+	create := adaptiveModal(c, &w.groupCreateOpen, "新建分组", confirmWidth).OkText("创建").CancelText("取消")
+	scrollModalBody(c, create, true, func() { ui.Input(c, &w.groupCreateName).A11yLabel("新分组名称") })
 	if create.Ok() && strings.TrimSpace(w.groupCreateName) != "" {
 		w.call(ipc.Control{Op: "createGroup", SessionID: w.groupCreateFor, Name: w.groupCreateName}, func(ipc.Result) {
 			w.groupCreateOpen, w.groupCreateFor, w.groupCreateName = false, "", ""
 		})
 	}
-	remove := ui.Modal(c, &w.groupDeleteOpen, "删除分组？").OkText("删除").CancelText("取消")
-	remove.Body(func() { ui.Text(c, "分组中的会话将移到未分组。") })
+	remove := adaptiveModal(c, &w.groupDeleteOpen, "删除分组？", confirmWidth).OkText("删除").CancelText("取消")
+	scrollModalBody(c, remove, true, func() { ui.Text(c, "分组中的会话将移到未分组。") })
 	if remove.Ok() {
 		w.call(ipc.Control{Op: "deleteGroup", GroupID: w.groupDeleteID}, nil)
 		w.groupDeleteOpen = false

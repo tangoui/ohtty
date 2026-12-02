@@ -72,7 +72,7 @@ func composerDefaultEffort(state *agent.ComposerState, id string) string {
 	return model.DefaultEffort
 }
 
-func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
+func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor, narrow bool) {
 	state := w.composerState(view)
 	selection := conversation.Composer
 	if state == nil {
@@ -84,7 +84,7 @@ func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversat
 			w.composerPermissions(c, conversation, view, state)
 		}
 		ui.Row(c, func() {}, layout.Grow(1), layout.MinW(0))
-		w.composerModels(c, view, state, selection)
+		w.composerModels(c, view, state, selection, narrow)
 		w.composerSend(c, conversation, view, state)
 	}, layout.H(34), layout.Shrink(0), layout.Middle(), layout.Gap(5), layout.PadVH(0, 3)).
 		Semantics(a11y.RoleGroup, "消息工具")
@@ -113,7 +113,7 @@ func (w *Window) composerAttachments(c *ui.Context, conversation model.Conversat
 	}
 }
 
-func (w *Window) composerModels(c *ui.Context, view *chatView, state *agent.ComposerState, selection agent.ComposerSelection) {
+func (w *Window) composerModels(c *ui.Context, view *chatView, state *agent.ComposerState, selection agent.ComposerSelection, narrow bool) {
 	label := composerModelLabel(state, selection.Model)
 	effort := selection.Effort
 	if effort == "" {
@@ -123,14 +123,20 @@ func (w *Window) composerModels(c *ui.Context, view *chatView, state *agent.Comp
 		label += " " + agent.EffortLabel(effort)
 	}
 	if state == nil {
-		ui.Text(c, label).Secondary().Size(12)
+		ui.Text(c, label).Secondary().Size(12).NoWrap().Ellipsis().Layout(layout.MinW(0))
 		return
 	}
-	button := ui.Button(c, label).Small().Text().IconRight(lucide.ChevronDown).A11yLabel("模型和推理强度")
-	button.Layout(layout.MinW(0), layout.MaxW(195))
+	const name = "模型和推理强度"
+	var button *ui.ButtonW
+	if narrow {
+		button = ui.Button(c, "").Small().Text().Icon(lucide.SlidersHorizontal).A11yLabel(name)
+	} else {
+		button = ui.Button(c, label).Small().Text().IconRight(lucide.ChevronDown).A11yLabel(name)
+		button.Layout(layout.MinW(0), layout.MaxW(195))
+	}
 	view.composer.modelTrigger = button.ID()
 	if view.composer.modelsOpen {
-		c.Semantics(button.ID(), a11y.RoleButton, "模型和推理强度", a11y.Expanded)
+		c.Semantics(button.ID(), a11y.RoleButton, name, a11y.Expanded)
 	}
 	if button.Clicked() {
 		view.composer.modelsOpen = !view.composer.modelsOpen
@@ -146,22 +152,22 @@ func (w *Window) composerModelPicker(c *ui.Context, conversation model.Conversat
 		return
 	}
 	const label = "模型和推理强度"
-	ui.Row(c, func() {
-		panel := ui.Column(c, func() {
+	panel := ui.Overlay(c, ui.OverlayOptions{Anchor: view.composer.modelTrigger, Place: ui.TopEnd, Offset: 6}, func() {
+		ui.Scroll(c, func() {
 			w.composerModelPanel(c, conversation, view, state, conversation.Composer)
-		}, layout.Grow(1), layout.MaxW(376), layout.MinW(0)).
-			Bg(c.Theme.BgElevated).Radius(10).Border(1, c.Theme.BorderSecondary).
-			Shadow([]paint.Shadow{{Y: 9, Blur: 24, Color: color.NRGBA{A: 40}}}).
-			Semantics(a11y.RoleDialog, label)
-		escape := c.EscapeAt(panel.ID())
-		if escape || c.PressedOutside(panel.ID(), view.composer.modelTrigger) {
-			view.composer.modelsOpen = false
-			if escape {
-				c.SetFocus(view.composer.modelTrigger)
-			}
-			c.Invalidate()
+		}, layout.W(modelWidth.fit(c.Size().W)), layout.MaxH(panelBodyHeight(c.Size().H, 0)))
+	})
+	panel.Bg(c.Theme.BgElevated).Radius(10).Border(1, c.Theme.BorderSecondary).
+		Shadow([]paint.Shadow{{Y: 9, Blur: 24, Color: color.NRGBA{A: 40}}}).
+		Semantics(a11y.RoleDialog, label)
+	escape := c.EscapeAt(panel.ID())
+	if escape || c.PressedOutside(panel.ID(), view.composer.modelTrigger) {
+		view.composer.modelsOpen = false
+		if escape {
+			c.SetFocus(view.composer.modelTrigger)
 		}
-	}, layout.End())
+		c.Invalidate()
+	}
 }
 
 const composerModelRowHeight = 43
@@ -222,7 +228,7 @@ func (w *Window) composerModelPanel(c *ui.Context, conversation model.Conversati
 				}
 			}
 		}
-		listHeight := min(float32(len(rows))*composerModelRowHeight, max(composerModelRowHeight, min(5*composerModelRowHeight, c.Size().H-350)))
+		listHeight := min(float32(len(rows))*composerModelRowHeight, panelBodyHeight(c.Size().H, 160))
 		ui.Column(c, func() {
 			list := ui.Scroll(c, func() {
 				ui.Column(c, func() {
@@ -424,7 +430,8 @@ func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversat
 	if option, ok := agent.ComposerOptionByID(state.Permissions, state.Current.Permission); ok {
 		items = []ui.MenuItem{{Label: "当前 · " + option.Label, Group: true, Children: items}}
 	}
-	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).Body(func() {
+	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).
+		MinWidth(permissionWidth.fit(c.Size().W)).MaxHeight(panelBodyHeight(c.Size().H, 0)).Body(func() {
 		ui.IconButton(c, lucide.Shield, "权限模式").Size(30, 16)
 	}).Clicked()
 	if choice == "default" {
@@ -441,8 +448,8 @@ func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversat
 	}
 	if view.composer.confirmOpen {
 		option, _ := agent.ComposerOptionByID(state.Permissions, view.composer.permission)
-		dialog := ui.Modal(c, &view.composer.confirmOpen, "确认更改对话权限").Width(350).OkText("确认切换").CancelText("取消").Danger()
-		dialog.Body(func() {
+		dialog := adaptiveModal(c, &view.composer.confirmOpen, "确认更改对话权限", confirmWidth).OkText("确认切换").CancelText("取消").Danger()
+		scrollModalBody(c, dialog, true, func() {
 			ui.Text(c, "此对话的下一轮将使用「"+option.Label+"」。")
 		})
 		if dialog.Ok() && option.ID != "" {

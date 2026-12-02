@@ -14,11 +14,22 @@ func markChatClosed(state *model.State, tab *model.Tab) (model.Conversation, err
 	if tab.Kind != model.ChatTab {
 		return model.Conversation{}, nil
 	}
-	current := state.Conversations[tab.ConversationID]
+	return closeChatConversation(state, tab.ConversationID, tab.ID, false)
+}
+
+func closePaneChat(state *model.State, pane model.Pane) (model.Conversation, error) {
+	if !pane.ChatOpen {
+		return model.Conversation{}, nil
+	}
+	return closeChatConversation(state, pane.ConversationID, pane.ID, true)
+}
+
+func closeChatConversation(state *model.State, id, attentionID string, closingPane bool) (model.Conversation, error) {
+	current := state.Conversations[id]
 	if current.PendingHandoff.ID != "" {
 		return model.Conversation{}, errors.New("结束交接后再关闭聊天")
 	}
-	if state.Attention.Forget(tab.ID) {
+	if state.Attention.Forget(attentionID) {
 		state.Attention.Revision++
 	}
 	if current.Owner.Surface != "chat" {
@@ -27,7 +38,7 @@ func markChatClosed(state *model.State, tab *model.Tab) (model.Conversation, err
 	closed := current
 	closed.Owner = model.ConversationOwner{Surface: "closed", Generation: current.Owner.Generation + 1}
 	for i := range state.Sessions {
-		if pane := handoffTerminalPane(&state.Sessions[i], current); pane != nil {
+		if pane := handoffTerminalPane(&state.Sessions[i], current); pane != nil && (!closingPane || pane.ID != attentionID) {
 			closed.Owner.Surface, closed.Owner.Instance = "terminal", pane.ID
 			break
 		}
@@ -67,11 +78,17 @@ func protectHiddenChat(session *model.Session, request ipc.Control) error {
 	if session == nil {
 		return nil
 	}
+	isChatPane := func(pane model.Pane) bool { return pane.ChatOpen }
+	if pane := session.Pane(request.PaneID); pane != nil && pane.ChatOpen && request.Op == "closePane" {
+		return errors.New("a newer ohtty window is needed to manage this chat")
+	}
 	chatTab := func(id string) bool {
 		tab := session.Tab(id)
-		return tab != nil && tab.Kind == model.ChatTab
+		return tab != nil && (tab.Kind == model.ChatTab || slices.ContainsFunc(tab.Panes, isChatPane))
 	}
-	if request.Op == "closeSession" && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool { return tab.Kind == model.ChatTab }) ||
+	if request.Op == "closeSession" && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool {
+		return tab.Kind == model.ChatTab || slices.ContainsFunc(tab.Panes, isChatPane)
+	}) ||
 		chatTab(request.TabID) || (request.Op == "moveTab" && chatTab(request.NodeID)) ||
 		((request.Op == "moveTab" || request.Op == "closeTabs") && slices.ContainsFunc(request.IDs, chatTab)) ||
 		((request.Op == "closeTabs" || request.Op == "closePane") && chatTab(request.NodeID)) {

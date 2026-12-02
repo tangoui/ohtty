@@ -110,21 +110,25 @@ func (w *Window) requestTerminalChat(sessionID, paneID, nativeID string, trust b
 		return
 	}
 	pane := session.Pane(paneID)
-	if !terminalChatEligible(session.TabForPane(paneID), pane) {
+	if pane == nil || !pane.ChatOpen && !terminalChatEligible(session.TabForPane(paneID), pane) && w.state.Conversations[pane.ConversationID].Owner.Surface != "chat" {
 		return
 	}
 	trust = trust || w.terminalChatTrusted(*session, *pane)
 	request := ipc.ChatRequest{ClientID: rand.Text(), Trusted: trust, DeferTrust: true, NativeID: nativeID, Takeover: true}
-	if current := w.state.Conversations[pane.ConversationID]; current.Owner.Surface == "terminal" && current.Owner.Instance == paneID {
+	if current := w.state.Conversations[pane.ConversationID]; current.Owner.Surface == "terminal" && current.Owner.Instance == paneID || current.Owner.Surface == "chat" {
 		request.ConversationID, request.Generation = current.ID, current.Owner.Generation
 	}
 	w.call(ipc.Control{Op: "terminalToChat", SessionID: sessionID, PaneID: paneID, Chat: request}, func(result ipc.Result) {
 		if target := w.state.Session(result.SessionID).Tab(result.TabID); target != nil {
-			view := w.chatView(target.ConversationID)
+			conversationID := target.ConversationID
+			if pane := w.state.Session(result.SessionID).Pane(result.PaneID); pane != nil {
+				conversationID = pane.ConversationID
+			}
+			view := w.chatView(conversationID)
 			view.handoffCandidates = result.ChatCandidates
 			view.handoffProblem = result.ChatHandoffProblem
 			view.next = time.Time{}
-			if current := w.state.Conversations[target.ConversationID]; current.Owner.Surface == "chat" {
+			if current := w.state.Conversations[conversationID]; current.Owner.Surface == "chat" {
 				if result.ChatHost != nil {
 					view.host = result.ChatHost
 				}
@@ -132,6 +136,9 @@ func (w *Window) requestTerminalChat(sessionID, paneID, nativeID string, trust b
 			}
 		}
 		w.openDraftChat(result, "")
+		if result.PaneID != "" {
+			w.setPane(result.PaneID)
+		}
 	})
 }
 
@@ -174,7 +181,7 @@ func (w *Window) chatTerminalRetry(c *ui.Context, conversation model.Conversatio
 		if source != nil && conversation.Key.AgentID == "codex" && strings.Contains(problem, "重新打开后") {
 			if ui.Button(c, "用 ohtty 重新打开").Small().Text().Disabled(w.busy).Clicked() {
 				w.call(ipc.Control{Op: "reopenChatTerminal", SessionID: source.ID,
-					Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation}}, func(result ipc.Result) {
+					Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation, PaneID: chatOpenPaneID(source.Pane(conversation.Owner.Instance))}}, func(result ipc.Result) {
 					w.showSession(result.SessionID)
 					w.selectTab(result.TabID)
 					w.setPane(result.PaneID)
@@ -261,7 +268,7 @@ func (w *Window) terminalChatBanner(c *ui.Context, destination paneChatDestinati
 	})
 }
 
-func (w *Window) chatTerminalReturnRetry(c *ui.Context, tabID string, conversation model.Conversation, view *chatView) {
+func (w *Window) chatTerminalReturnRetry(c *ui.Context, tabID, paneID string, conversation model.Conversation, view *chatView) {
 	pending := conversation.PendingHandoff
 	problem := view.problem
 	if problem == "" {
@@ -272,14 +279,14 @@ func (w *Window) chatTerminalReturnRetry(c *ui.Context, tabID string, conversati
 			ui.Text(c, problem).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 		})
 		if ui.Button(c, "重试").Small().Text().Disabled(view.sending || pending.Stage == "releasing").Clicked() {
-			w.continueChatInTerminal(view, conversation, tabID)
+			w.continueChatInTerminal(view, conversation, tabID, paneID)
 		}
 	}, layout.Middle(), layout.Gap(6))
 }
 
-func (w *Window) continueChatInTerminal(view *chatView, conversation model.Conversation, tabID string) {
+func (w *Window) continueChatInTerminal(view *chatView, conversation model.Conversation, tabID, paneID string) {
 	sessionID := w.view.session
-	w.operateChat(view, conversation, "chatToTerminal", ipc.ChatRequest{ClientID: rand.Text(), TabID: tabID}, func(result ipc.Result) {
+	w.operateChat(view, conversation, "chatToTerminal", ipc.ChatRequest{ClientID: rand.Text(), TabID: tabID, PaneID: paneID}, func(result ipc.Result) {
 		w.showSession(sessionID)
 		w.selectTab(result.TabID)
 		w.setPane(result.PaneID)

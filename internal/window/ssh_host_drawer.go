@@ -56,7 +56,7 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 	if f.host.ID != "" {
 		title = "编辑主机 · " + f.host.Name
 	}
-	drawer := ui.Drawer(c, &f.open, title).Size(470).Placement(ui.DrawerRight).MaskClosable(false).Keyboard(!f.busy).Closable(!f.busy)
+	drawer := adaptiveDrawer(c, &f.open, title).Placement(ui.DrawerRight).MaskClosable(false).Keyboard(!f.busy).Closable(!f.busy)
 	drawer.Footer(func() {
 		ui.Row(c, func() {
 			if !f.appearanceOnly && f.host.HasSSH() {
@@ -76,7 +76,7 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 			if ui.Button(c, "保存").Small().Primary().Disabled(f.busy || !w.supportsSSH()).Clicked() {
 				w.submitSSHHost("saveSSHHost")
 			}
-		}, layout.W(438), layout.Middle(), layout.Gap(8))
+		}, layout.Grow(1), layout.MinW(0), layout.Middle(), layout.Gap(8))
 	}).Body(func() {
 		if f.message != "" {
 			label := ui.Text(c, f.message).Secondary()
@@ -109,8 +109,8 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 		return
 	}
 	if f.confirmDelete {
-		dialog := ui.Modal(c, &f.confirmDelete, "删除主机？").Danger().OkText("确认删除").CancelText("取消删除")
-		dialog.Body(func() { ui.Text(c, fmt.Sprintf("将从主机列表删除「%s」及其配置。", f.host.Name)) })
+		dialog := adaptiveModal(c, &f.confirmDelete, "删除主机？", confirmWidth).Danger().OkText("确认删除").CancelText("取消删除")
+		scrollModalBody(c, dialog, true, func() { ui.Text(c, fmt.Sprintf("将从主机列表删除「%s」及其配置。", f.host.Name)) })
 		if dialog.Ok() {
 			f.confirmDelete = false
 			w.submitSSHHost("deleteSSHHost")

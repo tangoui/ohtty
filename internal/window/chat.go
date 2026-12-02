@@ -93,7 +93,7 @@ func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
 			time.AfterFunc(480*time.Millisecond, func() {
 				w.post(func() {
 					session := w.state.Session(w.view.session)
-					if tab := w.currentTab(session); tab != nil && tab.ConversationID == conversation.ID {
+					if tab := w.currentTab(session); tab != nil && chatVisibleInTab(tab, conversation.ID) {
 						w.invalidate()
 					}
 				})
@@ -101,6 +101,18 @@ func (w *Window) fetchChat(conversation model.Conversation, view *chatView) {
 		})
 	}()
 }
+func chatVisibleInTab(tab *model.Tab, id string) bool {
+	if tab.ConversationID == id {
+		return true
+	}
+	for _, pane := range tab.Panes {
+		if pane.ChatOpen && pane.ConversationID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Window) operateChat(view *chatView, conversation model.Conversation, operation string, request ipc.ChatRequest, done func(ipc.Result)) {
 	if view.sending || w.client == nil {
 		return

@@ -174,13 +174,13 @@ func (w *Window) renderAgentPicker(c *ui.Context) {
 	base := c.Theme
 	c.Theme = &localTheme
 	defer func() { c.Theme = base }()
-	top := min(float32(70), c.Size().H/6)
-	ui.Modal(c, &p.open, title).Width(580).Top(top).NoFooter().Closable(false).MaskClosable(true).Header(func() {}).Body(func() {
-		ui.Column(c, func() { w.agentPickerBody(c, p, top) }).Radius(12).Clip()
+	top := max(panelMargin, min(70, c.Size().H*0.13))
+	adaptiveModal(c, &p.open, title, chooserWidth).Top(top).NoFooter().Closable(false).MaskClosable(true).Header(func() {}).Body(func() {
+		ui.Column(c, func() { w.agentPickerBody(c, p) }).Radius(12).Clip()
 	})
 }
 
-func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
+func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker) {
 	var field *ui.InputW
 	ui.Row(c, func() {
 		label, placeholder := "搜索 AI 工具", "搜索 Shell、Agent、主机或命令"
@@ -285,7 +285,7 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 	if p.scope.NewSession {
 		extra += 35
 	}
-	height = max(48, min(height, 408-extra, c.Size().H-2*top-92-extra))
+	height = min(height, panelBodyHeight(c.Size().H, 87+extra))
 	var listY, revealY float64
 	installedCount := 0
 	for _, row := range rows {

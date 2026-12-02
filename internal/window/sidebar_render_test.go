@@ -2,6 +2,7 @@ package window
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -94,12 +95,12 @@ func TestMixedSplitSidebarPanesAlign(t *testing.T) {
 	for _, agentIndex := range []int{0, 1} {
 		t.Run(fmt.Sprintf("agent-at-%d", agentIndex), func(t *testing.T) {
 			panes := []model.Pane{
-				{ID: "a", Name: "Shell A", Command: model.Command{Kind: model.Shell}},
-				{ID: "b", Name: "Shell B", Command: model.Command{Kind: model.Shell}},
-				{ID: "c", Name: "Shell C", Command: model.Command{Kind: model.Shell}},
-				{ID: "d", Name: "Shell D", Command: model.Command{Kind: model.Shell}},
+				{ID: "a", Name: "zsh · ~ 1", Command: model.Command{Kind: model.Shell}},
+				{ID: "b", Name: "zsh · ~ 2", Command: model.Command{Kind: model.Shell}},
+				{ID: "c", Name: "zsh · ~ 3", Command: model.Command{Kind: model.Shell}},
+				{ID: "d", Name: "zsh · 工作区", Command: model.Command{Kind: model.Shell}},
 			}
-			panes[agentIndex].Name = "Claude Code"
+			panes[agentIndex].Name = "claude · ~"
 			panes[agentIndex].Command.Kind = model.Claude
 			root := &model.Node{ID: "split", Direction: model.Across, Ratio: .5,
 				First: &model.Node{ID: "left", Direction: model.Down, Ratio: .5,
@@ -109,6 +110,8 @@ func TestMixedSplitSidebarPanesAlign(t *testing.T) {
 			}
 			session := model.Session{ID: "work", Name: "多分屏示例", ActiveTab: "term", Tabs: []model.Tab{
 				{ID: "term", Name: "分屏终端", Kind: model.TerminalTab, Panes: panes, Root: root},
+				{ID: "git", Name: "Git · 变更", Kind: model.GitTab},
+				{ID: "files", Name: "文件 · src", Kind: model.FilesTab},
 			}}
 			w := &Window{
 				state:    model.State{Sessions: []model.Session{session}},
@@ -117,43 +120,61 @@ func TestMixedSplitSidebarPanesAlign(t *testing.T) {
 			}
 
 			for _, dark := range []bool{false, true} {
-				d := ui.NewDriver(w.sidebar, ui.DriverOptions{Width: 300, Height: 330, Accessibility: true,
-					Theme: configuredWorkspaceTheme(dark, terminalAppearance{})})
-				d.Settle()
-				tab, ok := d.A11yFind(a11y.RoleButton, "标签页 分屏终端")
-				if !ok {
-					t.Fatal("missing split tab")
-				}
-				var previous *a11y.Node
-				var left float32
-				for i, pane := range panes {
-					prefix := "分屏 "
-					if i == agentIndex {
-						prefix = "标签页 "
-					}
-					row, ok := d.A11yFind(a11y.RoleButton, prefix+pane.Name)
+				for _, prefs := range []sidebarPreferences{{Mode: sidebarList, Compact: true}, {Mode: sidebarCards}} {
+					w.sidebarPrefs = prefs
+					d := ui.NewDriver(w.sidebar, ui.DriverOptions{Width: 330, Height: 400, Scale: 2, Accessibility: true,
+						Theme: configuredWorkspaceTheme(dark, terminalAppearance{})})
+					d.Settle()
+					tab, ok := d.A11yFind(a11y.RoleButton, "标签页 分屏终端")
 					if !ok {
-						t.Fatalf("missing pane %q", pane.Name)
+						t.Fatal("missing split tab")
 					}
-					label, ok := d.FindText(pane.Name)
-					if !ok || row.Bounds.X <= tab.Bounds.X {
-						t.Fatalf("pane %q outside its branch: row %+v, label %+v", pane.Name, row.Bounds, label)
+					var previous *a11y.Node
+					var left float32
+					for i, pane := range panes {
+						prefix := "分屏 "
+						if i == agentIndex {
+							prefix = "标签页 "
+						}
+						row, ok := d.A11yFind(a11y.RoleButton, prefix+pane.Name)
+						if !ok {
+							t.Fatalf("missing pane %q", pane.Name)
+						}
+						label, ok := d.FindText(pane.Name)
+						if !ok || row.Bounds.X <= tab.Bounds.X {
+							t.Fatalf("pane %q outside its branch: row %+v, label %+v", pane.Name, row.Bounds, label)
+						}
+						if previous != nil && (row.Parent != previous.Parent || row.Bounds.X != previous.Bounds.X ||
+							row.Bounds.W != previous.Bounds.W || row.Bounds.Y != previous.Bounds.Y+previous.Bounds.H || label.X != left) {
+							t.Fatalf("pane %q at %+v (label x=%v) does not align with %q at %+v (label x=%v)",
+								pane.Name, row.Bounds, label.X, previous.Name, previous.Bounds, left)
+						}
+						centerDelta := label.Center().Y - (row.Bounds.Y + row.Bounds.H/2)
+						if row.Bounds.H != 28 || label.H >= row.Bounds.H || math.Abs(float64(centerDelta)) > 0.5 {
+							t.Errorf("%q text must have its natural line height and be centered: row=%+v label=%+v", pane.Name, row.Bounds, label)
+						}
+						previous, left = row, label.X
 					}
-					if previous != nil && (row.Parent != previous.Parent || row.Bounds.X != previous.Bounds.X ||
-						row.Bounds.W != previous.Bounds.W || row.Bounds.Y != previous.Bounds.Y+previous.Bounds.H || label.X != left) {
-						t.Fatalf("pane %q at %+v (label x=%v) does not align with %q at %+v (label x=%v)",
-							pane.Name, row.Bounds, label.X, previous.Name, previous.Bounds, left)
+					for _, name := range []string{"分屏终端", "Git · 变更", "文件 · src"} {
+						row, ok := d.A11yFind(a11y.RoleButton, "标签页 "+name)
+						label, labelOK := d.FindText(name)
+						if !ok || !labelOK || row.Bounds.H != 28 || label.H >= row.Bounds.H ||
+							math.Abs(float64(label.Center().Y-(row.Bounds.Y+row.Bounds.H/2))) > 0.5 {
+							t.Errorf("tab %q has misaligned text: row=%+v label=%+v", name, row, label)
+						}
 					}
-					previous, left = row, label.X
-				}
-				if evidence := os.Getenv("OHTTY_T45_EVIDENCE"); evidence != "" {
-					appearance := "light"
-					if dark {
-						appearance = "dark"
-					}
-					filename := fmt.Sprintf("%s-mixed-split-agent-at-%d.png", appearance, agentIndex)
-					if err := d.SavePNG(filepath.Join(evidence, filename)); err != nil {
-						t.Fatal(err)
+					evidence := os.Getenv("OHTTY_T49_EVIDENCE")
+					if evidence != "" {
+						appearance := "light"
+						if dark {
+							appearance = "dark"
+						}
+						hover, _ := d.A11yFind(a11y.RoleButton, "分屏 "+panes[2].Name)
+						d.Move(geom.Pt(hover.Bounds.X+hover.Bounds.W/2, hover.Bounds.Y+hover.Bounds.H/2))
+						filename := fmt.Sprintf("%s-%s-agent-at-%d@2x.png", appearance, prefs.Mode, agentIndex)
+						if err := d.SavePNG(filepath.Join(evidence, filename)); err != nil {
+							t.Fatal(err)
+						}
 					}
 				}
 			}

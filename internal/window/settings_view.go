@@ -155,7 +155,7 @@ func (w *Window) settingsWorkspace(c *ui.Context) {
 						if w.settingsError != "" {
 							ui.Text(c, w.settingsError).Secondary()
 						}
-					}, layout.Fill(), layout.MaxW(760), layout.MinW(0), layout.Gap(18))
+					}, layout.Fill(), layout.MaxW(settingsWidth.fit(c.Size().W)), layout.MinW(0), layout.Gap(18))
 				}, layout.Fill(), layout.Center(), layout.PadVH(18, 22))
 			}, layout.Fill(), layout.MinH(0), layout.MinW(0))
 		}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Top: 8, Right: 8, Bottom: 8})).
@@ -385,8 +385,8 @@ func (w *Window) terminalRecoverySettings(c *ui.Context) {
 			})
 		},
 	)
-	dialog := ui.Modal(c, &w.clearTerminalHistory, "清除已保存的终端历史？").OkText("清除历史").CancelText("取消").Danger()
-	dialog.Body(func() { ui.Text(c, "已落盘的画面和滚动历史会被删除。") })
+	dialog := adaptiveModal(c, &w.clearTerminalHistory, "清除已保存的终端历史？", confirmWidth).OkText("清除历史").CancelText("取消").Danger()
+	scrollModalBody(c, dialog, true, func() { ui.Text(c, "已落盘的画面和滚动历史会被删除。") })
 	if dialog.Ok() {
 		w.clearTerminalHistory = false
 		if remote := w.client; remote != nil {
@@ -611,8 +611,8 @@ func (w *Window) settingsMenu(c *ui.Context) {
 }
 
 func (w *Window) daemonQuitDialog(c *ui.Context) {
-	dialog := ui.Modal(c, &w.confirmDaemonQuit, "退出后台服务？").OkText("退出后台服务").CancelText("取消")
-	dialog.Body(func() { ui.Text(c, "运行中的终端继续运行。后台重新启动后会自动接回。") })
+	dialog := adaptiveModal(c, &w.confirmDaemonQuit, "退出后台服务？", confirmWidth).OkText("退出后台服务").CancelText("取消")
+	scrollModalBody(c, dialog, true, func() { ui.Text(c, "运行中的终端继续运行。后台重新启动后会自动接回。") })
 	if !dialog.Ok() || w.client == nil {
 		return
 	}

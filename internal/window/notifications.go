@@ -71,16 +71,16 @@ func (w *Window) previewHooks(undo bool) {
 }
 
 func (w *Window) hookPreviewDialog(c *ui.Context) {
-	preview := ui.Modal(c, &w.hookPreview, "预览钩子配置变更").Width(780).OkText("完成").CancelText("取消")
+	preview := adaptiveModal(c, &w.hookPreview, "预览钩子配置变更", detailWidth).OkText("完成").CancelText("取消")
 	if w.manager.profile.Scope != "" {
 		preview.OkText("确认写入")
 	}
-	preview.Body(func() {
+	scrollModalBody(c, preview, true, func() {
 		ui.Column(c, func() {
 			if w.hookRisk {
 				ui.Text(c, "Codex 将通过 ohtty 转发给现有通知命令。移动或移除 ohtty 后，原命令也会收不到通知。").Color(c.Theme.Warning.Text)
 			}
-			ui.Scroll(c, func() { ui.Text(c, w.hookDiff) }, layout.H(340), layout.Fill())
+			ui.Text(c, w.hookDiff)
 		}, layout.Gap(8))
 	})
 	if preview.Ok() {
@@ -190,18 +190,15 @@ func (w *Window) attentionTime(s model.Session) uint64 {
 }
 
 func (w *Window) codexHookTrustDialog(c *ui.Context) {
-	dialog := ui.Modal(c, &w.codexHookPreviewOpen, "信任 ohtty 自带的 Codex 提醒钩子").
-		Width(730).OkText("信任并开启").CancelText("取消")
-	dialog.Body(func() {
-		ui.Scroll(c, func() {
-			ui.Column(c, func() {
-				for _, hook := range w.codexHookPreview.CodexHooks {
-					ui.Text(c, hook.Event)
-					ui.Text(c, hook.Command).Secondary()
-					ui.Text(c, hook.Hash).Secondary()
-				}
-			}, layout.Gap(5))
-		}, layout.H(330), layout.Fill())
+	dialog := adaptiveModal(c, &w.codexHookPreviewOpen, "信任 ohtty 自带的 Codex 提醒钩子", detailWidth).OkText("信任并开启").CancelText("取消")
+	scrollModalBody(c, dialog, true, func() {
+		ui.Column(c, func() {
+			for _, hook := range w.codexHookPreview.CodexHooks {
+				ui.Text(c, hook.Event)
+				ui.Text(c, hook.Command).Secondary()
+				ui.Text(c, hook.Hash).Secondary()
+			}
+		}, layout.Gap(5))
 	})
 	if dialog.Ok() && len(w.codexHookPreview.CodexHooks) > 0 {
 		w.codexHookPreviewOpen = false

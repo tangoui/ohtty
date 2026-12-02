@@ -66,11 +66,11 @@ func (w *Window) remoteFileActionModal(c *ui.Context) {
 		return
 	}
 	title := map[string]string{"mkdir": "新建文件夹", "rename": "重命名", "chmod": "文件权限", "delete": "删除远程文件？", "overwrite": "覆盖同名项？"}[a.kind]
-	dialog := ui.Modal(c, &a.open, title).OkText("确认").CancelText("取消")
+	dialog := adaptiveModal(c, &a.open, title, confirmWidth).OkText("确认").CancelText("取消")
 	if a.kind == "delete" || a.kind == "overwrite" {
 		dialog.Danger()
 	}
-	dialog.Body(func() {
+	scrollModalBody(c, dialog, true, func() {
 		switch a.kind {
 		case "delete":
 			ui.Text(c, fmt.Sprintf("删除「%s」？文件夹及其内容将一并删除。", inspectLabel(a.name)))

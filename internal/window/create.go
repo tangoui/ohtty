@@ -44,8 +44,6 @@ func (w *Window) defaultDirectory() string {
 func (w *Window) createMenuItems() []ui.MenuItem {
 	items := []ui.MenuItem{
 		{Key: "shell", Label: "新建 Shell"},
-		{Key: "claude", Label: "新建 Claude"},
-		{Key: "codex", Label: "新建 Codex"},
 		{Key: "directory", Label: "选择目录新建…"},
 		{Key: "custom", Label: "自定义命令…"},
 		{Key: "group", Label: "新建分组…"},
@@ -53,8 +51,18 @@ func (w *Window) createMenuItems() []ui.MenuItem {
 	if w.supportsSSH() {
 		items = append(items, ui.MenuItem{Key: "remote", Label: "在主机上新建", Children: w.sshMenuItems("ssh-session:")})
 	}
-	for i, dir := range w.state.Settings.Recents {
-		items = append(items, ui.MenuItem{Key: "recent:" + strconv.Itoa(i), Label: homePath(w.home, dir)})
+	disabled := w.client == nil || w.busy
+	for i := range items {
+		items[i].Disabled = disabled
+	}
+	if len(w.state.Settings.Recents) != 0 {
+		recent := ui.MenuItem{Label: "最近目录", Group: true}
+		for i, dir := range w.state.Settings.Recents {
+			recent.Children = append(recent.Children, ui.MenuItem{
+				Key: "recent:" + strconv.Itoa(i), Label: homePath(w.home, dir), Disabled: disabled,
+			})
+		}
+		items = append(items, recent)
 	}
 	return items
 }
@@ -64,8 +72,8 @@ func (w *Window) handleCreateMenu(choice string) {
 		return
 	}
 	switch choice {
-	case "shell", "claude", "codex":
-		w.createSession(w.defaultDirectory(), model.Command{Kind: model.CommandKind(choice)})
+	case "shell":
+		w.createSession(w.defaultDirectory(), model.Command{Kind: model.Shell})
 	case "directory":
 		w.pickCreateDirectory()
 	case "custom":

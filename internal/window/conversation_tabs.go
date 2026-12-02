@@ -38,7 +38,7 @@ func (entry conversationTab) members() []string {
 }
 
 func (entry conversationTab) shape() string {
-	if entry.tab.Kind == model.ChatTab {
+	if entry.tab.Kind == model.ChatTab || entry.pane != nil && entry.pane.ChatOpen {
 		return "聊天"
 	}
 	return "终端"
@@ -86,6 +86,9 @@ func conversationTabs(state model.State, session model.Session, activeTab string
 		for i := range tab.Panes {
 			pane := &tab.Panes[i]
 			provider := paneConversationProvider(*pane)
+			if pane.ChatOpen {
+				provider = state.Conversations[pane.ConversationID].Key.AgentID
+			}
 			if !agent.SessionSupportFor(provider).Chat {
 				continue
 			}

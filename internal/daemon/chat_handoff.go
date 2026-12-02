@@ -116,6 +116,9 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if pane.Status != model.Running && pane.Status != model.Exited {
 		return fail(errors.New("终端分屏不可续接"))
 	}
+	if targetID != "" && targetConversation.Owner.Surface == "chat" && terminalWriterReleased(pane) && pane.ConversationID == targetID {
+		return d.showTerminalChat(request.SessionID, cwd, pane, targetConversation.Key, true, targetConversation)
+	}
 	if targetID != "" {
 		targetKey := targetConversation.Key
 		if targetConversation.Owner.Surface != "terminal" || targetConversation.Owner.Instance != pane.ID ||
@@ -157,14 +160,6 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 		result.ChatCandidates = candidates
 		return result
 	}
-	d.mu.Lock()
-	existing, target, existingTab := findChatTarget(d.state, key)
-	if target != nil && existing.Owner.Surface == "chat" && existing.PendingHandoff.ID == "" {
-		result := ipc.Result{SessionID: target.ID, TabID: existingTab, State: new(d.state.Clone())}
-		d.mu.Unlock()
-		return result
-	}
-	d.mu.Unlock()
 	if agent.ChatNeedsTrust(key.AgentID) && !request.Chat.Trusted {
 		return fail(errors.New("请确认工作目录后再续接此对话"))
 	}
@@ -182,7 +177,7 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	if !waitChatUnlock(ctx, lock) {
 		return fail(errors.New("同一对话仍由另一进程持有"))
 	}
-	title := existing.Title
+	title := targetConversation.Title
 	if title == "" {
 		if history, readErr := readTerminalTranscript(model.Conversation{Key: key, CWD: cwd}, 0, 0); readErr == nil {
 			title = model.ChatHistoryTitle(history.Events)
@@ -203,20 +198,24 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 		d.mu.Unlock()
 		return fail(errors.New("另一终端仍在使用同一对话，请先退出该终端的 Agent"))
 	}
-	session.Pane(pane.ID).RecoveryPaused = true
+	session.Pane(pane.ID).RecoveryPaused = pane.Command.Kind != model.Shell
 	session.Pane(pane.ID).AgentID = key.NativeID
 	session.Pane(pane.ID).AgentProfile = key.ProfileID
-	existing, target, tabID := findChatTarget(next, key)
-	if target != nil && existing.Owner.Surface == "chat" && existing.PendingHandoff.ID == "" {
+	existing, target := findChatTarget(next, key)
+	if existing.Owner.Surface == "chat" {
 		d.mu.Unlock()
-		return ipc.Result{SessionID: target.ID, TabID: tabID, State: new(d.State())}
+		return d.showTerminalChat(request.SessionID, cwd, pane, key, true, targetConversation)
+	}
+	if existing.PendingHandoff.ID != "" || existing.Owner.Surface == "terminal" && existing.Owner.Instance != pane.ID {
+		d.mu.Unlock()
+		return fail(errors.New("另一处正在使用此对话"))
 	}
 	requestID := request.Chat.ClientID
 	if requestID == "" {
 		requestID = rand.Text()
 	}
 	if existing.ID == "" {
-		existing, target, tabID = unresolvedChatTarget(next, pane.ID)
+		existing, target = unresolvedChatTarget(next, pane.ID)
 		if existing.ID == "" {
 			existing = model.Conversation{ID: rand.Text(), CWD: cwd}
 		}
@@ -227,10 +226,10 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	}
 	session.Pane(pane.ID).ConversationID = existing.ID
 	existing.Trusted = existing.Trusted || command.Trusted
-	if target == nil {
-		target = session
-		tabID = rand.Text()
-		target.Tabs = append(target.Tabs, model.Tab{ID: tabID, Kind: model.ChatTab, ConversationID: existing.ID})
+	target, err = bindTerminalChat(&next, session, pane.ID, existing.ID, target)
+	if err != nil {
+		d.mu.Unlock()
+		return fail(err)
 	}
 	existing.Owner = model.ConversationOwner{Surface: "chat", Instance: rand.Text(), Generation: existing.Owner.Generation + 1}
 	existing.PendingHandoff = model.Handoff{ID: requestID, SourcePane: pane.ID, Target: "chat", Stage: "starting"}
@@ -238,8 +237,7 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 		next.Conversations = make(map[string]model.Conversation)
 	}
 	next.Conversations[existing.ID] = existing
-	target.SelectTab(tabID)
-	targetSession := target.ID
+	next.Session(target.SessionID).SelectTab(target.TabID)
 	err = d.save(next)
 	d.mu.Unlock()
 	if err != nil {
@@ -248,11 +246,12 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 	config := chatHostConfig{ConversationID: existing.ID, Instance: existing.Owner.Instance, Generation: existing.Owner.Generation, Token: rand.Text(), Start: command, WriterLock: lock}
 	snapshot, err := launchChatHost(d.profile, config)
 	if err != nil {
-		return d.returnChatToSource(existing, targetSession, tabID, pane.ID, err)
+		return d.returnChatToSource(existing, target, pane.ID, err)
 	}
 	d.setChatSharedServer(existing, snapshot.SharedServer)
 	d.finishChatHandoff(existing, "", "")
-	return ipc.Result{SessionID: targetSession, TabID: tabID, State: new(d.State()), ChatHost: &snapshot}
+	target.State, target.ChatHost = new(d.State()), &snapshot
+	return target
 }
 
 func (d *Daemon) takeOverTerminalChat(request ipc.Control, pane model.Pane, cwd string, key model.ConversationKey, candidates []ipc.ChatCandidate, needsTrust bool, expected model.Conversation) ipc.Result {
@@ -261,7 +260,11 @@ func (d *Daemon) takeOverTerminalChat(request ipc.Control, pane model.Pane, cwd 
 		return result
 	}
 	target := result.State.Session(result.SessionID).Tab(result.TabID)
-	conversation := result.State.Conversations[target.ConversationID]
+	conversationID := target.ConversationID
+	if pane := result.State.Session(result.SessionID).Pane(result.PaneID); pane != nil {
+		conversationID = pane.ConversationID
+	}
+	conversation := result.State.Conversations[conversationID]
 	if conversation.Owner.Surface == "chat" {
 		return result
 	}
@@ -311,7 +314,7 @@ func (d *Daemon) setChatSharedServer(conversation model.Conversation, shared boo
 
 const codexReopenProblem = "这个 Codex 是在终端里直接启动的，聊天暂时无法接管。重新打开后会继续同一个对话。"
 
-func (d *Daemon) returnChatToSource(conversation model.Conversation, sessionID, tabID, paneID string, problem error) ipc.Result {
+func (d *Daemon) returnChatToSource(conversation model.Conversation, target ipc.Result, paneID string, problem error) ipc.Result {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	next := d.state.Clone()
@@ -330,39 +333,70 @@ func (d *Daemon) returnChatToSource(conversation model.Conversation, sessionID, 
 	if err := d.save(next); err != nil {
 		return fail(errors.Join(problem, err))
 	}
-	return ipc.Result{SessionID: sessionID, TabID: tabID, State: new(d.state.Clone())}
+	target.State = new(d.state.Clone())
+	return target
 }
 
-func findChatTarget(state model.State, key model.ConversationKey) (model.Conversation, *model.Session, string) {
-	if key.NativeID == "" {
-		return model.Conversation{}, nil, ""
-	}
-	for _, conversation := range state.Conversations {
-		if conversation.Key != key {
-			continue
-		}
-		for i := range state.Sessions {
-			for _, tab := range state.Sessions[i].Tabs {
-				if tab.Kind == model.ChatTab && tab.ConversationID == conversation.ID {
-					return conversation, &state.Sessions[i], tab.ID
+// chatTarget locates either the chat tab or the terminal tab and its embedded chat pane.
+func chatTarget(state model.State, id string) ipc.Result {
+	for _, session := range state.Sessions {
+		for _, tab := range session.Tabs {
+			if tab.Kind == model.ChatTab && tab.ConversationID == id {
+				return ipc.Result{SessionID: session.ID, TabID: tab.ID}
+			}
+			for _, pane := range tab.Panes {
+				if pane.ChatOpen && pane.ConversationID == id {
+					return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID}
 				}
 			}
 		}
-		return conversation, nil, ""
 	}
-	return model.Conversation{}, nil, ""
+	return ipc.Result{}
 }
 
-func unresolvedChatTarget(state model.State, paneID string) (model.Conversation, *model.Session, string) {
-	for i := range state.Sessions {
-		for _, tab := range state.Sessions[i].Tabs {
-			current := state.Conversations[tab.ConversationID]
-			if tab.Kind == model.ChatTab && current.Key.NativeID == "" && current.Owner.Surface == "terminal" && current.Owner.Instance == paneID {
-				return current, &state.Sessions[i], tab.ID
+func findChatTarget(state model.State, key model.ConversationKey) (model.Conversation, ipc.Result) {
+	if key.NativeID != "" {
+		for _, conversation := range state.Conversations {
+			if conversation.Key == key {
+				return conversation, chatTarget(state, conversation.ID)
 			}
 		}
 	}
-	return model.Conversation{}, nil, ""
+	return model.Conversation{}, ipc.Result{}
+}
+
+func unresolvedChatTarget(state model.State, paneID string) (model.Conversation, ipc.Result) {
+	for _, current := range state.Conversations {
+		if current.Key.NativeID == "" && current.Owner.Surface == "terminal" && current.Owner.Instance == paneID {
+			return current, chatTarget(state, current.ID)
+		}
+	}
+	return model.Conversation{}, ipc.Result{}
+}
+
+func bindTerminalChat(state *model.State, session *model.Session, paneID, conversationID string, target ipc.Result) (ipc.Result, error) {
+	source := session.TabForPane(paneID)
+	if len(source.Panes) > 1 || target.PaneID == paneID {
+		if target.TabID != "" && target.PaneID != paneID {
+			if target.SessionID != session.ID || target.PaneID != "" {
+				return ipc.Result{}, errors.New("此对话已在另一处分屏或标签打开")
+			}
+			if _, err := session.CloseTab(target.TabID); err != nil {
+				return ipc.Result{}, err
+			}
+			if state.Attention.Forget(target.TabID) {
+				state.Attention.Revision++
+			}
+			source = session.TabForPane(paneID)
+		}
+		session.Pane(paneID).ChatOpen = true
+		return ipc.Result{SessionID: session.ID, TabID: source.ID, PaneID: paneID}, nil
+	}
+	if target.TabID == "" {
+		target = ipc.Result{SessionID: session.ID, TabID: rand.Text()}
+		session.Tabs = append(session.Tabs, model.Tab{ID: target.TabID, Kind: model.ChatTab, ConversationID: conversationID})
+	}
+	return target, nil
 }
 
 func sameHandoffSource(current *model.Pane, snapshot model.Pane, key model.ConversationKey) bool {
@@ -387,19 +421,34 @@ func (d *Daemon) showTerminalChat(sessionID, cwd string, pane model.Pane, key mo
 	if expected.ID != "" && next.Conversations[expected.ID].Owner != expected.Owner {
 		return fail(errors.New("对话归属已变化，请重试"))
 	}
-	conversation, target, tabID := findChatTarget(next, key)
-	if target != nil {
-		return ipc.Result{SessionID: target.ID, TabID: tabID, State: new(next)}
-	}
+	conversation, target := findChatTarget(next, key)
 	if conversation.ID == "" {
-		conversation, target, tabID = unresolvedChatTarget(next, pane.ID)
+		conversation, target = unresolvedChatTarget(next, pane.ID)
 		if conversation.ID == "" {
 			conversation = model.Conversation{ID: rand.Text(), CWD: cwd}
 		}
 		conversation.Key = key
 	}
-	conversation.Owner = model.ConversationOwner{Surface: "terminal", Instance: pane.ID, Generation: conversation.Owner.Generation + 1}
-	conversation.PendingHandoff = model.Handoff{}
+	if conversation.Owner.Surface == "terminal" && conversation.Owner.Instance != pane.ID {
+		return fail(errors.New("另一终端正在持有此对话"))
+	}
+	if conversation.PendingHandoff.ID != "" {
+		return fail(errors.New("对话正在交接，请稍后重试"))
+	}
+	if conversation.Owner.Surface == "chat" && pane.ConversationID != conversation.ID {
+		if target.TabID != "" && len(session.TabForPane(pane.ID).Panes) == 1 {
+			target.State = new(next)
+			return target
+		}
+		return fail(errors.New("另一处正在使用此对话"))
+	}
+	if target.TabID != "" && len(session.TabForPane(pane.ID).Panes) == 1 && target.PaneID == "" && key.NativeID != "" {
+		target.State = new(next)
+		return target
+	}
+	if conversation.Owner.Surface != "chat" && (conversation.Owner.Surface != "terminal" || conversation.Owner.Instance != pane.ID) {
+		conversation.Owner = model.ConversationOwner{Surface: "terminal", Instance: pane.ID, Generation: conversation.Owner.Generation + 1}
+	}
 	if next.Conversations == nil {
 		next.Conversations = make(map[string]model.Conversation)
 	}
@@ -408,18 +457,18 @@ func (d *Daemon) showTerminalChat(sessionID, cwd string, pane model.Pane, key mo
 	source.ConversationID = conversation.ID
 	source.AgentID = key.NativeID
 	source.AgentProfile = key.ProfileID
-	if target == nil {
-		target = session
-		tabID = rand.Text()
-		target.Tabs = append(target.Tabs, model.Tab{ID: tabID, Kind: model.ChatTab, ConversationID: conversation.ID})
+	target, err := bindTerminalChat(&next, session, pane.ID, conversation.ID, target)
+	if err != nil {
+		return fail(err)
 	}
-	if selectTab {
-		target.SelectTab(tabID)
+	if selectTab || target.PaneID != "" {
+		next.Session(target.SessionID).SelectTab(target.TabID)
 	}
 	if err := d.save(next); err != nil {
 		return fail(err)
 	}
-	return ipc.Result{SessionID: target.ID, TabID: tabID, State: new(d.state.Clone())}
+	target.State = new(d.state.Clone())
+	return target
 }
 
 func (d *Daemon) finishChatHandoff(conversation model.Conversation, stage, problem string) {
@@ -447,11 +496,30 @@ func (d *Daemon) chatToTerminal(request ipc.Control) ipc.Result {
 	next := d.state.Clone()
 	conversation, exists := next.Conversations[request.Chat.ConversationID]
 	session := next.Session(request.SessionID)
-	if !exists || session == nil || session.Tab(request.TabID) == nil || session.Tab(request.TabID).ConversationID != conversation.ID ||
-		conversation.Owner.Surface != "chat" || conversation.Owner.Generation != request.Chat.Generation || !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) ||
-		conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Stage == "releasing" {
+	target := chatTarget(next, conversation.ID)
+	if !exists || session == nil || target.SessionID != session.ID || target.TabID != request.TabID ||
+		target.PaneID != request.Chat.PaneID || conversation.Owner.Generation != request.Chat.Generation {
+		d.mu.Unlock()
+		return fail(errors.New("对话归属已变化"))
+	}
+	if target.PaneID != "" && conversation.Owner.Surface == "terminal" && conversation.Owner.Instance == target.PaneID {
+		session.Pane(target.PaneID).ChatOpen = false
+		err := d.save(next)
+		d.mu.Unlock()
+		if err != nil {
+			return fail(err)
+		}
+		target.State = new(d.State())
+		return target
+	}
+	if conversation.Owner.Surface != "chat" || !agent.ValidSessionID(conversation.Key.AgentID, conversation.Key.NativeID) ||
+		conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Stage != "target-failed" && conversation.PendingHandoff.Stage != "ownership-unknown" {
 		d.mu.Unlock()
 		return fail(errors.New("对话尚未保存或正在交接"))
+	}
+	if pane := session.Pane(target.PaneID); pane != nil && pane.Command.Kind == model.Shell && pane.Foreground != "" {
+		d.mu.Unlock()
+		return fail(errors.New("源 Shell 正在运行命令，请结束后重试"))
 	}
 	if liveTerminalWriter(next, conversation.Key, "") {
 		d.mu.Unlock()
@@ -470,7 +538,7 @@ func (d *Daemon) chatToTerminal(request ipc.Control) ipc.Result {
 	if operation == "" {
 		operation = rand.Text()
 	}
-	conversation.PendingHandoff = model.Handoff{ID: operation, SourceTab: request.TabID, Target: "terminal", Stage: "releasing"}
+	conversation.PendingHandoff = model.Handoff{ID: operation, SourceTab: request.TabID, SourcePane: target.PaneID, Target: "terminal", Stage: "releasing"}
 	next.Conversations[conversation.ID] = conversation
 	err = d.save(next)
 	d.mu.Unlock()
@@ -493,7 +561,7 @@ func (d *Daemon) chatToTerminal(request ipc.Control) ipc.Result {
 		d.finishChatHandoff(conversation, "ownership-unknown", "未确认原进程退出")
 		return fail(errors.New("未确认原聊天进程退出，请稍后重试"))
 	}
-	return d.openHandoffTerminal(request.SessionID, conversation, lock, request.TerminalPalette)
+	return d.openHandoffTerminal(request.SessionID, conversation, lock, request.TerminalPalette, target.PaneID)
 }
 
 func (d *Daemon) reopenChatTerminal(request ipc.Control) ipc.Result {
@@ -519,7 +587,7 @@ func (d *Daemon) reopenChatTerminal(request ipc.Control) ipc.Result {
 		return fail(err)
 	}
 	current.CodexShared = true
-	return d.openHandoffTerminal(request.SessionID, current, lock, request.TerminalPalette)
+	return d.openHandoffTerminal(request.SessionID, current, lock, request.TerminalPalette, request.Chat.PaneID)
 }
 
 func (d *Daemon) startConversationPane(session model.Session, previous model.Pane, restore bool) (model.Pane, *terminal, error) {
@@ -570,7 +638,7 @@ func waitChatUnlock(ctx context.Context, path string) bool {
 	}
 }
 
-func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conversation, lock string, palette *ipc.TerminalPalette) ipc.Result {
+func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conversation, lock string, palette *ipc.TerminalPalette, sourcePane string) ipc.Result {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	next := d.state.Clone()
@@ -588,13 +656,20 @@ func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conver
 		current.CodexShared = conversation.CodexShared
 	}
 	previous := handoffTerminalPane(session, current)
+	if sourcePane != "" {
+		previous = session.Pane(sourcePane)
+		if previous == nil || !previous.ChatOpen || previous.ConversationID != current.ID || !terminalWriterReleased(*previous) ||
+			previous.Command.Kind == model.Shell && previous.Foreground != "" {
+			return d.failedHandoffTerminalLocked(next, current, errors.New("源分屏已变化，请重试"))
+		}
+	}
 	paneID := rand.Text()
 	if previous != nil {
 		endpoint := ipc.HostProfile(d.profile, previous.ID)
 		if release, lockErr := lockHost(endpoint); lockErr == nil {
 			release()
 			paneID = previous.ID
-		} else {
+		} else if sourcePane == "" {
 			previous = nil
 		}
 	}
@@ -605,11 +680,15 @@ func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conver
 	pane.Agent = model.CommandKind(current.Key.AgentID)
 	pane.ConversationID = current.ID
 	tabID := ""
+	var oldPane string
 	if previous != nil {
-		tabID = session.TabForPane(previous.ID).ID
+		oldPane = previous.ID
+		tabID = session.TabForPane(oldPane).ID
 		pane.Name, pane.ForkedFrom = previous.Name, previous.ForkedFrom
-		*previous = pane
-		session.ProjectFirstTab()
+		session.ReplacePane(oldPane, pane)
+		if oldPane != pane.ID && next.Attention.Forget(oldPane) {
+			next.Attention.Revision++
+		}
 	} else {
 		tabID = rand.Text()
 		session.Tabs = append(session.Tabs, model.Tab{ID: tabID, Kind: model.TerminalTab,
@@ -623,10 +702,10 @@ func (d *Daemon) openHandoffTerminal(sessionID string, conversation model.Conver
 		term.retire()
 		return fail(err)
 	}
-	if previous != nil {
-		if old := d.terminals[pane.ID]; old != nil {
-			old.retire()
-		}
+	if old := d.terminals[oldPane]; old != nil {
+		d.dropPaneFocus(oldPane)
+		delete(d.terminals, oldPane)
+		old.retire()
 	}
 	d.trackTerminal(term)
 	return ipc.Result{SessionID: session.ID, TabID: tabID, PaneID: pane.ID, State: new(d.state.Clone())}

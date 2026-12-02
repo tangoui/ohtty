@@ -74,6 +74,14 @@ func (s *Session) TabForPane(id string) *Tab {
 	return nil
 }
 
+// ReplacePane preserves the pane's position and the split proportions.
+func (s *Session) ReplacePane(id string, pane Pane) {
+	tab := s.TabForPane(id)
+	tab.Root.find(id).PaneID = pane.ID
+	*s.Pane(id) = pane
+	s.ProjectFirstTab()
+}
+
 func (s *Session) AllPanes() []Pane {
 	if len(s.Tabs) == 0 {
 		return s.Panes

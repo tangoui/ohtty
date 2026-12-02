@@ -174,8 +174,8 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 	if view.confirm {
 		plan := view.plan
 		var cleanup []string
-		modal := ui.Modal(c, &view.confirm, plan.Title).Width(620).OkText("确认并打开终端").CancelText("取消")
-		modal.Body(func() {
+		modal := adaptiveModal(c, &view.confirm, plan.Title, detailWidth).OkText("确认并打开终端").CancelText("取消")
+		scrollModalBody(c, modal, true, func() {
 			ui.Column(c, func() {
 				target := "本机"
 				if host := w.state.SSHHost(plan.HostID); host != nil {
@@ -185,7 +185,7 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 				ui.Scroll(c, func() {
 					ui.Text(c, plan.CommandLabel()).Weight(text.Medium)
 					ui.RichText(c, ui.Span{Text: plan.Preview(), Mono: true}).Size(12).Pre()
-				}, layout.H(84), layout.Fill())
+				}, layout.MaxH(panelBodyHeight(c.Size().H, modalChrome(c, true)+120)), layout.MinW(0))
 				if plan.Request.Action == "uninstall" {
 					ui.Text(c, "默认保留工具配置与对话历史。").Secondary()
 					for _, item := range plan.Data {
@@ -217,8 +217,8 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 	}
 	if view.diagnose {
 		finding := view.finding
-		modal := ui.Modal(c, &view.diagnose, finding.Tool.Name+" · PATH 诊断").Width(620).NoFooter()
-		modal.Body(func() {
+		modal := adaptiveModal(c, &view.diagnose, finding.Tool.Name+" · PATH 诊断", detailWidth).NoFooter()
+		scrollModalBody(c, modal, false, func() {
 			ui.Column(c, func() {
 				if view.remoteHost != "" {
 					p := finding.Login

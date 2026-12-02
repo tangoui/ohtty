@@ -71,7 +71,7 @@ func (w *Window) sidebarMenuItems() []ui.MenuItem {
 	prefs := w.sidebarPreferences()
 	list, cards := prefs.Mode == sidebarList, prefs.Mode == sidebarCards
 	standard, compact := !prefs.Compact, prefs.Compact
-	return []ui.MenuItem{
+	items := []ui.MenuItem{
 		{Key: "sidebar-mode", Label: "显示方式", Children: []ui.MenuItem{
 			{Key: "sidebar-list", Label: "紧凑列表", Radio: &list},
 			{Key: "sidebar-cards", Label: "卡片", Radio: &cards},
@@ -82,6 +82,7 @@ func (w *Window) sidebarMenuItems() []ui.MenuItem {
 		}},
 		{Divider: true},
 	}
+	return append(items, w.createMenuItems()...)
 }
 
 func (w *Window) sidebarMenuChoice(key string) bool {
@@ -94,8 +95,6 @@ func (w *Window) sidebarMenuChoice(key string) bool {
 		w.setSidebarDensity(false)
 	case "sidebar-compact":
 		w.setSidebarDensity(true)
-	case "sidebar-search":
-		w.openSidebarSearch()
 	default:
 		return false
 	}
@@ -103,13 +102,7 @@ func (w *Window) sidebarMenuChoice(key string) bool {
 }
 
 func (w *Window) sidebarCreateMenu(c *ui.Context, size float32) {
-	items := w.sidebarMenuItems()
-	items = append(items, ui.MenuItem{Key: "sidebar-search", Label: "命令面板", Icon: lucide.Search}, ui.MenuItem{Divider: true})
-	for _, item := range w.createMenuItems() {
-		item.Disabled = w.client == nil || w.busy
-		items = append(items, item)
-	}
-	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
+	choice := ui.Dropdown(c, w.sidebarMenuItems()).Trigger(ui.TriggerClick).Body(func() {
 		ui.Tooltip(c, "侧栏更多操作", func() {
 			ui.IconButton(c, lucide.Ellipsis, "侧栏更多操作").Size(size, 14)
 		})

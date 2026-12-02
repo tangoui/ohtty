@@ -95,7 +95,7 @@ func (s State) WithoutChats() State {
 	s.Conversations = nil
 	for key, event := range s.Attention.Latest {
 		session := s.Session(event.SessionID)
-		if tab := session.Tab(event.TabID); tab != nil && tab.Kind == ChatTab {
+		if tab := session.Tab(event.TabID); tab != nil && (tab.Kind == ChatTab || session.Pane(event.PaneID) != nil && session.Pane(event.PaneID).ChatOpen) {
 			delete(s.Attention.Latest, key)
 		}
 	}
@@ -107,6 +107,11 @@ func (s State) WithoutChats() State {
 		session.Tabs = slices.DeleteFunc(session.Tabs, func(tab Tab) bool { return tab.Kind == ChatTab })
 		if len(session.Tabs) > 0 && session.Tab(session.ActiveTab) == nil {
 			session.SelectTab(session.Tabs[0].ID)
+		}
+		for j := range session.Tabs {
+			for k := range session.Tabs[j].Panes {
+				session.Tabs[j].Panes[k].ChatOpen = false
+			}
 		}
 		session.ProjectFirstTab()
 	}

@@ -95,8 +95,8 @@ func (w *Window) workspaceMinimum() (width, height float32) {
 }
 
 func (w *Window) closeTabsDialog(c *ui.Context) {
-	dialog := ui.Modal(c, &w.closeTabsPrompt, "关闭标签页？").OkText("关闭").CancelText("取消")
-	dialog.Body(func() { ui.Text(c, "关闭标签页会结束其中的终端进程。") })
+	dialog := adaptiveModal(c, &w.closeTabsPrompt, "关闭标签页？", confirmWidth).OkText("关闭").CancelText("取消")
+	scrollModalBody(c, dialog, true, func() { ui.Text(c, "关闭标签页会结束其中的终端进程。") })
 	if dialog.Ok() {
 		w.submitCloseTabs(w.closeTabSession, w.closeTabIDs, w.closeTabFallback)
 		w.closeTabsPrompt = false
@@ -209,10 +209,8 @@ func (w *Window) layout(c *ui.Context, s *model.Session, n *model.Node, titles m
 func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 	ui.Key(c, pane.ID, func() {
 		session := w.state.Session(w.view.session)
-		multiple := false
-		if tab := w.currentTab(session); tab != nil {
-			multiple = len(tab.Panes) > 1
-		}
+		tab := w.currentTab(session)
+		multiple := tab != nil && len(tab.Panes) > 1
 		multi := multiple && w.view.maximized == ""
 		focused := w.view.pane == pane.ID && multi
 		host := w.state.SSHHost(w.paneSSHHost(pane.ID))
@@ -244,7 +242,7 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 						Layout(layout.PadVH(2, 7))
 				}, layout.H(24), layout.PadVH(0, 10), layout.Middle(), layout.End()).Bg(header)
 			}
-			if multi || w.renamePaneID == pane.ID {
+			if multi || pane.ChatOpen || w.renamePaneID == pane.ID {
 				ui.Row(c, func() {
 					appearance.marker(c)
 					titleColor := c.Theme.TextSecondary
@@ -263,10 +261,18 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 					if production {
 						ui.Text(c, "生产").Size(11).Weight(text.Semibold).Color(c.Theme.Error.Text)
 					}
+					if pane.ChatOpen || multi && terminalChatEligible(tab, &pane) && w.canHandoffChat() {
+						surface, blocked, hint, toggle := w.paneSurfaceSwitch(session, tab, &pane)
+						agentSurfaceSwitch(c, surface, blocked, hint, true, toggle)
+					}
 					if headerHovered {
 						w.terminalPaneTools(c, pane.ID, multiple, layout.Gap(1), layout.Middle())
 					}
 				}, layout.H(26), layout.Gap(5), layout.PadVH(0, 9), layout.Middle()).Bg(header)
+			}
+			if pane.ChatOpen && tab != nil && w.state.Conversations[pane.ConversationID].ID != "" {
+				w.paneChat(c, tab.ID, pane, bounds.W < 400)
+				return
 			}
 			if tab := session.TabForPane(pane.ID); tab != nil && tab.Kind == model.SSHTab && pane.Status == model.Running {
 				w.paintSSHStatus(c, pane.ID)
@@ -304,8 +310,8 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 }
 
 func (w *Window) closePaneDialog(c *ui.Context) {
-	action := ui.Modal(c, &w.closePaneOpen, "关闭分屏？").OkText("关闭分屏").CancelText("取消").Danger()
-	action.Body(func() { ui.Text(c, "关闭后，分屏中的进程会退出。") })
+	action := adaptiveModal(c, &w.closePaneOpen, "关闭分屏？", confirmWidth).OkText("关闭分屏").CancelText("取消").Danger()
+	scrollModalBody(c, action, true, func() { ui.Text(c, "关闭后，分屏中的进程会退出。") })
 	if action.Ok() {
 		w.closePaneOpen = false
 		c.Invalidate()

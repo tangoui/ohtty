@@ -13,6 +13,7 @@ type ChatRequest struct {
 	ComposerConfirmed     bool                     `json:",omitempty"`
 	ContextOnly           bool
 	TabID                 string
+	PaneID                string `json:",omitempty"`
 	Trusted               bool
 	DeferTrust            bool   `json:",omitempty"`
 	Takeover              bool   `json:",omitempty"`

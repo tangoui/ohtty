@@ -650,6 +650,13 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 				closedChats = append(closedChats, chat)
 			}
 			for _, pane := range tab.Panes {
+				chat, err := closePaneChat(&next, pane)
+				if err != nil {
+					return fail(err)
+				}
+				if chat.ID != "" {
+					closedChats = append(closedChats, chat)
+				}
 				if err := markTerminalFormClosed(&next, pane.ID); err != nil {
 					return fail(err)
 				}
@@ -728,6 +735,13 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			}
 		}
 		for _, pane := range session.AllPanes() {
+			chat, err := closePaneChat(&next, pane)
+			if err != nil {
+				return fail(err)
+			}
+			if chat.ID != "" {
+				closedChats = append(closedChats, chat)
+			}
 			closedPaneIDs = append(closedPaneIDs, pane.ID)
 			if next.Attention.Forget(pane.ID) {
 				next.Attention.Revision++
@@ -769,6 +783,15 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 		if session == nil {
 			return fail(errors.New("session no longer exists"))
 		}
+		if pane := session.Pane(r.PaneID); pane != nil {
+			chat, err := closePaneChat(&next, *pane)
+			if err != nil {
+				return fail(err)
+			}
+			if chat.ID != "" {
+				closedChats = append(closedChats, chat)
+			}
+		}
 		if err := markTerminalFormClosed(&next, r.PaneID); err != nil {
 			return fail(err)
 		}
@@ -800,7 +823,7 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 			return fail(errors.New("session no longer exists"))
 		}
 		pane := session.Pane(r.PaneID)
-		if pane == nil || pane.Status == model.Running {
+		if pane == nil || pane.Status == model.Running || pane.ChatOpen {
 			return fail(errors.New("terminal cannot be restarted"))
 		}
 		if pane.Command.Kind == model.ToolOperation {

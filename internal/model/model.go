@@ -76,6 +76,7 @@ func (c Command) AgentKind() CommandKind {
 }
 
 type Pane struct {
+	ChatOpen         bool        `json:"chatOpen,omitempty"`
 	ForkedFrom       string      `json:"forkedFrom,omitempty"`
 	AgentProfile     string      `json:"agentProfile,omitempty"`
 	AgentDirectory   string      `json:"agentDirectory,omitempty"`

@@ -45,8 +45,8 @@ func (w *Window) drawTerminalSchemeImport(c *ui.Context, dark bool) {
 		return
 	}
 	open := true
-	view := ui.Modal(c, &open, "选择导入的配色").OkText("导入").CancelText("取消")
-	view.Body(func() {
+	view := adaptiveModal(c, &open, "选择导入的配色", detailWidth).OkText("导入").CancelText("取消")
+	scrollModalBody(c, view, true, func() {
 		options := make([]ui.Option, 0, len(panel.imported))
 		for index, scheme := range panel.imported {
 			options = append(options, ui.Option{Label: scheme.Name, Value: strconv.Itoa(index)})

@@ -747,10 +747,14 @@ func (w *Window) shortcuts() {
 			return false
 		}
 		tab := w.currentTab(w.state.Session(w.view.session))
-		if tab == nil || tab.Kind != model.ChatTab {
+		if tab == nil {
 			return false
 		}
-		view := w.chats[tab.ConversationID]
+		conversationID := tab.ConversationID
+		if pane := w.state.Session(w.view.session).Pane(w.view.pane); pane != nil && pane.ChatOpen {
+			conversationID = pane.ConversationID
+		}
+		view := w.chats[conversationID]
 		if view == nil || !view.composerFocused || view.composer.modelsOpen || view.composer.confirmOpen {
 			return false
 		}

@@ -239,7 +239,7 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 			if item.Update != "" {
 				ui.Text(c, "→ "+item.Update).Size(11).Color(c.Theme.Primary.Base).NoWrap().Ellipsis()
 			}
-		}, layout.W(80), layout.MinH(32), layout.Shrink(0), layout.Gap(2))
+		}, layout.W(80), layout.MinH(32), layout.Shrink(0), layout.Gap(2), layout.JustifyContent(layout.JustifyCenter))
 		ui.Row(c, func() {
 			switch {
 			case operation.pane != "":

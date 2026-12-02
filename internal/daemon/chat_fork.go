@@ -14,16 +14,8 @@ func (d *Daemon) forkChat(request ipc.Control) ipc.Result {
 	}
 	d.mu.Lock()
 	conversation, known := d.state.Conversations[request.Chat.ConversationID]
-	session := d.state.Session(request.SessionID)
-	valid := false
-	if session != nil {
-		for _, tab := range session.Tabs {
-			if tab.ConversationID == conversation.ID && conversation.ID != "" {
-				valid = true
-				break
-			}
-		}
-	}
+	target := chatTarget(d.state, conversation.ID)
+	valid := target.SessionID == request.SessionID && target.TabID != ""
 	d.mu.Unlock()
 	if !known || !valid || conversation.Owner.Generation != request.Chat.Generation || conversation.PendingHandoff.ID != "" {
 		return fail(errors.New("对话状态已变化"))

@@ -11,6 +11,7 @@ import (
 	"github.com/tangoui/tango/sys/clipboard"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/geom"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
@@ -28,27 +29,52 @@ func (w *Window) chatPage(c *ui.Context, tab model.Tab) {
 	ui.Key(c, "chat-"+conversation.ID, func() {
 		ui.Column(c, func() {
 			w.chatHeader(c, tab, conversation, view, provider)
-			if conversation.Owner.Surface == "terminal" {
-				ui.Column(c, func() {}, layout.Grow(1), layout.MinH(0))
-				chatColumn(c, func() { w.chatTerminalRetry(c, conversation, view) })
-				return
-			}
-			w.fetchChat(conversation, view)
-			w.chatTimeline(c, conversation, view, provider)
-			ui.Column(c, func() {
-				chatColumn(c, func() {
-					if view.retryTerminal || conversation.PendingHandoff.Target == "terminal" && conversation.PendingHandoff.Problem != "" {
-						w.chatTerminalReturnRetry(c, tab.ID, conversation, view)
-					}
-					w.chatFooter(c, conversation, view, provider)
-				})
-			}, layout.Shrink(0), layout.MinW(0))
+			w.chatBody(c, tab.ID, "", conversation, view, provider, false)
 		}, layout.Fill(), layout.MinW(0), layout.MinH(0))
 	})
 }
 
-func chatColumn(c *ui.Context, body func()) {
+func chatOpenPaneID(pane *model.Pane) string {
+	if pane != nil && pane.ChatOpen {
+		return pane.ID
+	}
+	return ""
+}
+
+func (w *Window) paneChat(c *ui.Context, tabID string, pane model.Pane, narrow bool) {
+	conversation := w.state.Conversations[pane.ConversationID]
+	provider, _ := agent.Lookup(conversation.Key.AgentID)
+	ui.Key(c, "chat-"+conversation.ID, func() {
+		ui.Column(c, func() {
+			w.chatBody(c, tabID, pane.ID, conversation, w.chatView(conversation.ID), provider, narrow)
+		}, layout.Fill(), layout.MinW(0), layout.MinH(0)).Clip()
+	})
+}
+
+func (w *Window) chatBody(c *ui.Context, tabID, paneID string, conversation model.Conversation, view *chatView, provider agent.Descriptor, narrow bool) {
+	embedded := paneID != ""
+	if conversation.Owner.Surface == "terminal" {
+		ui.Column(c, func() {}, layout.Grow(1), layout.MinH(0))
+		chatColumn(c, func() { w.chatTerminalRetry(c, conversation, view) }, embedded)
+		return
+	}
+	w.fetchChat(conversation, view)
+	w.chatTimeline(c, conversation, view, provider, embedded)
+	ui.Column(c, func() {
+		chatColumn(c, func() {
+			if view.retryTerminal || conversation.PendingHandoff.Target == "terminal" && conversation.PendingHandoff.Problem != "" {
+				w.chatTerminalReturnRetry(c, tabID, paneID, conversation, view)
+			}
+			w.chatFooter(c, conversation, view, provider, paneID, narrow)
+		}, embedded)
+	}, layout.Shrink(0), layout.MinW(0))
+}
+
+func chatColumn(c *ui.Context, body func(), embedded ...bool) {
 	margin := max(32, min(48, c.Size().W*.035))
+	if len(embedded) != 0 && embedded[0] {
+		margin = 8
+	}
 	ui.Row(c, func() {
 		ui.Column(c, body, layout.Grow(1), layout.MaxW(1160), layout.MinW(0), layout.Gap(8))
 	}, layout.Center(), layout.MinW(0), layout.PadVH(0, margin))
@@ -100,12 +126,12 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 	})
 }
 
-func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
+func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor, embedded ...bool) {
 	rows := view.rows
 	if len(rows) == 0 && (view.host == nil || len(view.host.Pending) == 0) {
 		ui.Column(c, func() {
 			ui.Scroll(c, func() {
-				chatColumn(c, func() { w.chatWelcome(c, conversation, view, provider) })
+				chatColumn(c, func() { w.chatWelcome(c, conversation, view, provider) }, embedded...)
 			}, layout.Stretch(), layout.MaxH(max(120, c.Size().H-228)), layout.MinH(0))
 		}, layout.Grow(1), layout.MinH(0), layout.Center()).Clip()
 		return
@@ -123,7 +149,7 @@ func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, vi
 				}
 			}, layout.PadVH(16, 0), layout.Gap(16), layout.MinW(0)).
 				Semantics(a11y.RoleGroup, "聊天消息列表")
-		})
+		}, embedded...)
 	}, layout.Grow(1), layout.MinH(0))
 	_, offset := scroll.Offset()
 	_, bottom := scroll.MaxOffset()
@@ -134,7 +160,7 @@ func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, vi
 					scroll.ScrollTo(0, bottom)
 				}
 			}, layout.End())
-		})
+		}, embedded...)
 	}
 }
 
@@ -279,7 +305,7 @@ func compactDirectoryLabel(location string) string {
 	return string(runes[:13]) + "…" + string(runes[len(runes)-(limit-14):])
 }
 
-func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
+func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor, paneID string, narrow bool) {
 	if view.problem != "" && !view.retryTerminal {
 		ui.Text(c, view.problem).Size(12).Secondary()
 	}
@@ -319,12 +345,18 @@ func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view
 		}).
 			Bg(c.Theme.ItemHoverBg).Border(1, c.Theme.BorderSecondary).Radius(7)
 	}
+	w.chatComposer(c, conversation, view, provider, paneID, narrow)
 	w.composerModelPicker(c, conversation, view)
-	w.chatComposer(c, conversation, view, provider)
-	w.composerStatus(c, conversation)
+	if paneID == "" {
+		w.composerStatus(c, conversation)
+	}
 }
 
-func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
+func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor, paneID string, narrow bool) {
+	bottom := float32(0)
+	if paneID != "" {
+		bottom = 6
+	}
 	ui.Column(c, func() {
 		if view.context != "" {
 			ui.Row(c, func() {
@@ -346,7 +378,8 @@ func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, vi
 		}
 		field := ui.TextArea(c, &view.draft).A11yLabel("聊天消息").Placeholder("问 "+provider.Name+"，或用 @ 引用文件和终端输出").
 			Variant("borderless").AutoSize(2, 8).Layout(layout.MinW(0))
-		if view.focusComposer {
+		if view.focusComposer || paneID != "" && w.view.pane == paneID && w.focusPending {
+			w.focusPending = false
 			c.SetFocus(field.ID())
 			view.focusComposer = false
 		}
@@ -354,8 +387,13 @@ func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, vi
 			w.scheduleChatDraft(conversation, view)
 		}
 		view.composerFocused = field.Focused()
-		w.chatComposerActions(c, conversation, view, provider)
-	}, layout.PadVH(8, 9), layout.Gap(4), layout.Shrink(0), layout.MinW(0)).
+		if view.composerFocused && paneID != "" && w.view.pane != paneID {
+			w.view.pane = paneID
+			w.rememberPane(paneID)
+			w.invalidate()
+		}
+		w.chatComposerActions(c, conversation, view, provider, narrow)
+	}, layout.PadVH(8, 9), layout.Gap(4), layout.Shrink(0), layout.MinW(0), layout.Margin(geom.Insets{Bottom: bottom})).
 		Border(1, c.Theme.BorderSecondary).Radius(12).Semantics(a11y.RoleGroup, "编辑消息")
 }
 

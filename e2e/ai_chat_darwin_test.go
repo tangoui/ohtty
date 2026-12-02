@@ -60,7 +60,7 @@ func TestE2EDirectChatHandoff(t *testing.T) {
 	}
 }
 
-func testAIChatRoundTrip(t *testing.T, provider string, handoffOnly bool) {
+func testAIChatRoundTrip(t *testing.T, provider string, handoffOnly bool, splitTheme ...string) {
 	if os.Getenv(automation.EnvE2E) == "" || testing.Short() {
 		t.Skip("set TANGO_E2E=1")
 	}
@@ -69,6 +69,12 @@ func testAIChatRoundTrip(t *testing.T, provider string, handoffOnly bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	if len(splitTheme) > 0 {
+		root, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is used by the mock CLI")
@@ -172,6 +178,9 @@ for line in sys.stdin:
 		command := exec.Command(binary, "daemon", "--data-dir", root)
 		command.Env = []string{"PATH=" + root + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + root, "TMPDIR=" + root, "LANG=en_US.UTF-8",
 			"CODEX_HOME=" + filepath.Join(root, "codex-home"), "CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude-home")}
+		if len(splitTheme) > 0 {
+			command.Env = append(command.Env, "SHELL=/bin/zsh")
+		}
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -225,6 +234,10 @@ for line in sys.stdin:
 	})
 	if initial.ChatHost == nil || initial.ChatHost.NativeID != mockChatThread {
 		t.Fatalf("wrong session identity: %+v", initial.ChatHost)
+	}
+	if len(splitTheme) > 0 {
+		testChatInSplit(t, root, profile, remote, created, conversation, initial.ChatHost.Generation, splitTheme[0])
+		return
 	}
 	roundTrip := func(initialGeneration uint64) {
 		terminal := call(remote, ipc.Control{Op: "chatToTerminal", SessionID: session, TabID: tab, Chat: ipc.ChatRequest{ConversationID: conversation, Generation: initialGeneration, ClientID: "to-terminal"}})

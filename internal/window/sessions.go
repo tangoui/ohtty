@@ -149,8 +149,8 @@ func (w *Window) sessionMenuButton(c *ui.Context, s model.Session) {
 }
 
 func (w *Window) closeSessionModal(c *ui.Context) {
-	m := ui.Modal(c, &w.closeSession, "关闭会话？").OkText("关闭").CancelText("取消")
-	m.Body(func() { ui.Text(c, "该会话中仍有终端在运行。关闭会话会结束这些进程。") })
+	m := adaptiveModal(c, &w.closeSession, "关闭会话？", confirmWidth).OkText("关闭").CancelText("取消")
+	scrollModalBody(c, m, true, func() { ui.Text(c, "该会话中仍有终端在运行。关闭会话会结束这些进程。") })
 	if m.Ok() {
 		w.requestCloseSession(w.closeID)
 		w.closeSession = false

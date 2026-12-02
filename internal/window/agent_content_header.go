@@ -31,28 +31,37 @@ func (w *Window) agentContentHeader(c *ui.Context, id agent.ID, directory, model
 		if actions != nil {
 			actions()
 		}
-		value := surface
-		options := []ui.Option{
-			{Label: "终端", Value: "terminal", Disabled: blocked && surface == "chat"},
-			{Label: "聊天", Value: "chat", Disabled: blocked && surface == "terminal"},
+		agentSurfaceSwitch(c, surface, blocked, hint, false, toggle)
+	})
+}
+
+func agentSurfaceSwitch(c *ui.Context, surface string, blocked bool, hint string, compact bool, toggle func()) {
+	value := surface
+	options := []ui.Option{
+		{Label: "终端", Value: "terminal", Disabled: blocked && surface == "chat"},
+		{Label: "聊天", Value: "chat", Disabled: blocked && surface == "terminal"},
+	}
+	padding := float32(10)
+	label := "对话形态"
+	if compact {
+		padding, label = 5, "分屏对话形态"
+	}
+	tips := []string{"切换到终端（⌘⇧J）", "切换到聊天（⌘⇧J）"}
+	if hint != "" {
+		tips[1] = hint
+	}
+	track, selected := theme.Hex("#f1f1f3"), theme.Hex("#ffffff")
+	if c.Theme.Dark {
+		track, selected = theme.Hex("#252529"), theme.Hex("#35353a")
+	}
+	ui.ConfigProvider(c).Components(theme.Components{Segmented: theme.SegmentedToken{
+		Alias:   theme.Alias{ControlHeightSM: 24, FontSizeSM: 12, BorderRadius: 5, BorderRadiusLG: 7},
+		TrackBg: track, TrackPadding: 2, ItemSelectedBg: selected, ItemPaddingInlineSM: padding,
+	}}).Body(func() {
+		if ui.Segmented(c, &value, options).Size(ui.Small).A11yLabel(label).
+			Icons(lucide.Terminal, lucide.CircleDashed).Tooltips(tips...).Changed() {
+			toggle()
 		}
-		tips := []string{"切换到终端（⌘⇧J）", "切换到聊天（⌘⇧J）"}
-		if hint != "" {
-			tips[1] = hint
-		}
-		track, selected := theme.Hex("#f1f1f3"), theme.Hex("#ffffff")
-		if c.Theme.Dark {
-			track, selected = theme.Hex("#252529"), theme.Hex("#35353a")
-		}
-		ui.ConfigProvider(c).Components(theme.Components{Segmented: theme.SegmentedToken{
-			Alias:   theme.Alias{ControlHeightSM: 24, FontSizeSM: 12, BorderRadius: 5, BorderRadiusLG: 7},
-			TrackBg: track, TrackPadding: 2, ItemSelectedBg: selected, ItemPaddingInlineSM: 10,
-		}}).Body(func() {
-			if ui.Segmented(c, &value, options).Size(ui.Small).A11yLabel("对话形态").
-				Icons(lucide.Terminal, lucide.CircleDashed).Tooltips(tips...).Changed() {
-				toggle()
-			}
-		})
 	})
 }
 
@@ -134,10 +143,13 @@ func (w *Window) activeTerminalAgent(tab *model.Tab) (*model.Pane, agent.Descrip
 
 func (w *Window) terminalAgentHeader(c *ui.Context, session *model.Session, tab *model.Tab) {
 	pane, provider := w.activeTerminalAgent(tab)
-	if provider.ID == "" {
+	if pane == nil || provider.ID == "" && !pane.ChatOpen {
 		return
 	}
 	conversation := w.state.Conversations[pane.ConversationID]
+	if pane.ChatOpen {
+		provider, _ = agent.Lookup(conversation.Key.AgentID)
+	}
 	directory := conversation.CWD
 	if directory == "" {
 		directory = pane.AgentDirectory
@@ -156,25 +168,36 @@ func (w *Window) terminalAgentHeader(c *ui.Context, session *model.Session, tab 
 	if view := w.chats[conversation.ID]; view != nil {
 		composer = w.composerState(view)
 	}
-	hint := terminalChatRestriction(*pane)
-	_, moved := w.paneChatDestination(*pane)
-	blocked := !moved && (!w.canHandoffChat() || !terminalChatEligible(tab, pane) ||
-		conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Problem == "")
+	surface, blocked, hint, toggle := w.paneSurfaceSwitch(session, tab, pane)
 	w.agentContentHeader(c, provider.ID, directory, composerModelLabel(composer, modelName), func() {
 		ui.Text(c, provider.Name).Size(13).Weight(text.Weight(560)).NoWrap().Ellipsis()
-	}, "terminal", blocked, hint, func() {
-		w.switchTerminalToChat(session, tab, pane)
-	}, nil)
+	}, surface, blocked, hint, toggle, nil)
+}
+
+func (w *Window) paneSurfaceSwitch(session *model.Session, tab *model.Tab, pane *model.Pane) (string, bool, string, func()) {
+	conversation := w.state.Conversations[pane.ConversationID]
+	if pane.ChatOpen {
+		view := w.chatView(conversation.ID)
+		return "chat", w.chatTerminalSwitchBlocked(conversation, view), "", func() {
+			w.setPane(pane.ID)
+			w.continueChatInTerminal(view, conversation, tab.ID, pane.ID)
+		}
+	}
+	hint := terminalChatRestriction(*pane)
+	_, moved := w.paneChatDestination(*pane)
+	blocked := w.busy || !moved && (hint != "" || !w.canHandoffChat() || !terminalChatEligible(tab, pane) ||
+		conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Problem == "")
+	return "terminal", blocked, hint, func() { w.switchTerminalToChat(session, tab, pane) }
 }
 
 func (w *Window) switchTerminalToChat(session *model.Session, tab *model.Tab, pane *model.Pane) {
-	if destination, ok := w.paneChatDestination(*pane); ok {
+	if destination, ok := w.paneChatDestination(*pane); ok && len(tab.Panes) == 1 {
 		w.showSession(destination.session)
 		w.selectTab(destination.tab)
 		return
 	}
 	conversation := w.state.Conversations[pane.ConversationID]
-	if terminalChatEligible(tab, pane) && (conversation.PendingHandoff.ID == "" || conversation.PendingHandoff.Problem != "") {
+	if (terminalChatEligible(tab, pane) || len(tab.Panes) > 1 && conversation.Owner.Surface == "chat") && (conversation.PendingHandoff.ID == "" || conversation.PendingHandoff.Problem != "") {
 		w.requestTerminalChat(session.ID, pane.ID, "", false)
 	}
 }
@@ -184,7 +207,7 @@ func (w *Window) chatTerminalSwitchBlocked(conversation model.Conversation, view
 		source, _ := w.terminalHandoffSource(conversation)
 		return source == nil || conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Problem == ""
 	}
-	return conversation.Owner.Surface != "chat" || conversation.Key.NativeID == "" || conversation.PendingHandoff.ID != "" ||
+	return conversation.Owner.Surface != "chat" || conversation.Key.NativeID == "" || conversation.PendingHandoff.ID != "" && conversation.PendingHandoff.Problem == "" ||
 		view.sending || view.host != nil && (view.host.Working || len(view.host.Pending) > 0)
 }
 
@@ -196,7 +219,7 @@ func (w *Window) switchChatToTerminal(tab model.Tab, conversation model.Conversa
 		w.selectConversationEntry(source.ID, conversationTab{tab: *source.TabForPane(pane.ID), pane: pane})
 		return
 	}
-	w.continueChatInTerminal(view, conversation, tab.ID)
+	w.continueChatInTerminal(view, conversation, tab.ID, "")
 }
 
 func (w *Window) switchAgentSurface() {
@@ -211,7 +234,9 @@ func (w *Window) switchAgentSurface() {
 		}
 		return
 	}
-	if pane, provider := w.activeTerminalAgent(tab); provider.ID != "" {
-		w.switchTerminalToChat(session, tab, pane)
+	if pane, provider := w.activeTerminalAgent(tab); pane != nil && (provider.ID != "" || pane.ChatOpen) {
+		if _, blocked, _, toggle := w.paneSurfaceSwitch(session, tab, pane); !blocked {
+			toggle()
+		}
 	}
 }

@@ -61,7 +61,7 @@ func TestChatComposerAppearance(t *testing.T) {
 			driver := ui.NewDriver(func(c *ui.Context) {
 				ui.Column(c, func() {
 					w.chatTimeline(c, conversation, view, provider)
-					chatColumn(c, func() { w.chatFooter(c, conversation, view, provider) })
+					chatColumn(c, func() { w.chatFooter(c, conversation, view, provider, "", false) })
 				}, layout.Fill())
 			}, ui.DriverOptions{Width: 760, Height: 510, Accessibility: true, Theme: palette})
 			driver.Settle()

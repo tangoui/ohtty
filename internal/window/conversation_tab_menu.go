@@ -78,9 +78,14 @@ func (w *Window) conversationAction(session model.Session, entry conversationTab
 	terminal := group.terminal
 	switch action {
 	case "terminal":
+		if entry.pane != nil && entry.pane.ChatOpen {
+			w.selectConversationEntry(session.ID, entry)
+			w.continueChatInTerminal(w.chatView(conversation.ID), conversation, entry.tab.ID, entry.pane.ID)
+			return
+		}
 		if conversation.Owner.Surface == "chat" && group.chat.ID != "" {
 			w.showSession(session.ID)
-			w.continueChatInTerminal(w.chatView(conversation.ID), conversation, group.chat.ID)
+			w.continueChatInTerminal(w.chatView(conversation.ID), conversation, group.chat.ID, "")
 		} else if source, pane := w.terminalHandoffSource(conversation); source != nil {
 			tab := source.TabForPane(pane.ID)
 			if pane.Status != model.Running && pane.Command.Kind != model.Shell {
@@ -94,6 +99,10 @@ func (w *Window) conversationAction(session model.Session, entry conversationTab
 			w.selectConversationEntry(session.ID, conversationTab{tab: terminal.tab, pane: terminal.pane})
 		}
 	case "chat":
+		if entry.pane != nil && entry.pane.ChatOpen {
+			w.selectConversationEntry(session.ID, entry)
+			return
+		}
 		if conversation.Owner.Surface == "chat" && group.chat.ID != "" {
 			w.selectConversationEntry(session.ID, conversationTab{tab: group.chat})
 			return
@@ -105,8 +114,8 @@ func (w *Window) conversationAction(session model.Session, entry conversationTab
 		}
 	case "fork":
 		w.showSession(session.ID)
-		if group.chat.ID != "" && agent.ValidSessionID(group.provider, conversation.Key.NativeID) {
-			w.forkTerminalConversation(ipc.Control{SessionID: session.ID, TabID: group.chat.ID,
+		if (group.chat.ID != "" || entry.pane != nil && entry.pane.ChatOpen) && agent.ValidSessionID(group.provider, conversation.Key.NativeID) {
+			w.forkTerminalConversation(ipc.Control{SessionID: session.ID, TabID: entry.tab.ID,
 				Chat: ipc.ChatRequest{ConversationID: conversation.ID, Generation: conversation.Owner.Generation}})
 		} else if terminal.pane != nil {
 			w.forkTerminalConversation(ipc.Control{SessionID: session.ID, TabID: terminal.tab.ID, PaneID: terminal.pane.ID})

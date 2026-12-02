@@ -482,12 +482,37 @@ func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string,
 	}
 }
 
-func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conversationTab, title string, prefs sidebarPreferences) {
-	tab := entry.tab
+func sidebarChildRow(c *ui.Context, title, name string, prefs sidebarPreferences, selected bool, leading, trailing func()) (*ui.Box, ui.Interaction) {
 	font := float32(12)
 	if prefs.Compact {
 		font = 11
 	}
+	row := ui.Row(c, func() {
+		ui.Row(c, leading, layout.Size(workspaceAgentIconSize, workspaceAgentIconSize),
+			layout.Center(), layout.Shrink(0)).A11yHidden()
+		label := ui.Text(c, title).Size(font).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		if selected {
+			label.Weight(text.Medium)
+		} else {
+			label.Secondary()
+		}
+		ui.Row(c, trailing, layout.Middle(), layout.Gap(8), layout.Shrink(0))
+	}, layout.H(sidebarChildHeight), layout.Stretch(), layout.PadVH(0, 8), layout.Gap(8), layout.Middle()).
+		Semantics(a11y.RoleButton, name).Radius(7)
+	action := row.Focusable(input.CursorPointer)
+	if selected {
+		row.Bg(activeTabBackground(c.Theme)).Border(1, c.Theme.BorderSecondary).A11yState(a11y.Selected)
+	} else if action.Hovered {
+		row.Bg(c.Theme.ItemHoverBg)
+	}
+	if action.FocusVisible {
+		row.Border(1, c.Theme.FocusRing)
+	}
+	return row, action
+}
+
+func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conversationTab, title string, prefs sidebarPreferences) {
+	tab := entry.tab
 	ui.Key(c, entry.id, func() {
 		state := w.conversationStatus(entry)
 		selected := w.view.session == session.ID && w.view.tab == tab.ID && (entry.pane == nil || w.view.pane == entry.pane.ID)
@@ -496,14 +521,9 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 		}
 		menuAction := false
 		brand := w.tabVisualAgent(session, entry)
-		row := ui.Row(c, func() {
+		row, action := sidebarChildRow(c, title, "标签页 "+title, prefs, selected, func() {
 			w.workspaceTabIcon(c, entry, brand, state)
-			label := ui.Text(c, title).Size(font).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-			if selected {
-				label.Weight(text.Medium)
-			} else {
-				label.Secondary()
-			}
+		}, func() {
 			if !entry.agentSplit {
 				sidebarStatusMarker(c, state)
 			}
@@ -514,8 +534,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 			} else if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
 				menuAction = w.sshFileMenu(c, session, tab, title, false)
 			}
-		}, layout.H(sidebarChildHeight), layout.PadVH(0, 8), layout.Gap(8), layout.Middle()).
-			Semantics(a11y.RoleButton, "标签页 "+title).Radius(7)
+		})
 		if state.projectBadge() || tab.IsTerminal() || brand != "" {
 			row.A11y(func(node *a11y.Node) {
 				node.Description = state.label
@@ -524,7 +543,6 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 				}
 			})
 		}
-		action := row.Focusable(input.CursorPointer)
 		if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
 			if point, ok := c.ContextMenuFor(row.ID()); ok {
 				ui.ContextMenuAt(c, row.ID(), point, []ui.MenuItem{remoteFilesEntry, {Key: "appearance", Label: "主机外观…"}}, func(key string) {
@@ -537,15 +555,6 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 			}
 		} else {
 			w.sidebarHostContext(c, row.ID(), tab.HostID)
-		}
-		if selected {
-			row.A11yState(a11y.Selected)
-			styleSelectedSidebarRow(c, row)
-		} else if action.Hovered {
-			row.Bg(c.Theme.ItemHoverBg)
-		}
-		if action.FocusVisible {
-			row.Border(1, c.Theme.FocusRing)
 		}
 		if action.Clicked && !menuAction {
 			w.selectConversationEntry(session.ID, entry)
@@ -630,15 +639,11 @@ func paneCaption(s model.Session, pane model.Pane) string {
 }
 
 func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, title string, prefs sidebarPreferences) {
-	font := float32(12)
-	if prefs.Compact {
-		font = 11
-	}
 	ui.Key(c, pane.ID, func() {
 		state := w.appearance(pane)
 		selected := w.view.session == s.ID && w.view.pane == pane.ID
 		brand := pane.BrandAgent()
-		row := ui.Row(c, func() {
+		row, action := sidebarChildRow(c, title, "分屏 "+title, prefs, selected, func() {
 			if brand != "" {
 				agentBadge(c, brand, workspaceAgentIconSize)
 			} else {
@@ -648,25 +653,14 @@ func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, ti
 				}
 				w.terminalStatusDot(c, state, hostID)
 			}
-			ui.Text(c, title).Size(font).Secondary().NoWrap().Ellipsis().Layout(layout.Fill(), layout.MinW(0))
+		}, func() {
 			sidebarStatusMarker(c, state)
 			if brand != "" {
 				sidebarModeMarker(c, false, selected)
 			}
-		}, layout.H(sidebarChildHeight), layout.PadVH(0, 8), layout.Gap(8), layout.Middle())
-		row.Semantics(a11y.RoleButton, "分屏 "+title).A11y(func(n *a11y.Node) { n.Description = s.Name + " · " + state.label })
-		interaction := row.Focusable(input.CursorPointer)
-		if selected {
-			row.A11yState(a11y.Selected)
-			styleSelectedSidebarRow(c, row)
-		} else if interaction.Hovered {
-			row.Bg(c.Theme.ItemHoverBg)
-		}
-		row.Radius(c.Theme.RadiusSM)
-		if interaction.FocusVisible {
-			row.Border(1, c.Theme.FocusRing)
-		}
-		if interaction.Clicked {
+		})
+		row.A11y(func(n *a11y.Node) { n.Description = s.Name + " · " + state.label })
+		if action.Clicked {
 			w.showSession(s.ID)
 			w.showPane(pane.ID)
 		}

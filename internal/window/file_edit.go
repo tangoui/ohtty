@@ -122,8 +122,8 @@ func (w *Window) askFileTrash(key string) {
 
 func (w *Window) confirmFileTrash(c *ui.Context) {
 	f := &w.inspection.files
-	dialog := ui.Modal(c, &f.trashOpen, "移到废纸篓？").OkText("移到废纸篓").CancelText("取消").Danger()
-	dialog.Body(func() { ui.Text(c, inspectLabel(path.Base(f.trash))).NoWrap().Ellipsis() })
+	dialog := adaptiveModal(c, &f.trashOpen, "移到废纸篓？", confirmWidth).OkText("移到废纸篓").CancelText("取消").Danger()
+	scrollModalBody(c, dialog, true, func() { ui.Text(c, inspectLabel(path.Base(f.trash))).NoWrap().Ellipsis() })
 	if dialog.Ok() {
 		f.trashOpen = false
 		c.Invalidate()

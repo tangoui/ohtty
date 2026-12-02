@@ -36,20 +36,13 @@ func (d *Daemon) publishChatAttention(conversation model.Conversation, events []
 		return
 	}
 	next := d.state.Clone()
-	var tabID, sessionID string
-	for _, session := range next.Sessions {
-		for _, tab := range session.Tabs {
-			if tab.ConversationID == conversation.ID {
-				tabID, sessionID = tab.ID, session.ID
-				break
-			}
-		}
-		if tabID != "" {
-			break
-		}
-	}
-	if tabID == "" {
+	target := chatTarget(next, conversation.ID)
+	if target.TabID == "" {
 		return
+	}
+	attentionID := target.PaneID
+	if attentionID == "" {
+		attentionID = target.TabID
 	}
 	previousCursor := current.AttentionCursor
 	changed := false
@@ -60,16 +53,16 @@ func (d *Daemon) publishChatAttention(conversation model.Conversation, events []
 		current.AttentionCursor = event.Seq
 		reason := map[string]model.Reason{"question": model.Answer, "approval": model.Approval, "done": model.Done}[event.Kind]
 		if event.Kind == "answered" {
-			if next.Attention.Latest[tabID].ToolUseID == event.Request {
-				changed = next.Attention.Forget(tabID) || changed
+			if next.Attention.Latest[attentionID].ToolUseID == event.Request {
+				changed = next.Attention.Forget(attentionID) || changed
 			}
 		}
 		if reason != "" {
-			next.Attention.Publish(model.AttentionEvent{PaneID: tabID, TabID: tabID, SessionID: sessionID, HostID: current.Key.HostID,
-				Reason: reason, Source: string(current.Key.AgentID), Summary: model.SafeSummary(event.Text), ToolUseID: event.Request, At: time.Now()}, d.isFocused(tabID))
+			next.Attention.Publish(model.AttentionEvent{PaneID: attentionID, TabID: target.TabID, SessionID: target.SessionID, HostID: current.Key.HostID,
+				Reason: reason, Source: string(current.Key.AgentID), Summary: model.SafeSummary(event.Text), ToolUseID: event.Request, At: time.Now()}, d.isFocused(attentionID))
 			changed = true
 			if reason == model.Done {
-				d.gitChangedLocked(sessionID)
+				d.gitChangedLocked(target.SessionID)
 			}
 		}
 	}

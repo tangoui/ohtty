@@ -335,7 +335,7 @@ func (w *Window) sshImportDrawer(c *ui.Context) {
 	if !view.importOpen {
 		return
 	}
-	ui.Drawer(c, &view.importOpen, "导入 SSH 配置").Size(470).MaskClosable(false).Footer(func() {
+	adaptiveDrawer(c, &view.importOpen, "导入 SSH 配置").MaskClosable(false).Footer(func() {
 		ui.Row(c, func() {
 			ui.Div(c, layout.Grow(1))
 			if ui.Button(c, "取消导入").Small().Clicked() {
