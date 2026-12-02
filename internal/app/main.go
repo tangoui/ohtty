@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agent/acp"
@@ -108,6 +109,13 @@ func shouldClaimSingleInstance(daemon bool, devRole string) bool {
 	return daemon || !tangoDevBuild || devRole != "worker"
 }
 
+// usesAppMenu reports whether goos shows the application menu in a shared
+// menu bar. Elsewhere Tango attaches it to every window, and its Ctrl+Q
+// would take the key from terminal programs; the tray offers Quit there.
+func usesAppMenu(goos string) bool {
+	return goos == "darwin"
+}
+
 func run() (runErr error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -179,12 +187,14 @@ func run() (runErr error) {
 			manager.OpenTarget(l.session, l.tab, l.pane, l.newWindow, l.appearance, l.settings, l.notification)
 		}
 		app.OnReady(func() {
-			m := menu.New()
-			section := m.Submenu(appName)
-			item := section.Add("退出 "+appName, app.Quit)
-			item.Accelerator = "CmdOrCtrl+Q"
-			if err := menu.SetAppMenu(app, m); err != nil {
-				log.Printf("window menu: %v", err)
+			if usesAppMenu(runtime.GOOS) {
+				m := menu.New()
+				section := m.Submenu(appName)
+				item := section.Add("退出 "+appName, app.Quit)
+				item.Accelerator = "CmdOrCtrl+Q"
+				if err := menu.SetAppMenu(app, m); err != nil {
+					log.Printf("window menu: %v", err)
+				}
 			}
 			openWindow(cfg)
 		})

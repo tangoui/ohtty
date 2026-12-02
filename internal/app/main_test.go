@@ -27,6 +27,14 @@ func TestParseLaunchRole(t *testing.T) {
 	}
 }
 
+func TestAppMenuOnlyInSharedMenuBar(t *testing.T) {
+	for goos, want := range map[string]bool{"darwin": true, "windows": false, "linux": false} {
+		if got := usesAppMenu(goos); got != want {
+			t.Errorf("%s app menu = %v, want %v", goos, got, want)
+		}
+	}
+}
+
 func TestSingleInstanceDuringHotReload(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
