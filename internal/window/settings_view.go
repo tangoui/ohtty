@@ -50,6 +50,7 @@ func (w *Window) openSettingsSection(section string) {
 func (w *Window) closeSettings() {
 	w.flushSettingsSave()
 	w.settingsOpen = false
+	w.agentTools.returnPicker = nil
 	w.settingsSearch = ""
 	w.sshForm = sshEditor{}
 	w.sshSettings.importOpen = false
@@ -57,7 +58,7 @@ func (w *Window) closeSettings() {
 	w.invalidate()
 }
 
-func shortcutSettings(c *ui.Context) {
+func (w *Window) shortcutSettings(c *ui.Context) {
 	type shortcut struct{ name, help, keys string }
 	groups := []struct {
 		name  string
@@ -72,7 +73,7 @@ func shortcutSettings(c *ui.Context) {
 			{"搜索设置", "聚焦设置页的搜索框", "⌘ F"},
 		}},
 		{"标签", []shortcut{
-			{"新建标签页", "在当前会话中使用上次选择", "⌘ T"},
+			{"新建标签页", newTabActionHelp(w.newTabAction), "⌘ T"},
 			{"按位置切换标签", "打开当前会话的前九个标签之一", "⌘ 1–9"},
 			{"向左切换标签", "向左循环切换", "⌘ ⇧ ["},
 			{"向右切换标签", "向右循环切换", "⌘ ⇧ ]"},
@@ -123,46 +124,42 @@ func shortcutSettings(c *ui.Context) {
 }
 
 func (w *Window) settingsWorkspace(c *ui.Context) {
-	if w.settingsNavWidth == 0 {
-		w.settingsNavWidth = 240
-	}
-	ui.Splitter(c).Lazy().Style(layout.Fill()).Body(func() {
-		ui.SplitterPanel(c).Size(w.settingsNavWidth).Min(200).Max(320).
-			OnResize(func(width float32) { w.settingsNavWidth = width }).Body(func() {
-			ui.Column(c, func() {
-				ui.Row(c, func() {}, layout.H(workspaceTitleHeight))
-				if ui.Button(c, "返回应用").Icon(lucide.ArrowLeft).Text().Small().Clicked() {
-					w.closeSettings()
-				}
-				search := ui.Input(c, &w.settingsSearch).Prefix(lucide.Search).SuffixText("⌘F").
-					Placeholder("搜索设置").A11yLabel("搜索设置")
-				search.Changed()
-				if w.settingsSearchFocus {
-					search.Focus()
-					w.settingsSearchFocus = false
-				}
-				w.settingsNavigationGroup(c, "应用设置", settingsSections)
-				w.settingsNavigationGroup(c, "远程", remoteSettingsSections)
-			}, layout.Fill(), layout.PadVH(0, 12), layout.Gap(5))
-		})
-		ui.SplitterPanel(c).Min(480).Body(func() {
-			ui.Column(c, func() {
+	split := paneSplit{name: "设置导航宽度", windowSized: true, firstMin: 180, secondMin: 480,
+		initial: 240, preferred: w.pageSplit("settings"),
+		commit: func(value float32) { w.setPageSplit("settings", value) }}
+	split.body(c, func() {
+		ui.Column(c, func() {
+			ui.Row(c, func() {}, layout.H(workspaceTitleHeight))
+			if ui.Button(c, "返回应用").Icon(lucide.ArrowLeft).Text().Small().Clicked() {
+				w.closeSettings()
+			}
+			search := ui.Input(c, &w.settingsSearch).Prefix(lucide.Search).SuffixText("⌘F").
+				Placeholder("搜索设置").A11yLabel("搜索设置")
+			search.Changed()
+			if w.settingsSearchFocus {
+				search.Focus()
+				w.settingsSearchFocus = false
+			}
+			w.settingsNavigationGroup(c, "应用设置", settingsSections)
+			w.settingsNavigationGroup(c, "远程", remoteSettingsSections)
+		}, layout.Fill(), layout.PadVH(0, 12), layout.Gap(5))
+	}, func() {
+		ui.Column(c, func() {
+			ui.Row(c, func() {
+				ui.Text(c, "设置 / "+w.settingsSection).Size(c.Theme.FontSizeSM).Secondary()
+			}, layout.H(42), layout.Middle(), layout.PadVH(0, 22))
+			ui.Scroll(c, func() {
 				ui.Row(c, func() {
-					ui.Text(c, "设置 / "+w.settingsSection).Size(c.Theme.FontSizeSM).Secondary()
-				}, layout.H(42), layout.Middle(), layout.PadVH(0, 22))
-				ui.Scroll(c, func() {
-					ui.Row(c, func() {
-						ui.Column(c, func() {
-							w.settingsContent(c)
-							if w.settingsError != "" {
-								ui.Text(c, w.settingsError).Secondary()
-							}
-						}, layout.Fill(), layout.MaxW(760), layout.MinW(0), layout.Gap(18))
-					}, layout.Fill(), layout.Center(), layout.PadVH(18, 22))
-				}, layout.Fill(), layout.MinH(0), layout.MinW(0))
-			}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Top: 8, Right: 8, Bottom: 8})).
-				Bg(workspaceCard(c.Theme)).Border(1, c.Theme.BorderSecondary).Radius(10).Clip()
-		})
+					ui.Column(c, func() {
+						w.settingsContent(c)
+						if w.settingsError != "" {
+							ui.Text(c, w.settingsError).Secondary()
+						}
+					}, layout.Fill(), layout.MaxW(760), layout.MinW(0), layout.Gap(18))
+				}, layout.Fill(), layout.Center(), layout.PadVH(18, 22))
+			}, layout.Fill(), layout.MinH(0), layout.MinW(0))
+		}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Top: 8, Right: 8, Bottom: 8})).
+			Bg(workspaceCard(c.Theme)).Border(1, c.Theme.BorderSecondary).Radius(10).Clip()
 	})
 	if w.settingsSection == "主机" {
 		w.sshHostDrawer(c)
@@ -207,6 +204,9 @@ func (w *Window) queueSettingsSave() {
 	next := w.state.Settings
 	next.DefaultDir = strings.TrimSpace(w.defaultDir)
 	next.StartAtLogin = w.startAtLogin
+	if w.newTabAction != next.NewTabBehavior() {
+		next.NewTabAction = w.newTabAction
+	}
 	next.Notifications = w.notificationSettings
 	next.AgentHookMode = w.agentHookMode
 	next.DisableHistory = !w.saveTerminalHistory
@@ -297,7 +297,7 @@ func (w *Window) settingsContent(c *ui.Context) {
 	case "AI 工具":
 		w.agentToolSettings(c)
 	case "快捷键":
-		shortcutSettings(c)
+		w.shortcutSettings(c)
 	case "主机":
 		w.sshHostSettings(c)
 	case "已知主机":
@@ -327,6 +327,26 @@ func (w *Window) settingsContent(c *ui.Context) {
 				})
 			},
 		)
+		settingsGroup(c, "标签", func() {
+			settingsRow(c, "新建标签（＋ / ⌘T）", newTabActionHelp(w.newTabAction), func() {
+				const label = "新建标签（＋ / ⌘T）"
+				items := []ui.MenuItem{
+					{Key: string(model.NewTabShell), Label: "默认 Shell"},
+					{Key: string(model.NewTabPicker), Label: "打开选择器"},
+					{Key: string(model.NewTabRepeat), Label: "沿用上次选择"},
+				}
+				if selected := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
+					for _, item := range items {
+						if item.Key == string(w.newTabAction) {
+							ui.Button(c, item.Label).Small().A11yLabel(label)
+							break
+						}
+					}
+				}).Clicked(); selected != "" {
+					w.newTabAction = model.NewTabAction(selected)
+				}
+			})
+		})
 		w.terminalRecoverySettings(c)
 	}
 }

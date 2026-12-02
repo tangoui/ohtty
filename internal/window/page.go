@@ -1,9 +1,6 @@
 package window
 
 import (
-	"fmt"
-	"math"
-
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -19,6 +16,7 @@ import (
 func (w *Window) page(c *ui.Context) {
 	w.syncTerminalPalettes(c.Theme.Dark)
 	if w.settingsOpen {
+		w.setMinimumWindowSize(minWindowWidth, minWindowHeight)
 		w.settingsWorkspace(c)
 		w.hookPreviewDialog(c)
 		w.codexHookTrustDialog(c)
@@ -26,44 +24,43 @@ func (w *Window) page(c *ui.Context) {
 		return
 	}
 	w.prepareSessionTitles()
-	splitter := ui.Splitter(c).Lazy().Style(layout.Fill())
-	splitter.Body(func() {
-		sidebar := ui.SplitterPanel(c)
-		if w.sidebarCollapsed {
-			sidebar.Size(44).Resizable(false).Body(func() { w.compactSidebar(c) })
-		} else {
-			sidebar.Size(w.sidebarPixels()).Min(minSidebarWidth).Max(maxSidebarWidth).OnResize(w.setSidebarWidth).Body(func() { w.sidebar(c) })
-		}
-		ui.SplitterPanel(c).Min(500).Body(func() {
+	minimumContent, minimumHeight := w.workspaceMinimum()
+	sidebar := paneSplit{name: "侧栏宽度", windowSized: true, firstMin: minSidebarWidth, secondMin: minimumContent,
+		preferred: w.sidebarPixels(), initial: initialSidebarWidth, commit: w.setSidebarWidth}
+	sidebarContent := func() { w.sidebar(c) }
+	if w.sidebarCollapsed {
+		sidebar.firstMin, sidebar.preferred, sidebar.fixed = 44, 44, true
+		sidebarContent = func() { w.compactSidebar(c) }
+	}
+	w.setMinimumWindowSize(int(sidebar.firstMin+dividerSize+minimumContent), int(minimumHeight))
+	sidebar.body(c, sidebarContent, func() {
+		ui.Column(c, func() {
+			session := w.tabbar(c)
+			title := "ohtty"
+			if session != nil {
+				name, path := w.sessionTitle(*session), homePath(w.home, w.sessionDirectory(*session))
+				title += " · " + inspectLabel(name)
+				if path != name {
+					title += " · " + inspectLabel(path)
+				}
+			}
+			if w.surface != nil && w.windowTitle != title {
+				w.windowTitle = title
+				w.surface.SetTitle(title)
+			}
 			ui.Column(c, func() {
-				session := w.tabbar(c)
-				title := "ohtty"
+				w.customCreate(c)
 				if session != nil {
-					name, path := w.sessionTitle(*session), homePath(w.home, w.sessionDirectory(*session))
-					title += " · " + inspectLabel(name)
-					if path != name {
-						title += " · " + inspectLabel(path)
-					}
+					ui.Key(c, session.ID+"-content-"+w.inspection.page, func() { w.sessionContent(c, session) })
+				} else {
+					w.workspaceEmpty(c)
 				}
-				if w.surface != nil && w.windowTitle != title {
-					w.windowTitle = title
-					w.surface.SetTitle(title)
+				if w.problem != "" {
+					ui.Text(c, w.problem).Secondary().Ellipsis().Layout(layout.PadVH(4, 12))
 				}
-				ui.Column(c, func() {
-					w.customCreate(c)
-					w.renderToolOperationReturn(c)
-					if session != nil {
-						ui.Key(c, session.ID+"-content-"+w.inspection.page, func() { w.sessionContent(c, session) })
-					} else {
-						w.workspaceEmpty(c)
-					}
-					if w.problem != "" {
-						ui.Text(c, w.problem).Secondary().Ellipsis().Layout(layout.PadVH(4, 12))
-					}
-				}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Right: 8, Bottom: 8, Left: 2})).
-					Bg(workspaceCard(c.Theme)).Radius(10).Border(1, c.Theme.BorderSecondary).Clip()
-			}, layout.Fill(), layout.MinW(0), layout.MinH(0))
-		})
+			}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Right: 8, Bottom: 8, Left: 2})).
+				Bg(workspaceCard(c.Theme)).Radius(10).Border(1, c.Theme.BorderSecondary).Clip()
+		}, layout.Fill(), layout.MinW(0), layout.MinH(0))
 	})
 	w.closeSessionModal(c)
 	w.renderAgentPicker(c)
@@ -72,6 +69,29 @@ func (w *Window) page(c *ui.Context) {
 	w.daemonQuitDialog(c)
 	w.commandPalette(c)
 	w.groupDialogs(c)
+}
+
+func (w *Window) workspaceMinimum() (width, height float32) {
+	width = 320
+	session := w.state.Session(w.view.session)
+	if session == nil {
+		return width, 0
+	}
+	root := session.Root
+	if tab := w.currentTab(session); tab != nil {
+		switch tab.Kind {
+		case model.FilesTab, model.GitTab:
+			return inspectionListMin + inspectionPreviewMin + dividerSize + 12, 0
+		case model.SFTPTab:
+			return remoteFileListMin + inspectionPreviewMin + dividerSize + 12, 0
+		}
+		root = tab.Root
+	}
+	if root != nil && root.PaneID == "" && w.view.maximized == "" {
+		width = max(width, terminalSplitMinimum(root, model.Across)+24)
+		height = terminalSplitMinimum(root, model.Down) + workspaceTitleHeight + 60
+	}
+	return width, height
 }
 
 func (w *Window) closeTabsDialog(c *ui.Context) {
@@ -106,7 +126,9 @@ func (w *Window) sessionContent(c *ui.Context, session *model.Session) {
 		w.gitPage(c)
 	default:
 		if tab != nil && tab.IsTerminal() {
-			w.terminalAgentHeader(c, session, tab)
+			if !w.toolOperationHeader(c, tab) {
+				w.terminalAgentHeader(c, session, tab)
+			}
 			if tab.Kind == model.SSHTab {
 				w.forwardPanel(c)
 			}
@@ -163,35 +185,24 @@ func (w *Window) layout(c *ui.Context, s *model.Session, n *model.Node, titles m
 		}
 		return
 	}
-	ui.Key(c, fmt.Sprintf("%s-%.6f", n.ID, n.Ratio), func() {
-		splitter := ui.Splitter(c).Lazy().Style(layout.Fill(), layout.MinH(0), layout.MinW(0))
-		if n.Direction == model.Down {
-			splitter.Orientation("vertical")
+	ui.Key(c, n.ID, func() {
+		vertical := n.Direction == model.Down
+		name := "左右分屏"
+		if vertical {
+			name = "上下分屏"
 		}
-		splitter.Body(func() {
-			ui.SplitterPanel(c).DefaultPercent(float32(n.Ratio)).MinPercent(.1).MaxPercent(.9).Body(func() { w.layout(c, s, n.First, titles) })
-			ui.SplitterPanel(c).DefaultPercent(float32(1 - n.Ratio)).MinPercent(.1).MaxPercent(.9).Body(func() { w.layout(c, s, n.Second, titles) })
-		})
-		_, dragEnded := splitter.DragEnded()
-		if dragEnded && w.manager != nil {
-			// Run after the terminal views have observed the final layout.
-			w.post(func() {
-				if w.view.session == s.ID {
-					for _, pane := range w.terms {
-						pane.source.flushResize()
-					}
+		ratio := n.Ratio
+		if pending, ok := w.splitResizes[n.ID]; ok {
+			ratio = pending.Ratio
+		}
+		split := paneSplit{name: name, vertical: vertical, proportional: true,
+			firstMin: terminalSplitMinimum(n.First, n.Direction), secondMin: terminalSplitMinimum(n.Second, n.Direction),
+			initial: .5, preferred: float32(ratio), commit: func(value float32) {
+				if value != float32(ratio) {
+					w.resizeTerminalSplit(s.ID, n, value)
 				}
-			})
-		}
-		if dragEnded || (splitter.Changed() && !splitter.Dragging()) {
-			fractions := splitter.Sizes()
-			if len(fractions) == 2 {
-				ratio := math.Max(.1, math.Min(.9, float64(fractions[0])))
-				if math.Abs(ratio-n.Ratio) > 0.000001 {
-					w.call(ipc.Control{Op: "resizeSplit", SessionID: s.ID, NodeID: n.ID, Ratio: ratio}, nil)
-				}
-			}
-		}
+			}}
+		split.body(c, func() { w.layout(c, s, n.First, titles) }, func() { w.layout(c, s, n.Second, titles) })
 	})
 }
 

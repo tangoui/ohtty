@@ -155,11 +155,7 @@ func TestConversationTabAppearanceAndHeader(t *testing.T) {
 				t.Fatalf("header height = %v, want 36", header.Bounds.H)
 			}
 			find(a11y.RoleRadio, "聊天")
-			for _, label := range []string{"修复续接 · 聊天形态菜单", "修复续接 · 终端形态菜单"} {
-				if _, ok := driver.A11yFind(a11y.RoleButton, label); ok {
-					t.Fatalf("obsolete form menu %q", label)
-				}
-			}
+			find(a11y.RoleButton, "修复续接 · 聊天形态菜单")
 
 			// Supply the ownership update that the handoff RPC broadcasts, while
 			// exercising the real segments and selection with an offline UI driver.

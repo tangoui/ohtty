@@ -330,20 +330,30 @@ func (w *Window) remoteFilesPage(c *ui.Context) {
 	if files.err != "" {
 		ui.Text(c, files.err).Secondary().Layout(layout.PadVH(3, 10))
 	}
-	w.inspectionSplit(c, func() { w.sftpTable(c, rows) }, func() {
-		ui.Column(c, func() {
-			if files.viewer.error != "" {
-				inspectionEmpty(c, files.viewer.error)
-			} else if files.viewer.preview != nil {
-				filePreviewContent(c, &files.viewer, files.path)
-			} else if w.inspection.requests["sftp:read"] != nil {
-				inspectionEmpty(c, "正在读取文件…")
-			} else {
-				inspectionEmpty(c, "选择文件以预览")
-			}
-		}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer)
-	})
-	w.sftpQueue(c)
+	browser := func() {
+		w.inspectionSplit(c, func() { w.sftpTable(c, rows) }, func() {
+			ui.Column(c, func() {
+				if files.viewer.error != "" {
+					inspectionEmpty(c, files.viewer.error)
+				} else if files.viewer.preview != nil {
+					filePreviewContent(c, &files.viewer, files.path)
+				} else if w.inspection.requests["sftp:read"] != nil {
+					inspectionEmpty(c, "正在读取文件…")
+				} else {
+					inspectionEmpty(c, "选择文件以预览")
+				}
+			}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer)
+		})
+	}
+	if files.queueOpen {
+		split := paneSplit{name: "传输队列高度", vertical: true, visible: true, fromEnd: true,
+			firstMin: 120, secondMin: 80, initial: 212, preferred: w.pageSplit("transferQueue"),
+			commit: func(value float32) { w.setPageSplit("transferQueue", value) }}
+		split.body(c, browser, func() { w.sftpQueue(c) })
+	} else {
+		browser()
+		w.sftpQueue(c)
+	}
 	w.remoteFileActionModal(c)
 }
 
@@ -637,7 +647,7 @@ func (w *Window) sftpQueue(c *ui.Context) {
 		for _, job := range files.transfer {
 			ui.Key(c, job.ID, func() { w.sftpQueueJob(c, job) })
 		}
-	}, layout.MaxH(178), layout.MinH(38), layout.Shrink(0), layout.PadVH(2, 10)).Bg(c.Theme.BgContainer)
+	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.PadVH(2, 10)).Bg(c.Theme.BgContainer)
 }
 
 func (w *Window) sftpQueueJob(c *ui.Context, job ipc.FileTransfer) {

@@ -24,13 +24,14 @@ import (
 	"github.com/tangoui/tango/uihost"
 )
 
+const minWindowWidth, minWindowHeight = 900, 510
+
 type Manager struct {
 	app               *tango.App
 	profile           ipc.Profile
 	launch            func() error
 	windows           []*Window
 	active            *Window
-	sidebarWidth      float32
 	sidebar           windowSettings
 	requestPermission func()
 	saveSidebarTimer  *time.Timer
@@ -42,7 +43,7 @@ func (m *Manager) OnRequestPermission(fn func()) { m.requestPermission = fn }
 
 func NewManager(app *tango.App, profile ipc.Profile, launch func() error) *Manager {
 	settings := readWindowSettings(profile)
-	manager := &Manager{app: app, profile: profile, launch: launch, sidebarWidth: float32(settings.SidebarWidth), sidebar: settings}
+	manager := &Manager{app: app, profile: profile, launch: launch, sidebar: settings}
 	if app != nil {
 		app.OnLifecycle(func(state tango.Lifecycle) {
 			if state == tango.Terminating {
@@ -92,13 +93,16 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 		connection: "连接中", reconnect: make(chan struct{}, 1),
 	}
 	w.home, _ = os.UserHomeDir()
-	w.sidebarWidth = m.sidebarWidth
 	w.sidebarCollapsed = m.sidebar.SidebarCollapsed
 	w.collapsedGroups = maps.Clone(m.sidebar.CollapsedGroups)
 	for slices.ContainsFunc(m.windows, func(other *Window) bool { return other.slot == w.slot }) {
 		w.slot++
 	}
 	saved, found := m.sidebar.Workspaces[w.slot]
+	w.sidebarWidth = float32(clampSidebar(saved.SidebarWidth))
+	if saved.SidebarWidth == 0 {
+		w.sidebarWidth = float32(m.sidebar.SidebarWidth)
+	}
 	w.view.session = saved.Active
 	w.tabsInitialized = found || w.slot > 0
 	w.expanded = maps.Clone(saved.Expanded)
@@ -112,7 +116,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	w.appearanceSetting = appearance
 	w.settingsSection = "通用"
 	runner, surface, err := uihost.Open(m.app, uihost.Options{Surface: tango.SurfaceOptions{
-		Title: "ohtty", Width: 1140, Height: 720, MinWidth: 900, MinHeight: 510, Resizable: true, Centered: true,
+		Title: "ohtty", Width: 1140, Height: 720, MinWidth: minWindowWidth, MinHeight: minWindowHeight, Resizable: true, Centered: true,
 		Appearance: windowAppearance(), AcceptFiles: true,
 	}, Theme: themeMode, Flavor: func(dark bool, _ *theme.Color) *theme.Theme {
 		return configuredWorkspaceTheme(dark, m.sidebar.TerminalAppearance)
@@ -123,6 +127,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 		return
 	}
 	w.runner, w.surface = runner, surface
+	w.minimumWindowSize = [2]int{minWindowWidth, minWindowHeight}
 	uihost.AcceptDrops(runner, surface)
 	if appearance != "" {
 		uihost.FollowSystemTheme(w.runner, false)
@@ -231,6 +236,7 @@ type Window struct {
 	manager                            *Manager
 	runner                             *ui.Runner
 	surface                            *tango.Surface
+	minimumWindowSize                  [2]int
 	ctx                                context.Context
 	cancel                             context.CancelFunc
 	client                             *client.Client
@@ -339,8 +345,11 @@ type Window struct {
 	paletteAttention                   bool
 	lastPanes                          map[string]string
 	windowTitle                        string
-	settingsNavWidth                   float32
+	pageSplits                         map[string]float32
+	splitResizes                       map[string]ipc.Control
+	splitResizeRunning                 bool
 	settingsLastEdit                   model.Settings
+	newTabAction                       model.NewTabAction
 	settingsPending                    *model.Settings
 	settingsSaveTimer                  *time.Timer
 	settingsSaving                     bool
@@ -396,6 +405,14 @@ func (w *Window) showPane(pane string) {
 	w.targetPane = ""
 }
 
+func (w *Window) setMinimumWindowSize(width, height int) {
+	size := [2]int{max(minWindowWidth, width), max(minWindowHeight, height)}
+	if w.surface != nil && w.minimumWindowSize != size {
+		w.minimumWindowSize = size
+		_ = w.surface.SetSizeLimits(size[0], size[1], 0, 0)
+	}
+}
+
 func (w *Window) invalidate() {
 	if w.runner != nil {
 		w.runner.Invalidate()
@@ -442,6 +459,7 @@ func (w *Window) connect() {
 					w.client = remote
 					w.connection = "运行中"
 					w.update(*result.State)
+					w.sendTerminalSplitResize()
 					if inventory.Inventory != nil {
 						w.updateAgentInventory(ipc.AgentInventoryUpdate{AgentInventoryStatus: *inventory.Inventory, Agents: inventory.Agents})
 					}
@@ -701,7 +719,7 @@ func (w *Window) shortcuts() {
 		}
 	}
 	bind("CmdOrCtrl+N", w.openCreate)
-	bind("CmdOrCtrl+T", w.repeatAgentChoice)
+	bind("CmdOrCtrl+T", w.openNewTab)
 	for _, key := range []string{"Up", "Down", "Enter", "CmdOrCtrl+Enter"} {
 		if _, err := uihost.ShortcutWithContext(w.surface, key, uihost.ShortcutContextOptions{}, func(k uihost.ShortcutContext) bool {
 			p := &w.agentPicker

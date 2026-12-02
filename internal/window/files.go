@@ -251,41 +251,28 @@ func fileToolbarSwitch(c *ui.Context, label string, value *bool) (changed bool) 
 	return changed
 }
 
+const (
+	inspectionListMin    = 150
+	inspectionPreviewMin = 180
+	remoteFileListMin    = 288
+)
+
 func (w *Window) inspectionSplit(c *ui.Context, left, right func()) {
-	pref := w.inspectionPreference()
-	side := pref.FilesWidth
-	defaultWidth := float32(.34)
-	if w.inspection.page == string(model.SFTPTab) {
-		defaultWidth = .42
+	page := w.inspection.page
+	preferred, initial := w.pageSplit(page), float32(.34)
+	minimum := float32(inspectionListMin)
+	legacy := w.inspectionPreference().FilesWidth
+	switch page {
+	case string(model.SFTPTab):
+		initial, minimum = .42, remoteFileListMin
+	case gitPage:
+		legacy = w.inspectionPreference().GitWidth
 	}
-	git := w.inspection.page == gitPage
-	if git {
-		side = pref.GitWidth
-	}
-	splitTheme := *c.ThemeFor(theme.CompSplitter)
-	splitTheme.Components.Splitter.BarColor = c.Theme.BorderSecondary
-	splitTheme.Components.Splitter.BarHoverColor = c.Theme.TextTertiary
-	splitTheme.Components.Splitter.BarActiveColor = c.Theme.TextSecondary
-	ui.ConfigProvider(c).Theme(&splitTheme).Body(func() {
-		ui.Splitter(c).Lazy().Style(layout.Fill(), layout.MinH(0), layout.MinW(0)).Body(func() {
-			panel := ui.SplitterPanel(c).Min(200).MaxPercent(.60)
-			if side > 0 {
-				panel.Size(side)
-			} else {
-				panel.DefaultPercent(defaultWidth)
-			}
-			panel.OnResize(func(width float32) {
-				updated := w.inspectionPreference()
-				if git {
-					updated.GitWidth = width
-				} else {
-					updated.FilesWidth = width
-				}
-				w.saveInspectionPreference(updated)
-			}).Body(left)
-			ui.SplitterPanel(c).Min(250).Body(right)
-		})
-	})
+	split := paneSplit{name: "列表与预览", visible: true, proportional: true,
+		firstMin: minimum, secondMin: inspectionPreviewMin,
+		initial: initial, preferred: preferred, legacyPixels: legacy,
+		commit: func(value float32) { w.setPageSplit(page, value) }}
+	split.body(c, left, right)
 }
 
 func (w *Window) fileTree(c *ui.Context) {

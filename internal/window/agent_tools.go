@@ -14,32 +14,32 @@ import (
 )
 
 type agentToolsView struct {
-	remoteSession, remoteTab, remoteHost     string
-	cleanup                                  map[string]*bool
-	cleanupConfirmed                         bool
-	rows                                     []agent.Inventory
-	query, status, filter                    string
-	pending, confirm, diagnose, returnPicker bool
-	plan                                     agent.ToolPlan
-	finding                                  agent.Inventory
-	operations                               map[string]trackedAgentTool
-	queued                                   []queuedAgentTool
-	pickerSession                            string
-	refresh                                  []trackedAgentTool
-	refreshing                               bool
-	requestedAt                              time.Time
+	remoteSession, remoteTab, remoteHost string
+	cleanup                              map[string]*bool
+	cleanupConfirmed                     bool
+	rows                                 []agent.Inventory
+	query, status, filter                string
+	pending, confirm, diagnose           bool
+	plan                                 agent.ToolPlan
+	finding                              agent.Inventory
+	operations                           map[string]trackedAgentTool
+	queued                               []queuedAgentTool
+	returnPicker                         *agentPicker
+	refresh                              []trackedAgentTool
+	refreshing                           bool
+	requestedAt, lastUpdateCheck         time.Time
 }
 
 type queuedAgentTool struct {
 	plan    agent.ToolPlan
 	cleanup []string
-	picker  bool
+	picker  *agentPicker
 }
 
 type trackedAgentTool struct {
-	session, pane, host string
-	agent               agent.ID
-	picker              bool
+	session, tab, pane, host string
+	agent                    agent.ID
+	picker                   *agentPicker
 }
 
 func (w *Window) agentToolsCall(request ipc.Control, done func(ipc.Result)) {
@@ -114,7 +114,7 @@ func (w *Window) detectAgentTools(id agent.ID, updates, refresh bool) {
 			}
 		}
 		if updates {
-			w.agentTools.status = "已检查支持的官方版本渠道"
+			view.lastUpdateCheck = time.Now()
 		}
 	})
 }
@@ -126,9 +126,16 @@ func (view *agentToolsView) inventoryHost() string {
 	return "local"
 }
 
-func (w *Window) returnToAgentPicker() {
-	w.agentTools.returnPicker = false
+func (w *Window) returnToAgentPicker(previous *agentPicker) {
+	for id, operation := range w.agentTools.operations {
+		if operation.picker == previous {
+			operation.picker = nil
+			w.agentTools.operations[id] = operation
+			break
+		}
+	}
 	w.closeSettings()
+	w.agentPicker = *previous
 	p := &w.agentPicker
 	p.open, p.focus = true, true
 	w.requestAgentPickerInventory(w.client != nil && w.client.Welcome.Capabilities&ipc.AgentInventoryV1 == 0)
@@ -250,30 +257,33 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 }
 func (w *Window) startAgentTool(plan agent.ToolPlan, cleanup []string, picker bool, failed func(error)) {
 	view := &w.agentTools
+	var previous *agentPicker
+	if picker {
+		previous = new(w.agentPicker)
+	}
 	w.runAgentToolsCall(ipc.Control{Op: "toolStart", ToolPlanID: plan.ID, ToolFingerprint: plan.Fingerprint, ToolCleanup: cleanup}, func(r ipc.Result) {
 		if r.ToolQueued {
-			view.queued = append(view.queued, queuedAgentTool{plan, cleanup, picker})
+			view.queued = append(view.queued, queuedAgentTool{plan, cleanup, previous})
 			if picker {
 				w.agentPicker.open = false
-				view.returnPicker, view.pickerSession = true, w.view.session
 				w.openSettingsSection("AI 工具")
+				view.returnPicker = previous
 			}
 			return
 		}
-		w.trackToolStart(plan, r, picker)
 		w.showAgentToolOperation(agentToolOperation{session: r.SessionID, tab: r.TabID, pane: r.PaneID})
+		w.trackToolStart(plan, r, previous)
 	}, failed)
 }
 
-func (w *Window) trackToolStart(plan agent.ToolPlan, r ipc.Result, picker bool) {
+func (w *Window) trackToolStart(plan agent.ToolPlan, r ipc.Result, picker *agentPicker) {
 	view := &w.agentTools
 	if view.operations == nil {
 		view.operations = make(map[string]trackedAgentTool)
 	}
-	view.operations[r.PaneID] = trackedAgentTool{r.SessionID, r.PaneID, plan.HostID, plan.Request.AgentID, picker}
-	if picker {
+	view.operations[r.PaneID] = trackedAgentTool{r.SessionID, r.TabID, r.PaneID, plan.HostID, plan.Request.AgentID, picker}
+	if picker != nil && w.view.session == r.SessionID && w.view.tab == r.TabID {
 		w.agentPicker.open = false
-		view.returnPicker, view.pickerSession = true, r.SessionID
 	}
 }
 
@@ -285,8 +295,12 @@ func (w *Window) checkToolOperation() {
 			continue
 		}
 		delete(view.operations, id)
-		if job.picker && pane != nil && pane.Status == model.Exited && pane.ExitCode == 0 && view.returnPicker {
-			w.returnToAgentPicker()
+		if job.picker != nil && view.returnPicker == job.picker {
+			view.returnPicker = nil
+		}
+		if job.picker != nil && pane != nil && pane.Status == model.Exited && pane.ExitCode == 0 &&
+			!w.settingsOpen && !w.agentPicker.open && w.view.session == job.session && w.view.tab == job.tab {
+			w.returnToAgentPicker(job.picker)
 		}
 		if w.client != nil && w.client.Welcome.Capabilities&ipc.AgentInventoryV1 == 0 {
 			view.refresh = append(view.refresh, job)
@@ -300,6 +314,9 @@ func (w *Window) checkToolOperation() {
 			continue
 		}
 		view.queued = slices.Delete(view.queued, index, index+1)
+		if item.picker != nil && view.returnPicker == item.picker {
+			view.returnPicker = nil
+		}
 		w.agentToolsCall(ipc.Control{Op: "toolStart", ToolPlanID: item.plan.ID, ToolFingerprint: item.plan.Fingerprint, ToolCleanup: item.cleanup}, func(r ipc.Result) {
 			if r.ToolQueued {
 				view.queued = append(view.queued, item)
@@ -326,11 +343,4 @@ func (w *Window) toolInstallerRunning(plan agent.ToolPlan) bool {
 		}
 	}
 	return false
-}
-func (w *Window) renderToolOperationReturn(c *ui.Context) {
-	if w.agentTools.returnPicker && w.agentTools.pickerSession == w.view.session &&
-		ui.Button(c, "查看 AI 工具并返回新建选择").Small().Text().Clicked() {
-		w.openSettingsSection("AI 工具")
-		w.refreshAgentTools(false)
-	}
 }

@@ -107,7 +107,11 @@ func (w *Window) selectTab(id string) {
 }
 
 func (w *Window) createTab(command model.Command) {
-	w.call(ipc.Control{Op: "createTab", SessionID: w.view.session, PaneID: w.recentTerminalPane(), Command: command}, func(r ipc.Result) {
+	w.createTabAt(command, "")
+}
+
+func (w *Window) createTabAt(command model.Command, directory string) {
+	w.call(ipc.Control{Op: "createTab", SessionID: w.view.session, PaneID: w.recentTerminalPane(), Dir: directory, Command: command}, func(r ipc.Result) {
 		w.customOpen, w.customTab, w.customCommand = false, false, ""
 		w.activateTabLocally(r.TabID)
 		w.setPane(r.PaneID)

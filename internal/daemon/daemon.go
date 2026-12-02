@@ -832,6 +832,14 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 		removed = d.terminals[r.PaneID]
 	case "settings":
 		next.Settings = r.Settings
+		if next.Settings.NewTabAction == "" {
+			next.Settings.NewTabAction = d.state.Settings.NewTabAction
+		}
+		switch next.Settings.NewTabAction {
+		case "", model.NewTabShell, model.NewTabPicker, model.NewTabRepeat:
+		default:
+			return fail(ipc.ErrProtocol)
+		}
 		next.Settings.CodexHookConsent = d.state.Settings.CodexHookConsent
 		if next.Settings.AgentHookMode == "" {
 			next.Settings.AgentHookMode = d.state.Settings.AgentHookMode

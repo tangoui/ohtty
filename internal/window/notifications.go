@@ -18,6 +18,7 @@ func (w *Window) openSettings() {
 	w.agentHookMode = w.state.Settings.HookMode()
 	w.defaultDir = w.state.Settings.DefaultDir
 	w.startAtLogin = w.state.Settings.StartAtLogin
+	w.newTabAction = w.state.Settings.NewTabBehavior()
 	w.saveTerminalHistory = !w.state.Settings.DisableHistory
 	w.restoreCommands = w.state.Settings.RestoreCommands
 	w.restoreExclusions = strings.Join(w.state.Settings.ExcludeRestore, ", ")

@@ -102,7 +102,7 @@ func (w *Window) sidebarMenuChoice(key string) bool {
 	return true
 }
 
-func (w *Window) sidebarCreateMenu(c *ui.Context) {
+func (w *Window) sidebarCreateMenu(c *ui.Context, size float32) {
 	items := w.sidebarMenuItems()
 	items = append(items, ui.MenuItem{Key: "sidebar-search", Label: "命令面板", Icon: lucide.Search}, ui.MenuItem{Divider: true})
 	for _, item := range w.createMenuItems() {
@@ -111,7 +111,7 @@ func (w *Window) sidebarCreateMenu(c *ui.Context) {
 	}
 	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
 		ui.Tooltip(c, "侧栏更多操作", func() {
-			ui.IconButton(c, lucide.Ellipsis, "侧栏更多操作").Size(24, 14)
+			ui.IconButton(c, lucide.Ellipsis, "侧栏更多操作").Size(size, 14)
 		})
 	}).Clicked()
 	if !w.sidebarMenuChoice(choice) {

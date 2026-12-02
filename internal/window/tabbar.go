@@ -56,7 +56,7 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 				// The compact sidebar is narrower than the native title buttons.
 				ui.Row(c, func() {}, layout.W(32), layout.Shrink(0))
 			}
-			w.sidebarSearchButton(c)
+			w.sidebarSearchButton(c, 24)
 			toolButton(c, icon.PanelLeft, "展开侧栏", false, w.toggleSidebar)
 		}
 		var tabs *ui.ScrollBox
@@ -648,8 +648,8 @@ func (w *Window) tabCreationControls(c *ui.Context) {
 	disabled := w.client == nil || w.busy
 	tabActionGroup(c, func() {
 		ui.Disabled(c, disabled, func() {
-			if tabActionHalf(c, lucide.Plus, "新建标签页", "新建标签（⌘T）", 28) {
-				w.repeatAgentChoice()
+			if tabActionHalf(c, lucide.Plus, "新建标签页", w.newTabTooltip(), 28) {
+				w.openNewTab()
 			}
 			ui.Div(c, layout.Size(1, 14), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
 			choose := func() bool {
@@ -697,7 +697,7 @@ func tabActionHalf(c *ui.Context, glyph *icon.Icon, name, tip string, width floa
 func (w *Window) tabCreationItems() []ui.MenuItem {
 	supported := w.client != nil && w.client.Welcome.Capabilities&ipc.TypedTabsV1 != 0
 	items := []ui.MenuItem{
-		{Key: "shell", Label: "新建终端", Icon: lucide.Terminal, Shortcut: "⌘T"},
+		{Key: "shell", Label: "新建终端", Icon: lucide.Terminal},
 		{Key: "claude", Label: "新建 Claude", Icon: lucide.Terminal},
 		{Key: "codex", Label: "新建 Codex", Icon: lucide.Terminal},
 		{Key: "custom", Label: "自定义命令…", Icon: lucide.Terminal},

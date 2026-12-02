@@ -157,11 +157,15 @@ func (w *Window) sidebarHeader(c *ui.Context) {
 			ui.Row(c, func() {}, layout.W(66), layout.Shrink(0))
 		}
 		ui.Row(c, func() {}, layout.Fill())
-		w.sidebarSearchButton(c)
-		sidebarTitleButton(c, lucide.Plus, "＋ 新建会话", "＋ 新建会话", w.client == nil || w.busy, w.openCreate)
-		w.sidebarCreateMenu(c)
-		sidebarTitleButton(c, lucide.Bell, "提醒中心", "提醒中心", false, func() { w.paletteAttention, w.paletteOpen = true, true })
-		sidebarTitleButton(c, lucide.PanelLeftClose, "折叠侧栏", "折叠侧栏", false, w.toggleSidebar)
+		size := float32(24)
+		if w.sidebarPixels() < 220 {
+			size = 18
+		}
+		w.sidebarSearchButton(c, size)
+		sidebarTitleButton(c, size, lucide.Plus, "＋ 新建会话", "＋ 新建会话", w.client == nil || w.busy, w.openCreate)
+		w.sidebarCreateMenu(c, size)
+		sidebarTitleButton(c, size, lucide.Bell, "提醒中心", "提醒中心", false, func() { w.paletteAttention, w.paletteOpen = true, true })
+		sidebarTitleButton(c, size, lucide.PanelLeftClose, "折叠侧栏", "折叠侧栏", false, w.toggleSidebar)
 	}, layout.H(workspaceTitleHeight), layout.Middle(), layout.Gap(2),
 		layout.Padding(geom.Insets{Bottom: titleControlBottomInset()}),
 		// Cancel the sidebar column gap so the first sidebar card starts at the
@@ -172,22 +176,22 @@ func (w *Window) sidebarHeader(c *ui.Context) {
 // sidebarColumnGap is the gap between the sidebar header and its list.
 const sidebarColumnGap = 4
 
-func sidebarTitleButton(c *ui.Context, glyph *icon.Icon, label, tip string, disabled bool, action func()) {
+func sidebarTitleButton(c *ui.Context, size float32, glyph *icon.Icon, label, tip string, disabled bool, action func()) {
 	ui.Tooltip(c, tip, func() {
 		ui.Disabled(c, disabled, func() {
-			if ui.IconButton(c, glyph, label).Size(24, 14).Clicked() {
+			if ui.IconButton(c, glyph, label).Size(size, 14).Clicked() {
 				action()
 			}
 		})
 	})
 }
 
-func (w *Window) sidebarSearchButton(c *ui.Context) {
+func (w *Window) sidebarSearchButton(c *ui.Context, size float32) {
 	shortcut := "⌘K"
 	if runtime.GOOS != "darwin" {
 		shortcut = "Ctrl+K"
 	}
-	sidebarTitleButton(c, lucide.Search, "命令面板", "搜索 / 命令面板 "+shortcut, false, w.openSidebarSearch)
+	sidebarTitleButton(c, size, lucide.Search, "命令面板", "搜索 / 命令面板 "+shortcut, false, w.openSidebarSearch)
 }
 
 func (w *Window) openSidebarSearch() {
@@ -503,7 +507,9 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 			if !entry.agentSplit {
 				sidebarStatusMarker(c, state)
 			}
-			if brand != "" && !entry.agentSplit {
+			if entry.group != nil && !entry.agentSplit {
+				menuAction = w.sidebarConversationMenu(c, session, entry, title)
+			} else if brand != "" && !entry.agentSplit {
 				sidebarModeMarker(c, tab.Kind == model.ChatTab, selected)
 			} else if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
 				menuAction = w.sshFileMenu(c, session, tab, title, false)
@@ -544,13 +550,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 		if action.Clicked && !menuAction {
 			w.selectConversationEntry(session.ID, entry)
 		}
-		if entry.split && !entry.agentSplit {
-			titles := paneTitles(session, tab.Root)
-			for _, child := range entry.children {
-				w.sidebarPane(c, session, *child.pane, titles[child.pane.ID], prefs)
-			}
-		}
-		if entry.agentSplit {
+		if entry.split {
 			titles := paneTitles(session, tab.Root)
 			ui.Row(c, func() {
 				ui.Div(c, layout.W(1), layout.Stretch(), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
@@ -653,7 +653,7 @@ func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, ti
 			if brand != "" {
 				sidebarModeMarker(c, false, selected)
 			}
-		}, layout.H(sidebarChildHeight), layout.PadVH(0, 8), layout.Margin(geom.Insets{Left: 16}), layout.Gap(8), layout.Middle())
+		}, layout.H(sidebarChildHeight), layout.PadVH(0, 8), layout.Gap(8), layout.Middle())
 		row.Semantics(a11y.RoleButton, "分屏 "+title).A11y(func(n *a11y.Node) { n.Description = s.Name + " · " + state.label })
 		interaction := row.Focusable(input.CursorPointer)
 		if selected {

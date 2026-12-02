@@ -6,6 +6,7 @@ import (
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/layout"
 )
 
 func (w *Window) conversationMenuItems(session model.Session, entry conversationTab) []ui.MenuItem {
@@ -45,6 +46,31 @@ func (w *Window) conversationMenuItems(session model.Session, entry conversation
 		{Divider: true},
 		{Key: "close", Label: "关闭当前形态", Icon: lucide.X, Disabled: pending},
 	}
+}
+
+func (w *Window) sidebarConversationMenu(c *ui.Context, session model.Session, entry conversationTab, title string) bool {
+	shape := entry.shape()
+	label := title + " · " + shape + "形态菜单"
+	glyph := lucide.Terminal
+	if shape == "聊天" {
+		glyph = lucide.CircleDashed
+	}
+	chosen := false
+	ui.Row(c, func() {
+		choice := ui.Dropdown(c, w.conversationMenuItems(session, entry)[:2]).Trigger(ui.TriggerClick).Body(func() {
+			if w.sidebarPixels() < 224 {
+				ui.IconButton(c, glyph, label).Size(22, 13)
+			} else {
+				ui.Button(c, shape).Small().Icon(lucide.ChevronDown).A11yLabel(label).
+					Layout(layout.H(22), layout.Shrink(0))
+			}
+		}).Clicked()
+		if choice != "" {
+			w.conversationAction(session, entry, choice)
+			chosen = true
+		}
+	}, layout.Shrink(0), layout.Middle())
+	return chosen
 }
 
 func (w *Window) conversationAction(session model.Session, entry conversationTab, action string) {

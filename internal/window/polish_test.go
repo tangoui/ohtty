@@ -270,7 +270,13 @@ func TestWindowSettingsPersistAndClamp(t *testing.T) {
 	if err := writeSidebarWidth(profile, 999); err != nil {
 		t.Fatal(err)
 	}
-	if got := readSidebarWidth(profile); got != 360 {
+	if got := readSidebarWidth(profile); got != 999 {
+		t.Fatal(got)
+	}
+	if err := writeSidebarWidth(profile, 30); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSidebarWidth(profile); got != minSidebarWidth {
 		t.Fatal(got)
 	}
 }

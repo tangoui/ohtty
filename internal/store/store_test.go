@@ -70,3 +70,22 @@ func TestSaveFailureKeepsOldState(t *testing.T) {
 		t.Fatalf("restored %+v, %v", got, err)
 	}
 }
+
+func TestLegacySettingsDefaultToShellTabs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	old := []byte(`{"schemaVersion":1,"settings":{"agentChoices":{"local":{"agentId":"pi","surface":"terminal"}}},"sessions":[]}`)
+	if err := os.WriteFile(path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := db.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Settings.NewTabBehavior() != model.NewTabShell || state.Settings.AgentChoices["local"].AgentID != "pi" {
+		t.Fatalf("legacy settings: %+v", state.Settings)
+	}
+}

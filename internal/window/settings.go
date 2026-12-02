@@ -27,7 +27,6 @@ func (w *Window) setSidebarWidth(pixels float32) {
 	if w.manager == nil {
 		return
 	}
-	w.manager.sidebarWidth = w.sidebarWidth
 	w.persistSidebar()
 }
 
@@ -36,11 +35,14 @@ func (w *Window) persistSidebar() {
 		return
 	}
 	settings := w.manager.sidebar
-	settings.SidebarWidth, settings.SidebarCollapsed, settings.CollapsedGroups = int(w.sidebarPixels()), w.sidebarCollapsed, maps.Clone(w.collapsedGroups)
+	settings.SidebarCollapsed, settings.CollapsedGroups = w.sidebarCollapsed, maps.Clone(w.collapsedGroups)
+	if w.slot == 0 {
+		settings.SidebarWidth = int(w.sidebarPixels())
+	}
 	if settings.Workspaces == nil {
 		settings.Workspaces = make(map[int]workspaceSettings)
 	}
-	settings.Workspaces[w.slot] = workspaceSettings{Active: w.view.session, Expanded: maps.Clone(w.expanded), Inspection: maps.Clone(w.inspection.prefs)}
+	settings.Workspaces[w.slot] = workspaceSettings{Active: w.view.session, Expanded: maps.Clone(w.expanded), Inspection: maps.Clone(w.inspection.prefs), SidebarWidth: int(w.sidebarPixels())}
 	w.manager.sidebar = settings
 	w.manager.scheduleSidebarWrite()
 }
@@ -91,11 +93,11 @@ func (w *Window) toggleGroup(group string) {
 
 const (
 	initialSidebarWidth = 250
-	minSidebarWidth     = 210
-	maxSidebarWidth     = 360
+	minSidebarWidth     = 180
 )
 
 type windowSettings struct {
+	PageSplits          map[string]float32        `json:"pageSplits,omitempty"`
 	SidebarPresentation sidebarPreferences        `json:"sidebarPresentation,omitzero"`
 	SidebarWidth        int                       `json:"sidebarWidth"`
 	SidebarCollapsed    bool                      `json:"sidebarCollapsed,omitempty"`
@@ -107,9 +109,10 @@ type windowSettings struct {
 }
 
 type workspaceSettings struct {
-	Active     string                          `json:"active,omitempty"`
-	Expanded   map[string]bool                 `json:"expanded,omitempty"`
-	Inspection map[string]inspectionPreference `json:"inspection,omitempty"`
+	SidebarWidth int                             `json:"sidebarWidth,omitempty"`
+	Active       string                          `json:"active,omitempty"`
+	Expanded     map[string]bool                 `json:"expanded,omitempty"`
+	Inspection   map[string]inspectionPreference `json:"inspection,omitempty"`
 }
 
 func readSidebarWidth(profile ipc.Profile) float32 {
@@ -160,5 +163,30 @@ func writeWindowSettings(profile ipc.Profile, settings windowSettings) error {
 }
 
 func clampSidebar(width int) int {
-	return max(minSidebarWidth, min(maxSidebarWidth, width))
+	return max(minSidebarWidth, width)
+}
+
+func (w *Window) pageSplit(key string) float32 {
+	if w.manager == nil {
+		return w.pageSplits[key]
+	}
+	return w.manager.sidebar.PageSplits[key]
+}
+
+func (w *Window) setPageSplit(key string, value float32) {
+	if value == w.pageSplit(key) {
+		return
+	}
+	if w.manager == nil {
+		if w.pageSplits == nil {
+			w.pageSplits = make(map[string]float32)
+		}
+		w.pageSplits[key] = value
+		return
+	}
+	if w.manager.sidebar.PageSplits == nil {
+		w.manager.sidebar.PageSplits = make(map[string]float32)
+	}
+	w.manager.sidebar.PageSplits[key] = value
+	w.manager.scheduleSidebarWrite()
 }

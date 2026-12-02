@@ -33,7 +33,7 @@ go install github.com/tangoui/tango/cmd/tan@v0.4.1-0.20261201004012-570bf98593db
 tan build
 ```
 
-应用包输出在 `build/` 下。运行测试：`go test ./...`。
+应用包输出在 `build/` 下。运行测试使用 `go test ./...`。在 macOS 上，使用临时 `HOME` 并设置 `TANGO_E2E=1`，即可运行 `./e2e` 中的桌面端到端测试。
 
 ## 许可证
 

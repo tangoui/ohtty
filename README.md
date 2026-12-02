@@ -35,7 +35,7 @@ go install github.com/tangoui/tango/cmd/tan@v0.4.1-0.20261201004012-570bf98593db
 tan build
 ```
 
-The app bundle is written under `build/`. Run the tests with `go test ./...`.
+The app bundle is written under `build/`. Run the tests with `go test ./...`. On macOS, set `TANGO_E2E=1` to run the desktop end-to-end tests in `./e2e` with a temporary `HOME`.
 
 ### Starting the app after a macOS upgrade
 

@@ -1,0 +1,266 @@
+package app
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/agenthook"
+	"github.com/tangoui/ohtty/internal/daemon"
+	"github.com/tangoui/ohtty/internal/envscrub"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/migrate"
+	"github.com/tangoui/ohtty/internal/window"
+	"github.com/tangoui/tango"
+	"github.com/tangoui/tango/sys/appctl"
+	"github.com/tangoui/tango/sys/menu"
+	"github.com/tangoui/tango/sys/notify"
+	"github.com/tangoui/tango/sys/single"
+)
+
+const (
+	appName   = "ohtty"
+	appID     = "com.ohtty.desktop"
+	helper    = "daemon"
+	helperApp = "ohtty"
+)
+
+type launch struct {
+	profile           ipc.Profile
+	daemon, newWindow bool
+	session           string
+	pane, tab         string
+	notification      bool
+	settings          bool
+	permission        bool
+	appearance        string
+}
+
+func parseLaunch(args []string, executable string) (launch, error) {
+	l := launch{daemon: isHelperExecutable(executable)}
+	if len(args) > 0 && (args[0] == helper || args[0] == "window") {
+		l.daemon = args[0] == helper
+		args = args[1:]
+	}
+	flags := flag.NewFlagSet(appName, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	root := flags.String("data-dir", "", "")
+	flags.StringVar(&l.session, "session", "", "")
+	flags.StringVar(&l.pane, "pane", "", "")
+	flags.StringVar(&l.tab, "tab", "", "")
+	flags.BoolVar(&l.notification, "notification", false, "")
+	flags.BoolVar(&l.settings, "settings", false, "")
+	flags.BoolVar(&l.permission, "notification-permission", false, "")
+	flags.BoolVar(&l.newWindow, "new-window", false, "")
+	flags.StringVar(&l.appearance, "appearance", "", "")
+	flags.Bool("tango-login", false, "")
+	if err := flags.Parse(args); err != nil {
+		return launch{}, err
+	}
+	if flags.NArg() != 0 {
+		return launch{}, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if l.appearance != "" && l.appearance != "light" && l.appearance != "dark" {
+		return launch{}, fmt.Errorf("unknown appearance %q", l.appearance)
+	}
+	profile, err := ipc.NewProfile(*root)
+	l.profile = profile
+	return l, err
+}
+
+func isHelperExecutable(executable string) bool {
+	macos := filepath.Dir(executable)
+	contents := filepath.Dir(macos)
+	bundle := filepath.Dir(contents)
+	if filepath.Base(macos) != "MacOS" || filepath.Base(contents) != "Contents" || filepath.Base(filepath.Dir(bundle)) != "Helpers" {
+		return false
+	}
+	name := filepath.Base(executable)
+	return (name == helper || name == helperApp) && filepath.Base(bundle) == name+".app"
+}
+
+func roleArgs(role string, profile ipc.Profile) []string {
+	args := []string{role}
+	if profile.Scope != "" {
+		args = append(args, "--data-dir", profile.Root)
+	}
+	return args
+}
+
+func windowArgs(profile ipc.Profile, session string) []string {
+	args := roleArgs("window", profile)
+	if session != "" {
+		args = append(args, "--session", session)
+	}
+	return args
+}
+
+func shouldClaimSingleInstance(daemon bool, devRole string) bool {
+	return daemon || !tangoDevBuild || devRole != "worker"
+}
+
+func run() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cfg, err := parseLaunch(os.Args[1:], exe)
+	if err != nil {
+		return err
+	}
+	if cfg.daemon {
+		cfg.profile, err = ipc.MigrateProfile(cfg.profile, migrate.StopLegacyDaemon)
+		if err != nil {
+			return err
+		}
+	}
+	role := "window"
+	if cfg.daemon {
+		role = helper
+	}
+	log.SetPrefix(appName + " " + role + ": ")
+	quit := !cfg.daemon
+	app := tango.New(tango.Options{Name: appName, ID: appID, QuitOnLastClose: &quit, StartAccessory: cfg.daemon})
+	key := appID + "." + role
+	if cfg.profile.Scope != "" {
+		key += "." + cfg.profile.Scope
+	}
+	var openWindow func(launch)
+	if shouldClaimSingleInstance(cfg.daemon, os.Getenv("TANGO_DEV_ROLE")) {
+		primary, err := single.Claim(app, single.Options{
+			Key: key, NoFocus: true,
+			OnSecondInstance: func(args []string, _ string) {
+				incoming, err := parseLaunch(args, exe)
+				if err == nil && cfg.daemon && incoming.permission && incoming.profile == cfg.profile {
+					go func() { _, _ = notify.RequestPermission(app) }()
+				}
+				if err == nil && openWindow != nil && incoming.profile == cfg.profile {
+					openWindow(incoming)
+				}
+			},
+		})
+		if err != nil || !primary {
+			return err
+		}
+	}
+	if cfg.daemon {
+		app.OnReady(func() {
+			if err := runDaemon(app, cfg.profile); err != nil {
+				log.Printf("%v", err)
+				app.Quit()
+				return
+			}
+			if cfg.permission {
+				go func() { _, _ = notify.RequestPermission(app) }()
+			} else {
+				go migrate.NotifyAfterMigration(cfg.profile, func() { _, _ = notify.RequestPermission(app) })
+			}
+		})
+	} else {
+		manager := window.NewManager(app, cfg.profile, func() error { return appctl.LaunchHelper(helperApp, roleArgs(helper, cfg.profile)...) })
+		manager.OnRequestPermission(func() {
+			_ = appctl.LaunchHelper(helperApp, append(roleArgs(helper, cfg.profile), "--notification-permission")...)
+		})
+		openWindow = func(l launch) {
+			manager.OpenTarget(l.session, l.tab, l.pane, l.newWindow, l.appearance, l.settings, l.notification)
+		}
+		app.OnReady(func() {
+			m := menu.New()
+			section := m.Submenu(appName)
+			item := section.Add("退出 "+appName, app.Quit)
+			item.Accelerator = "CmdOrCtrl+Q"
+			if err := menu.SetAppMenu(app, m); err != nil {
+				log.Printf("window menu: %v", err)
+			}
+			openWindow(cfg)
+		})
+	}
+	return app.Run()
+}
+
+func Main() {
+	host := notificationHookHost(os.Args)
+	if err := envscrub.ScrubProcess(); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "exec-clean":
+			if len(os.Args) < 3 {
+				os.Exit(2)
+			}
+			os.Exit(invokeOriginal(os.Args[2:]))
+		case "hooks":
+			if err := migrate.Hooks(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "wait-daemon":
+			if err := waitDaemon(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "install-compat":
+			if err := migrate.InstallCompat(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "chat-host":
+			if err := daemon.RunChatHost(os.Args[2:], os.Stdin); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "ai-tool-uninstall":
+			if err := agent.RunToolUninstall(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "export-terminal-history":
+			exe, _ := os.Executable()
+			cfg, err := parseLaunch(os.Args[2:], exe)
+			if err == nil {
+				var count int
+				count, err = daemon.ExportLegacyHistory(context.Background(), cfg.profile)
+				fmt.Printf("已导出 %d 个分屏的终端历史\n", count)
+			}
+			if err != nil {
+				log.Print(err)
+				os.Exit(1)
+			}
+			return
+		case "pty-host":
+			if err := daemon.RunPTYHost(os.Args[2:], os.Stdin); err != nil {
+				os.Exit(1)
+			}
+			return
+		case "notify":
+			agenthook.Run(os.Args[2:], os.Stdin, os.LookupEnv, host)
+			return
+		case "notify-chain":
+			os.Exit(notifyChain(os.Args[2:], host))
+		}
+	}
+	if err := run(); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+
+func waitDaemon(args []string) error {
+	cfg, err := parseLaunch(args, "")
+	if err != nil {
+		return err
+	}
+	return migrate.WaitDaemon(cfg.profile)
+}

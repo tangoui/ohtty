@@ -38,3 +38,9 @@ func TestSplitClosePreservesOrder(t *testing.T) {
 		t.Fatalf("last pane: %v %v", empty, err)
 	}
 }
+
+func TestSplitRatioExtendsBeyondLegacyPercentLimits(t *testing.T) {
+	if !validRatio(.06) || !validRatio(.94) || validRatio(0) || validRatio(1) {
+		t.Fatal("expected any ratio strictly between 0 and 1")
+	}
+}

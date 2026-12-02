@@ -130,7 +130,16 @@ const (
 	AgentHooksPerLaunch AgentHookMode = "per-launch"
 )
 
+type NewTabAction string
+
+const (
+	NewTabShell  NewTabAction = "shell"
+	NewTabPicker NewTabAction = "picker"
+	NewTabRepeat NewTabAction = "repeat"
+)
+
 type Settings struct {
+	NewTabAction     NewTabAction                       `json:"newTabAction,omitempty"`
 	ChatComposers    map[string]agent.ComposerSelection `json:"chatComposers,omitempty"`
 	AgentHookMode    AgentHookMode                      `json:"agentHookMode,omitempty"`
 	CodexHookConsent string                             `json:"codexHookConsent,omitempty"`
@@ -144,6 +153,15 @@ type Settings struct {
 	Notifications    NotificationSettings               `json:"notifications,omitzero"`
 	Recents          []string                           `json:"recentDirectories,omitempty"`
 	DefaultDir       string                             `json:"defaultDirectory,omitempty"`
+}
+
+func (s Settings) NewTabBehavior() NewTabAction {
+	switch s.NewTabAction {
+	case NewTabPicker, NewTabRepeat:
+		return s.NewTabAction
+	default:
+		return NewTabShell
+	}
 }
 
 func (s Settings) HookMode() AgentHookMode {
@@ -346,7 +364,7 @@ func addID(ids map[string]bool, id string) bool {
 	return true
 }
 
-func validRatio(ratio float64) bool   { return ratio >= .1 && ratio <= .9 }
+func validRatio(ratio float64) bool   { return ratio > 0 && ratio < 1 }
 func validDirection(d Direction) bool { return d == Across || d == Down }
 
 func (n *Node) validate(ids, leaves map[string]bool, depth int) bool {

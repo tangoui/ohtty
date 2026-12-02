@@ -1,6 +1,9 @@
 package window
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -19,7 +22,7 @@ func (w *Window) agentContentHeader(c *ui.Context, id agent.ID, directory, model
 	surface string, blocked bool, hint string, toggle, actions func()) {
 	location := homePath(w.home, directory)
 	meta := compactDirectoryLabel(location) + " · " + modelName + " · 当前 CLI 登录"
-	header := ui.Row(c, func() {
+	workspaceContentHeader(c, "Agent 对话顶栏", func() {
 		agentBadge(c, id, workspaceAgentIconSize)
 		name()
 		ui.Tooltip(c, location, func() {
@@ -50,11 +53,61 @@ func (w *Window) agentContentHeader(c *ui.Context, id agent.ID, directory, model
 				toggle()
 			}
 		})
-	}, layout.H(36), layout.Shrink(0), layout.Middle(), layout.Gap(8),
+	})
+}
+
+func workspaceContentHeader(c *ui.Context, label string, body func()) {
+	header := ui.Row(c, body, layout.H(36), layout.Shrink(0), layout.Middle(), layout.Gap(8),
 		layout.Padding(geom.Insets{Left: 14, Right: 10}))
-	header.Semantics(a11y.RoleGroup, "Agent 对话顶栏").PaintOver(func(list *paint.List, bounds geom.Rect) {
+	header.Semantics(a11y.RoleGroup, label).PaintOver(func(list *paint.List, bounds geom.Rect) {
 		list.Fill(geom.R(bounds.X, bounds.Bottom()-1, bounds.W, 1), geom.Radii{}, c.Theme.BorderSecondary)
 	})
+}
+
+func (w *Window) toolOperationHeader(c *ui.Context, tab *model.Tab) bool {
+	for _, pane := range tab.Panes {
+		if pane.Command.Kind != model.ToolOperation {
+			continue
+		}
+		job := w.agentTools.operations[pane.ID]
+		title := pane.Command.Text
+		status := ""
+		switch pane.Status {
+		case model.Running:
+			title = "正在" + title
+		case model.Exited:
+			action, _, _ := strings.Cut(title, " ")
+			if pane.ExitCode == 0 {
+				status = action + "完成"
+			} else {
+				status = fmt.Sprintf("%s失败（退出码 %d）", action, pane.ExitCode)
+			}
+		case model.Interrupted:
+			status = "操作已中断"
+		}
+		workspaceContentHeader(c, "AI 工具操作顶栏", func() {
+			agentBadge(c, pane.Command.AgentName, workspaceAgentIconSize)
+			ui.Text(c, title).Size(13).Weight(text.Weight(560)).NoWrap().Ellipsis().Layout(layout.MinW(0))
+			if status != "" {
+				ui.Text(c, status).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
+			}
+			ui.Div(c, layout.Grow(1))
+			if ui.Button(c, "查看 AI 工具").Small().Icon(lucide.Settings2).Clicked() {
+				w.openSettingsSection("AI 工具")
+				w.agentTools.returnPicker = job.picker
+				w.refreshAgentTools(false)
+			}
+			if ui.Button(c, "返回新建选择").Small().Icon(lucide.ArrowLeft).Clicked() {
+				if job.picker != nil {
+					w.returnToAgentPicker(job.picker)
+				} else {
+					w.openAgentPicker(w.tabPickerScope())
+				}
+			}
+		})
+		return true
+	}
+	return false
 }
 
 func (w *Window) activeTerminalAgent(tab *model.Tab) (*model.Pane, agent.Descriptor) {

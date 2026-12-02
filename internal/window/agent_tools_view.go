@@ -32,7 +32,11 @@ func (w *Window) agentToolSettings(c *ui.Context) {
 		w.refreshAgentTools(false)
 	}
 	ui.Row(c, func() {
-		ui.Text(c, "AI 工具").Size(16).Weight(text.Semibold).Layout(layout.Grow(1), layout.MinW(0))
+		if view.returnPicker != nil && ui.Button(c, "返回").Small().Text().Icon(lucide.ArrowLeft).
+			A11yLabel("返回新建选择").Clicked() {
+			w.returnToAgentPicker(view.returnPicker)
+		}
+		ui.Text(c, "AI 工具").Size(16).Weight(text.Semibold).NoWrap().Layout(layout.Grow(1), layout.MinW(0))
 		w.agentToolHostMenu(c, view)
 		if ui.Button(c, "重新检测").Small().Disabled(view.pending).Clicked() {
 			w.detectAgentTools("", false, true)
@@ -40,49 +44,32 @@ func (w *Window) agentToolSettings(c *ui.Context) {
 		if ui.Button(c, "检查更新").Small().Disabled(view.pending).Clicked() {
 			w.refreshAgentTools(true)
 		}
-	}, layout.Middle(), layout.Gap(6))
+	}, layout.Middle(), layout.Gap(8))
 
-	installed, updates := 0, 0
-	for _, item := range view.rows {
-		if item.Selected().Path != "" {
-			installed++
-			if item.Update != "" {
-				updates++
-			}
-		}
+	if view.filter == "" {
+		view.filter = "all"
 	}
 	ui.Row(c, func() {
-		placeholder := "搜索 Agent 或命令"
-		if len(view.rows) > 0 {
-			placeholder = fmt.Sprintf("搜索 %d 个工具", len(view.rows))
+		ui.Input(c, &view.query).A11yLabel("筛选 AI 工具").Placeholder("搜索 Agent 或命令").Prefix(lucide.Search).
+			Size(ui.Small).Layout(layout.Grow(1), layout.MinW(70)).Changed()
+		ui.Segmented(c, &view.filter, []ui.Option{
+			{Value: "all", Label: "全部"},
+			{Value: "installed", Label: "已安装"},
+			{Value: "updates", Label: "可更新"},
+			{Value: "missing", Label: "未安装"},
+		}).Size(ui.Small).A11yLabel("工具状态").Changed()
+		status := ""
+		if view.pending || view.refreshing {
+			status = "正在查询…"
+		} else if !view.lastUpdateCheck.IsZero() {
+			status = "上次检查 " + view.lastUpdateCheck.Local().Format("15:04")
 		}
-		ui.Input(c, &view.query).A11yLabel("筛选 AI 工具").Placeholder(placeholder).Prefix(lucide.Search).
-			Size(ui.Small).Layout(layout.Grow(1), layout.MinW(0)).Changed()
-		if view.filter == "" {
-			view.filter = "all"
+		if status != "" {
+			ui.Text(c, status).Size(11).Secondary().NoWrap().Layout(layout.Shrink(0))
 		}
-		for _, option := range []struct{ key, label string }{
-			{"all", "全部"}, {"installed", fmt.Sprintf("已安装 %d", installed)},
-			{"updates", fmt.Sprintf("可更新 %d", updates)}, {"missing", fmt.Sprintf("未安装 %d", len(view.rows)-installed)},
-		} {
-			button := ui.Button(c, option.label).Small()
-			if view.filter == option.key {
-				button.Primary()
-			}
-			if button.Clicked() {
-				view.filter = option.key
-				c.Invalidate()
-			}
-		}
-	}, layout.Gap(6), layout.Middle())
-	if view.pending || view.refreshing {
-		ui.Text(c, "正在查询…").Size(12).Secondary()
-	}
+	}, layout.Gap(8), layout.Middle())
 	if view.status != "" {
 		ui.Text(c, view.status).Size(12).Secondary()
-	}
-	if view.returnPicker && ui.Button(c, "返回新建选择").Small().Clicked() {
-		w.returnToAgentPicker()
 	}
 	running := w.runningAgentTools(view.remoteHost)
 	var ready, missing []agent.Inventory
@@ -145,7 +132,10 @@ func (w *Window) agentToolHostMenu(c *ui.Context, view *agentToolsView) {
 	view.remoteHost, view.remoteSession, view.remoteTab = selected.host, selected.session, selected.tab
 	cached := w.agentPickerInventory[view.inventoryHost()]
 	view.rows, view.refreshing = cached.Agents, cached.Refreshing
-	view.requestedAt = time.Time{}
+	view.requestedAt, view.lastUpdateCheck = time.Time{}, time.Time{}
+	if cached.UpdatesChecked && !cached.Refreshing && cached.Problem == "" {
+		view.lastUpdateCheck = cached.At
+	}
 	w.refreshAgentTools(false)
 }
 
@@ -200,9 +190,9 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 		if view.remoteHost == "" {
 			path = homePath(w.home, path)
 		}
-		description, fullDescription = compactDirectoryLabel(path), selected.Path
+		description, fullDescription = path, selected.Path
 		if source != "" {
-			description = source + " · " + path
+			description = source + " · " + description
 		}
 		if item.Status == "different" {
 			description = "检测到两个路径 · " + description
@@ -235,80 +225,98 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 		agentBadge(c, tool.ID, 24)
 		ui.Column(c, func() {
 			ui.Text(c, tool.Name).Weight(text.Medium).NoWrap().Ellipsis()
-			tip := fullDescription
-			if tip == "" {
-				tip = description
-			}
-			ui.Tooltip(c, tip, func() {
+			if fullDescription == "" {
 				ui.Text(c, description).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
-			})
+			} else {
+				agentToolPath(c, description, fullDescription)
+			}
 			if installed && operation.pane == "" && queued == "" {
 				ui.Text(c, agentSessionSupportLabel(tool.ID, view.remoteHost != "")).Size(11).Secondary().NoWrap().Ellipsis()
 			}
-		}, layout.Grow(1), layout.MinW(0), layout.Gap(2))
+		}, layout.Grow(1), layout.MinW(0), layout.Gap(3))
 		ui.Column(c, func() {
-			ui.Text(c, version).Size(12).Secondary().NoWrap()
+			ui.Text(c, version).Size(12).Secondary().NoWrap().Ellipsis()
 			if item.Update != "" {
-				ui.Text(c, "→ "+item.Update).Size(11).Color(c.Theme.Primary.Base).NoWrap()
+				ui.Text(c, "→ "+item.Update).Size(11).Color(c.Theme.Primary.Base).NoWrap().Ellipsis()
 			}
-		}, layout.W(88))
-		if queued != "" && operation.pane == "" {
-			ui.Text(c, "排队中").Size(12).Secondary().Layout(layout.W(94))
-			ui.Row(c, func() {
-				if ui.Button(c, "取消排队").Small().Clicked() {
-					view.queued = slices.DeleteFunc(view.queued, func(item queuedAgentTool) bool { return item.plan.ID == queued })
-					c.Invalidate()
-				}
-			}, layout.W(132), layout.End(), layout.Middle())
-			return
-		}
-		if operation.pane != "" {
-			bar := ui.Row(c, func() {
-				ui.Progress(c, 0).Indeterminate().HideInfo().StrokeWidth(4).Width(85)
-			}, layout.W(94), layout.H(28), layout.Middle()).
-				Semantics(a11y.RoleButton, "查看终端 · "+tool.Name)
-			if bar.Focusable(input.CursorPointer).Clicked {
-				w.showAgentToolOperation(operation)
-			}
-			ui.Row(c, func() {
-				if ui.Button(c, "停止").Small().Clicked() {
-					w.interruptAgentTool(operation)
-				}
-			}, layout.W(132), layout.End(), layout.Middle())
-			return
-		}
-		ui.Row(c, func() {
-			ui.Tag(c, "终端").Color("outline").Size(ui.Small)
-			if view.remoteHost == "" && w.chatPickerCapable(tool.ID) {
-				ui.Tag(c, "聊天").Color("outline").Size(ui.Small)
-			}
-		}, layout.W(94), layout.Gap(4))
+		}, layout.W(80), layout.MinH(32), layout.Shrink(0), layout.Gap(2))
 		ui.Row(c, func() {
 			switch {
-			case teams:
-				if ui.Button(c, "管理 Claude").Small().Clicked() {
-					view.query, view.filter = "Claude", "all"
+			case operation.pane != "":
+				bar := ui.Row(c, func() {
+					ui.Progress(c, 0).Indeterminate().HideInfo().StrokeWidth(4).Width(70)
+				}, layout.H(28), layout.Middle()).Semantics(a11y.RoleButton, "查看终端 · "+tool.Name)
+				if bar.Focusable(input.CursorPointer).Clicked {
+					w.showAgentToolOperation(operation)
 				}
+			case queued != "":
+				ui.Text(c, "排队中").Size(12).Secondary().NoWrap()
+			default:
+				ui.Tag(c, "终端").Color("outline").Size(ui.Small)
+				if view.remoteHost == "" && w.chatPickerCapable(tool.ID) {
+					ui.Tag(c, "聊天").Color("outline").Size(ui.Small)
+				}
+			}
+		}, layout.W(82), layout.Shrink(0), layout.Gap(4), layout.Middle())
+		ui.Row(c, func() {
+			switch {
+			case operation.pane != "":
+				if ui.Button(c, "停止").Small().Layout(layout.Fill()).Clicked() {
+					w.interruptAgentTool(operation)
+				}
+			case queued != "":
+				if ui.Button(c, "取消排队").Small().Layout(layout.Fill()).Clicked() {
+					view.queued = slices.DeleteFunc(view.queued, func(item queuedAgentTool) bool {
+						if item.plan.ID != queued {
+							return false
+						}
+						if item.picker != nil && view.returnPicker == item.picker {
+							view.returnPicker = nil
+						}
+						return true
+					})
+					c.Invalidate()
+				}
+			case teams:
 			case !installed:
-				if ui.Button(c, "安装").A11yLabel("安装 " + tool.Name).Small().Disabled(view.pending).Clicked() {
+				if ui.Button(c, "安装").A11yLabel("安装 " + tool.Name).Small().Layout(layout.Fill()).Disabled(view.pending).Clicked() {
 					w.previewAgentTool(item, "install")
 				}
 			case item.Update != "":
-				if ui.Button(c, "更新").A11yLabel("更新 " + tool.Name).Small().Primary().Disabled(view.pending).Clicked() {
+				if ui.Button(c, "更新").A11yLabel("更新 " + tool.Name).Small().Layout(layout.Fill()).Primary().Disabled(view.pending).Clicked() {
 					w.previewAgentTool(item, "update")
 				}
 			case item.Status == "different":
-				if ui.Button(c, "查看路径").Small().Clicked() {
+				if ui.Button(c, "查看路径").Small().Layout(layout.Fill()).Clicked() {
 					view.finding, view.diagnose = item, true
 				}
 			default:
-				if ui.Button(c, "文档").A11yLabel(tool.Name + " 文档").Small().Clicked() {
+				if ui.Button(c, "文档").A11yLabel(tool.Name + " 文档").Small().Layout(layout.Fill()).Clicked() {
 					w.openAgentToolDocs(tool)
 				}
 			}
-			w.agentToolRowMenu(c, item, installed, teams)
-		}, layout.W(132), layout.End(), layout.Middle(), layout.Gap(4))
-	}, layout.H(52), layout.Middle(), layout.Gap(8), layout.PadVH(0, 12))
+		}, layout.W(70), layout.Shrink(0), layout.Middle())
+		ui.Row(c, func() {
+			if operation.pane == "" && queued == "" {
+				w.agentToolRowMenu(c, item, installed, teams)
+			}
+		}, layout.W(26), layout.Shrink(0), layout.Middle())
+	}, layout.MinH(60), layout.Middle(), layout.Gap(10), layout.PadVH(10, 12))
+}
+
+func agentToolPath(c *ui.Context, description, path string) {
+	ui.Tooltip(c, path, func() {
+		ui.Row(c, func() {
+			head, tail := description, ""
+			if split := strings.LastIndexAny(description, "/\\"); split > 0 {
+				head, tail = description[:split], description[split:]
+			}
+			ui.Text(c, head).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
+			if tail != "" {
+				ui.Text(c, tail).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Shrink(0), layout.MaxW(100))
+			}
+		}, layout.MinW(0), layout.Stretch()).Clip().Semantics(a11y.RoleText, description)
+	}).Style(layout.MinW(0), layout.Stretch())
 }
 
 func (w *Window) agentToolRowMenu(c *ui.Context, item agent.Inventory, installed, teams bool) {
@@ -316,6 +324,9 @@ func (w *Window) agentToolRowMenu(c *ui.Context, item agent.Inventory, installed
 	items := []ui.MenuItem{
 		{Key: "path", Label: "PATH 诊断", Icon: lucide.Terminal},
 		{Key: "docs", Label: "打开文档", Icon: lucide.ExternalLink},
+	}
+	if teams {
+		items = append(items, ui.MenuItem{Key: "manage", Label: "管理 Claude"})
 	}
 	if installed {
 		items = append(items, ui.MenuItem{Key: "default", Label: "设为默认", Icon: lucide.Check})
@@ -328,6 +339,8 @@ func (w *Window) agentToolRowMenu(c *ui.Context, item agent.Inventory, installed
 	switch ui.Dropdown(c, items).Trigger(ui.TriggerClick).Disabled(view.pending).Body(func() {
 		ui.IconButton(c, lucide.Ellipsis, item.Tool.Name+" 操作").Size(26, 15)
 	}).Clicked() {
+	case "manage":
+		view.query, view.filter = "Claude", "all"
 	case "path":
 		view.finding, view.diagnose = item, true
 	case "docs":

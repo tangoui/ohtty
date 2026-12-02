@@ -57,7 +57,7 @@ func (w *Window) tabPickerScope() pickerScope {
 		if t := w.currentTab(s); t != nil && t.HostID != "" {
 			scope.Host, scope.Tab = t.HostID, t.ID
 			scope.Directory = t.Directory
-			if pane := s.Pane(w.view.pane); pane != nil {
+			if pane := s.Pane(w.view.pane); pane != nil && pane.CurrentDirRemote {
 				scope.Directory = pane.CurrentDir
 			}
 		}
@@ -140,7 +140,7 @@ func (w *Window) updateAgentInventory(update ipc.AgentInventoryUpdate) {
 		if update.Problem != "" {
 			view.status = update.Problem
 		} else if update.UpdatesChecked && !update.Refreshing {
-			view.status = "已检查支持的官方版本渠道"
+			view.lastUpdateCheck = update.At
 		}
 	}
 }
@@ -209,8 +209,84 @@ func pickerMatches(items []agent.Inventory, query string) []agent.Inventory {
 	}
 	return matches
 }
-func (w *Window) repeatAgentChoice() {
+func newTabActionHelp(action model.NewTabAction) string {
+	switch action {
+	case model.NewTabPicker:
+		return "打开 Shell 和 Agent 选择器"
+	case model.NewTabRepeat:
+		return "在当前主机沿用上次选择"
+	default:
+		return "在当前目录和主机打开默认 Shell"
+	}
+}
+
+func (w *Window) newTabTooltip() string {
+	switch w.state.Settings.NewTabBehavior() {
+	case model.NewTabPicker:
+		return "打开新建选择器（⌘T）"
+	case model.NewTabRepeat:
+		id := w.lastAgentChoice(w.tabPickerScope().Host).AgentID
+		name := "Shell"
+		if tool, ok := agent.Lookup(id); ok {
+			name = tool.Name
+		} else if id != "shell" {
+			name = string(id)
+		}
+		return "新建标签（⌘T）· 上次：" + name
+	default:
+		return "新建终端（⌘T）"
+	}
+}
+
+func (w *Window) openNewTab() {
+	if w.client == nil || w.busy {
+		return
+	}
 	scope := w.tabPickerScope()
+	switch w.state.Settings.NewTabBehavior() {
+	case model.NewTabPicker:
+		if w.agentToolsSupported() {
+			w.openAgentPicker(scope)
+			return
+		}
+	case model.NewTabRepeat:
+		w.repeatAgentChoice(scope)
+		return
+	}
+	w.openDefaultShellTab(scope)
+}
+
+func (w *Window) openDefaultShellTab(scope pickerScope) {
+	if scope.Host != "local" {
+		w.openSSHShellTab(scope)
+		return
+	}
+	shell := model.Command{Kind: model.Shell}
+	if scope.Session == "" {
+		w.createSession(scope.Directory, shell)
+		return
+	}
+	directory := ""
+	if tab := w.currentTab(w.state.Session(scope.Session)); tab != nil && !tab.IsTerminal() {
+		directory = tab.Directory
+		if tab.Kind == model.ChatTab {
+			directory = w.state.Conversations[tab.ConversationID].CWD
+		}
+		if !filepath.IsAbs(directory) {
+			directory = ""
+		}
+	}
+	w.createTabAt(shell, directory)
+}
+
+func (w *Window) openSSHShellTab(scope pickerScope) {
+	w.call(ipc.Control{Op: "createSSHTab", SessionID: scope.Session, Name: scope.Host, Dir: scope.Directory}, func(result ipc.Result) {
+		w.activateTabLocally(result.TabID)
+		w.setPane(result.PaneID)
+	})
+}
+
+func (w *Window) repeatAgentChoice(scope pickerScope) {
 	if !w.agentToolsSupported() || scope.Host != "local" && !w.remoteToolsAvailable() {
 		w.createTab(model.Command{Kind: model.Shell})
 		return
@@ -226,7 +302,7 @@ func (w *Window) launchAgentChoice(scope pickerScope, choice model.AgentLaunchCh
 	if scope.Host != "local" {
 		w.agentPicker.open = false
 		if choice.AgentID == "shell" {
-			w.call(ipc.Control{Op: "createSSHTab", SessionID: scope.Session, Name: scope.Host, Dir: scope.Directory}, func(result ipc.Result) { w.activateTabLocally(result.TabID); w.setPane(result.PaneID) })
+			w.openSSHShellTab(scope)
 		} else {
 			w.call(ipc.Control{Op: "remoteAgentTerminal", SessionID: scope.Session, TabID: scope.Tab, AgentName: choice.AgentID},
 				func(result ipc.Result) { w.activateTabLocally(result.TabID); w.setPane(result.PaneID) })

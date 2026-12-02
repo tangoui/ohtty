@@ -2,6 +2,8 @@ package window
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,5 +87,76 @@ func TestSidebarSwitchKeepsFirstVisibleSession(t *testing.T) {
 	d.Settle()
 	if w.sidebarTop.id != top.id || w.view.session != "会话 10" {
 		t.Fatalf("mode switch moved viewport from %+v to %+v or changed the selection to %q", top, w.sidebarTop, w.view.session)
+	}
+}
+
+func TestMixedSplitSidebarPanesAlign(t *testing.T) {
+	for _, agentIndex := range []int{0, 1} {
+		t.Run(fmt.Sprintf("agent-at-%d", agentIndex), func(t *testing.T) {
+			panes := []model.Pane{
+				{ID: "a", Name: "Shell A", Command: model.Command{Kind: model.Shell}},
+				{ID: "b", Name: "Shell B", Command: model.Command{Kind: model.Shell}},
+				{ID: "c", Name: "Shell C", Command: model.Command{Kind: model.Shell}},
+				{ID: "d", Name: "Shell D", Command: model.Command{Kind: model.Shell}},
+			}
+			panes[agentIndex].Name = "Claude Code"
+			panes[agentIndex].Command.Kind = model.Claude
+			root := &model.Node{ID: "split", Direction: model.Across, Ratio: .5,
+				First: &model.Node{ID: "left", Direction: model.Down, Ratio: .5,
+					First: &model.Node{PaneID: "a"}, Second: &model.Node{PaneID: "b"}},
+				Second: &model.Node{ID: "right", Direction: model.Down, Ratio: .5,
+					First: &model.Node{PaneID: "c"}, Second: &model.Node{PaneID: "d"}},
+			}
+			session := model.Session{ID: "work", Name: "多分屏示例", ActiveTab: "term", Tabs: []model.Tab{
+				{ID: "term", Name: "分屏终端", Kind: model.TerminalTab, Panes: panes, Root: root},
+			}}
+			w := &Window{
+				state:    model.State{Sessions: []model.Session{session}},
+				view:     selection{session: session.ID, tab: "term", pane: panes[0].ID},
+				expanded: map[string]bool{session.ID: true},
+			}
+
+			for _, dark := range []bool{false, true} {
+				d := ui.NewDriver(w.sidebar, ui.DriverOptions{Width: 300, Height: 330, Accessibility: true,
+					Theme: configuredWorkspaceTheme(dark, terminalAppearance{})})
+				d.Settle()
+				tab, ok := d.A11yFind(a11y.RoleButton, "标签页 分屏终端")
+				if !ok {
+					t.Fatal("missing split tab")
+				}
+				var previous *a11y.Node
+				var left float32
+				for i, pane := range panes {
+					prefix := "分屏 "
+					if i == agentIndex {
+						prefix = "标签页 "
+					}
+					row, ok := d.A11yFind(a11y.RoleButton, prefix+pane.Name)
+					if !ok {
+						t.Fatalf("missing pane %q", pane.Name)
+					}
+					label, ok := d.FindText(pane.Name)
+					if !ok || row.Bounds.X <= tab.Bounds.X {
+						t.Fatalf("pane %q outside its branch: row %+v, label %+v", pane.Name, row.Bounds, label)
+					}
+					if previous != nil && (row.Parent != previous.Parent || row.Bounds.X != previous.Bounds.X ||
+						row.Bounds.W != previous.Bounds.W || row.Bounds.Y != previous.Bounds.Y+previous.Bounds.H || label.X != left) {
+						t.Fatalf("pane %q at %+v (label x=%v) does not align with %q at %+v (label x=%v)",
+							pane.Name, row.Bounds, label.X, previous.Name, previous.Bounds, left)
+					}
+					previous, left = row, label.X
+				}
+				if evidence := os.Getenv("OHTTY_T45_EVIDENCE"); evidence != "" {
+					appearance := "light"
+					if dark {
+						appearance = "dark"
+					}
+					filename := fmt.Sprintf("%s-mixed-split-agent-at-%d.png", appearance, agentIndex)
+					if err := d.SavePNG(filepath.Join(evidence, filename)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		})
 	}
 }
