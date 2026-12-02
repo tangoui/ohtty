@@ -78,8 +78,9 @@ func (d *Daemon) sshControl(r ipc.Control) ipc.Result {
 	case "sshStatus", "sshAnswer", "sshRetry":
 		d.mu.Lock()
 		term := d.terminals[r.PaneID]
+		pane := d.state.Session(r.SessionID).Pane(r.PaneID)
 		d.mu.Unlock()
-		if term == nil || !term.ssh || term.sessionID != r.SessionID || term.host == nil {
+		if term == nil || !term.ssh || pane == nil || term.host == nil {
 			return fail(errors.New("SSH 分屏未连接"))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

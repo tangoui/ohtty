@@ -30,9 +30,6 @@ func canonicalChatDirectory(dir string) string {
 }
 
 func terminalChatCandidates(root string, provider agent.ID, cwd string) []terminalChatCandidate {
-	if provider != "claude" && provider != "codex" {
-		return nil
-	}
 	want := canonicalChatDirectory(cwd)
 	var candidates []terminalChatCandidate
 	read := func(path string) {
@@ -40,7 +37,8 @@ func terminalChatCandidates(root string, provider agent.ID, cwd string) []termin
 			candidates = append(candidates, candidate)
 		}
 	}
-	if provider == "claude" {
+	switch provider {
+	case "claude":
 		dirs := []string{claude.EncodedProject(cwd)}
 		if canonical := claude.EncodedProject(want); canonical != dirs[0] {
 			dirs = append(dirs, canonical)
@@ -54,13 +52,19 @@ func terminalChatCandidates(root string, provider agent.ID, cwd string) []termin
 				}
 			}
 		}
-	} else {
+	case "codex":
 		_ = filepath.WalkDir(filepath.Join(root, "sessions"), func(path string, entry fs.DirEntry, err error) error {
 			if err == nil && entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "rollout-") && strings.HasSuffix(entry.Name(), ".jsonl") {
 				read(path)
 			}
 			return nil
 		})
+	case "qwen-code":
+		candidates = qwenTerminalCandidates(root, want)
+	case "kimi":
+		candidates = kimiTerminalCandidates(root, want)
+	case "copilot":
+		candidates = copilotTerminalCandidates(root, want)
 	}
 	slices.SortStableFunc(candidates, func(a, b terminalChatCandidate) int { return b.Updated.Compare(a.Updated) })
 	return candidates

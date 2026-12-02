@@ -20,7 +20,12 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		return ipc.ErrProtocol
 	}
 	next := d.state.Clone()
-	pane := next.Session(sessionID).Pane(paneID)
+	session := sessionOwningPane(&next, sessionID, paneID)
+	if session == nil {
+		return ipc.ErrProtocol
+	}
+	sessionID = session.ID
+	pane := session.Pane(paneID)
 	if pane == nil || pane.Status != model.Running {
 		return ipc.ErrProtocol
 	}

@@ -31,12 +31,14 @@ type Process interface {
 }
 
 type Daemon struct {
+	permissions       PermissionHandlers
 	inventory         *inventoryCache
 	inventoryHost     func(context.Context, bool, loginPathRecord) (agent.Host, loginPathRecord, error)
 	inventoryProbe    func(context.Context, agent.Host, agent.ID) (agent.Inventory, error)
 	inventoryVersion  func(context.Context, agent.Instance) (string, bool)
 	ftpFiles          map[string]*ftpWorkspace
 	toolPreviews      map[string]toolPreview
+	planLocalTool     func(agent.ToolRequest) (agent.ToolPlan, error)
 	mu                sync.Mutex
 	state             model.State
 	store             *store.Store
@@ -112,7 +114,8 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 	}
 	return &Daemon{
 		inventory: newInventoryCache(db.Directory()), inventoryHost: localInventoryHost, inventoryProbe: agent.Probe, inventoryVersion: agent.ReadVersion,
-		state: state, store: db, start: start, instance: rand.Text(),
+		planLocalTool: buildToolPlan,
+		state:         state, store: db, start: start, instance: rand.Text(),
 		terminals: make(map[string]*terminal), conns: make(map[net.Conn]struct{}), peers: make(map[*ipc.Peer]uint64),
 		chatJournal: store.NewChatJournal(db.Directory()),
 		stopping:    make(chan struct{}), done: make(chan struct{}), changes: make(chan struct{}, 1),
@@ -283,6 +286,8 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		return fail(ipc.ErrProtocol)
 	}
 	switch r.Op {
+	case "macOSPermissions", "requestMacOSNotifications":
+		return d.permissionControl(r.Op)
 	case "remoteAgentInventory", "remoteToolPreview", "remoteAgentTerminal":
 		if caps&ipc.AgentToolsV1 == 0 || caps&ipc.RemoteToolsV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -419,8 +424,9 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		}
 		d.mu.Lock()
 		term := d.terminals[r.PaneID]
+		pane := d.state.Session(r.SessionID).Pane(r.PaneID)
 		d.mu.Unlock()
-		if term == nil || term.sessionID != r.SessionID {
+		if term == nil || pane == nil {
 			return fail(errors.New("terminal is unavailable"))
 		}
 		if term.host != nil {
@@ -616,6 +622,8 @@ func (d *Daemon) mutateForPeer(r ipc.Control, directory string, legacy bool) ipc
 				result.PaneID = leaves[0]
 			}
 		}
+	case "transferTab":
+		result, err = transferTabs(&next, r)
 	case "selectTab", "renameTab", "moveTab":
 		if session == nil || session.Tab(r.TabID) == nil {
 			return fail(errors.New("tab no longer exists"))
@@ -994,6 +1002,11 @@ func (d *Daemon) finished(sessionID, paneID string, term *terminal, code int) {
 	if d.terminals[paneID] != term {
 		return
 	}
+	owner := sessionOwningPane(&d.state, sessionID, paneID)
+	if owner == nil {
+		return
+	}
+	sessionID = owner.ID
 	if d.hosted && code == hostDisconnected {
 		go d.reconnectTerminal(sessionID, paneID, term)
 		return

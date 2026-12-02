@@ -163,7 +163,7 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	if external && ((report.Agent != model.Claude && report.Agent != model.Codex) || report.Reason == "") {
 		return
 	}
-	profile, err := ipc.NewProfile(endpoint)
+	profile, err := ipc.OpenHookProfile(endpoint)
 	if err != nil {
 		return
 	}
@@ -179,10 +179,7 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 		return
 	}
 	if err != nil {
-		latest, resolveErr := ipc.NewProfile(endpoint)
-		if resolveErr == nil {
-			queuePending(latest, request)
-		}
+		queuePending(profile, request)
 		return
 	}
 	defer remote.Close()

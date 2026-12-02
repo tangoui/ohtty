@@ -27,21 +27,25 @@ import (
 const minWindowWidth, minWindowHeight = 900, 510
 
 type Manager struct {
-	app               *tango.App
-	profile           ipc.Profile
-	launch            func() error
-	windows           []*Window
-	active            *Window
-	sidebar           windowSettings
-	requestPermission func()
-	saveSidebarTimer  *time.Timer
-	sidebarWriteID    uint64
-	copiedFile        fileClipboard
+	app                      *tango.App
+	profile                  ipc.Profile
+	launch                   func(context.Context) error
+	windows                  []*Window
+	active                   *Window
+	sidebar                  windowSettings
+	requestPermission        func()
+	launchForRestart         func() error
+	restartingForPermissions bool
+	saveSidebarTimer         *time.Timer
+	sidebarWriteID           uint64
+	copiedFile               fileClipboard
 }
 
 func (m *Manager) OnRequestPermission(fn func()) { m.requestPermission = fn }
 
-func NewManager(app *tango.App, profile ipc.Profile, launch func() error) *Manager {
+func (m *Manager) OnLaunchForRestart(fn func() error) { m.launchForRestart = fn }
+
+func NewManager(app *tango.App, profile ipc.Profile, launch func(context.Context) error) *Manager {
 	settings := readWindowSettings(profile)
 	manager := &Manager{app: app, profile: profile, launch: launch, sidebar: settings}
 	if app != nil {
@@ -140,6 +144,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 		w.paletteSync.client, w.paletteSync.panes = nil, nil
 		w.inputFocused = true
 		w.focusPending = true
+		w.refreshPermissionStatus()
 		w.invalidate()
 	})
 	surface.OnBlurred(func() {
@@ -225,6 +230,7 @@ func workspaceTheme(dark bool, _ *theme.Color) *theme.Theme {
 }
 
 type Window struct {
+	permissions                        permissionsView
 	legacyEntry                        legacyEntrySettings
 	forward                            forwardView
 	sshForm                            sshEditor
@@ -252,7 +258,8 @@ type Window struct {
 	closePaneOpen                      bool
 	renamePaneID, renamePaneName       string
 	renamePaneFocus                    bool
-	connection, pendingProblem         string
+	connection, connectionProblem      string
+	pendingProblem                     string
 	reconnect                          chan struct{}
 	busy                               bool
 	customOpen, customFocus            bool
@@ -334,6 +341,7 @@ type Window struct {
 	customTab                          bool
 	sidebarDrag                        sidebarDragState
 	sidebarTargets                     []sidebarDropTarget
+	sidebarContext                     func()
 	groupRenameID                      string
 	groupName                          string
 	groupNameFocus                     bool
@@ -438,6 +446,9 @@ func (w *Window) reportProblem(message string) {
 func (w *Window) connect() {
 	autoLaunch := true
 	backoff := 100 * time.Millisecond
+	var startup <-chan error
+	stopStartup := func() {}
+	defer func() { stopStartup() }()
 	for w.ctx.Err() == nil {
 		ctx, cancel := context.WithTimeout(w.ctx, 700*time.Millisecond)
 		remote, err := client.Dial(ctx, w.manager.profile)
@@ -448,6 +459,8 @@ func (w *Window) connect() {
 			err = remote.Call(ctx, ipc.Control{Op: "list"}, &result)
 			cancel()
 			if err == nil && result.State != nil {
+				stopStartup()
+				startup = nil
 				backoff = 100 * time.Millisecond
 				autoLaunch = false
 				var inventory ipc.Result
@@ -464,7 +477,7 @@ func (w *Window) connect() {
 						w.agentTools.requestedAt = time.Time{}
 					}
 					w.client = remote
-					w.connection = "运行中"
+					w.connection, w.connectionProblem = "运行中", ""
 					w.update(*result.State)
 					w.sendTerminalSplitResize()
 					if inventory.Inventory != nil {
@@ -473,6 +486,7 @@ func (w *Window) connect() {
 					if w.settingsOpen {
 						w.openSettings()
 					}
+					w.refreshPermissionStatus()
 				})
 				if remote.Welcome.Capabilities&ipc.AttentionV1 != 0 {
 					var synced ipc.Result
@@ -541,27 +555,47 @@ func (w *Window) connect() {
 				})
 			} else {
 				remote.Close()
+				if err != nil && startup == nil {
+					w.post(func() { w.connection, w.connectionProblem = "连接失败", err.Error() })
+				}
 			}
 		} else {
 			if errors.Is(err, ipc.ErrVersion) {
 				autoLaunch = false
-				w.post(func() { w.connection = "版本不兼容" })
+				stopStartup()
+				startup = nil
+				w.post(func() { w.connection, w.connectionProblem = "版本不兼容", "" })
 			} else if autoLaunch && missingDaemon(err) {
 				autoLaunch = false
-				if launchErr := w.manager.launch(); launchErr != nil {
-					w.post(func() { w.connection = "启动失败"; w.reportProblem(launchErr.Error()) })
-				}
-			} else if !missingDaemon(err) && w.ctx.Err() == nil {
-				w.post(func() { w.connection = "连接失败"; w.reportProblem(err.Error()) })
+				ctx, stop := context.WithCancel(w.ctx)
+				stopStartup = stop
+				result := make(chan error, 1)
+				startup = result
+				go func() { result <- w.manager.launch(ctx) }()
+			} else if !missingDaemon(err) && startup == nil {
+				w.post(func() {
+					if w.connection != "启动失败" {
+						w.connection, w.connectionProblem = "连接失败", err.Error()
+					}
+				})
 			}
 		}
 		timer := time.NewTimer(backoff)
 		select {
 		case <-timer.C:
 			backoff = min(2*backoff, 2*time.Second)
+		case err := <-startup:
+			stopStartup()
+			startup = nil
+			if err != nil {
+				w.post(func() { w.connection, w.connectionProblem = "启动失败", err.Error() })
+			}
 		case <-w.reconnect:
+			stopStartup()
+			startup = nil
 			autoLaunch = true
 			backoff = 100 * time.Millisecond
+			w.post(func() { w.connection, w.connectionProblem = "连接中", "" })
 		case <-w.ctx.Done():
 		}
 		timer.Stop()

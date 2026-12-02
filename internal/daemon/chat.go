@@ -90,7 +90,7 @@ func protectHiddenChat(session *model.Session, request ipc.Control) error {
 		return tab.Kind == model.ChatTab || slices.ContainsFunc(tab.Panes, isChatPane)
 	}) ||
 		chatTab(request.TabID) || (request.Op == "moveTab" && chatTab(request.NodeID)) ||
-		((request.Op == "moveTab" || request.Op == "closeTabs") && slices.ContainsFunc(request.IDs, chatTab)) ||
+		((request.Op == "moveTab" || request.Op == "transferTab" || request.Op == "closeTabs") && slices.ContainsFunc(request.IDs, chatTab)) ||
 		((request.Op == "closeTabs" || request.Op == "closePane") && chatTab(request.NodeID)) {
 		return errors.New("a newer ohtty window is needed to manage this chat")
 	}

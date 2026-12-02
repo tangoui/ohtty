@@ -38,7 +38,7 @@ func SessionSupportFor(id ID) SessionCapabilities {
 // and request a graceful exit while the terminal CLI is still running.
 func TerminalChatTakeover(id ID) bool {
 	switch SessionProvider(id) {
-	case "claude", "codex":
+	case "claude", "codex", "opencode", "qwen-code", "kimi", "copilot":
 		return true
 	default:
 		return false
@@ -127,6 +127,9 @@ func SessionRoot(provider ID) (string, error) {
 		variable, fallback = "QWEN_HOME", ".qwen"
 	case "kimi":
 		variable, fallback = "KIMI_CODE_HOME", ".kimi-code"
+		if os.Getenv(variable) == "" && os.Getenv("KIMI_SHARE_DIR") != "" {
+			variable = "KIMI_SHARE_DIR"
+		}
 	case "copilot":
 		variable, fallback = "COPILOT_HOME", ".copilot"
 	default:

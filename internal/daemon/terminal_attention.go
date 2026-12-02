@@ -23,17 +23,22 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 	if d.terminals[t.paneID] != t {
 		return
 	}
+	owner := sessionOwningPane(&d.state, t.sessionID, t.paneID)
+	if owner == nil {
+		return
+	}
+	sessionID := owner.ID
 	now := time.Now()
 	for _, e := range events {
 		if e.Kind == vt.EventCommandEnd && e.HasExitCode {
-			d.gitChangedLocked(t.sessionID)
+			d.gitChangedLocked(sessionID)
 		}
 		if e.Kind == vt.EventNotification {
 			current := d.state.Attention.Latest[t.paneID]
 			summary := model.SafeSummary(strings.TrimSpace(strings.TrimSpace(e.Title) + " " + e.Body))
 			if summary != "" && (current.Reason != model.Approval && current.Reason != model.Answer) &&
 				!(current.Summary == summary && now.Sub(current.At) < 2*time.Second) {
-				_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: t.sessionID, PaneID: t.paneID,
+				_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: sessionID, PaneID: t.paneID,
 					Reason: model.TerminalNotice, Source: "osc", Summary: summary, At: now})
 			}
 		}
@@ -41,7 +46,7 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 			d.updateDirectoryLocked(t, e.Directory)
 		}
 		if result := t.command.observe(e, now, d.state.Settings.Notifications); result.Reason != "" {
-			result.SessionID, result.PaneID = t.sessionID, t.paneID
+			result.SessionID, result.PaneID = sessionID, t.paneID
 			_ = d.publishAttentionLocked(result)
 		}
 		if e.Kind == vt.EventCommandStart {
@@ -56,7 +61,7 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 
 func (d *Daemon) recordShellAgentLocked(t *terminal, line string, at time.Time) {
 	provider := model.CommandKind(agentcatalog.SessionProvider(agentcatalog.ID(commandAgent(line))))
-	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	pane := sessionOwningPane(&d.state, t.sessionID, t.paneID).Pane(t.paneID)
 	if t.ssh || pane == nil || pane.Command.Kind != model.Shell || agentcatalog.SessionSupportFor(agentcatalog.ID(provider)).Resume != agentcatalog.Supported {
 		return
 	}
@@ -72,7 +77,7 @@ func (d *Daemon) recordShellAgentLocked(t *terminal, line string, at time.Time) 
 }
 
 func (d *Daemon) finishShellAgentLocked(t *terminal, at time.Time) {
-	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	pane := sessionOwningPane(&d.state, t.sessionID, t.paneID).Pane(t.paneID)
 	if t.ssh || pane == nil || pane.Command.Kind != model.Shell || pane.AgentStartedAt.IsZero() || !pane.AgentStoppedAt.IsZero() {
 		return
 	}
@@ -87,7 +92,7 @@ func explicitTerminalAgentID(provider model.CommandKind, line string) string {
 }
 
 func (d *Daemon) updateForegroundLocked(t *terminal, program, development string, at time.Time) {
-	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	pane := sessionOwningPane(&d.state, t.sessionID, t.paneID).Pane(t.paneID)
 	if pane == nil || pane.Foreground == program && program == "" {
 		return
 	}
@@ -111,7 +116,11 @@ var localDirectoryHost, _ = os.Hostname()
 
 func (d *Daemon) updateDirectoryLocked(t *terminal, directory vt.Directory) {
 	dir, remote := terminalDirectory(directory)
-	pane := d.state.Session(t.sessionID).Pane(t.paneID)
+	owner := sessionOwningPane(&d.state, t.sessionID, t.paneID)
+	pane := owner.Pane(t.paneID)
+	if pane == nil {
+		return
+	}
 	if t.ssh && strings.HasPrefix(directory.Path, "/") {
 		dir, remote = directory.Path, true
 	} else if remote {
@@ -123,7 +132,7 @@ func (d *Daemon) updateDirectoryLocked(t *terminal, directory vt.Directory) {
 		return
 	}
 	next := d.state.Clone()
-	pane = next.Session(t.sessionID).Pane(t.paneID)
+	pane = next.Session(owner.ID).Pane(t.paneID)
 	pane.CurrentDir, pane.CurrentDirRemote = dir, remote
 	if d.saveState(next) == nil && !remote {
 		t.cwd = dir
@@ -151,6 +160,10 @@ func (d *Daemon) scanApproval(t *terminal) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.terminals[t.paneID] != t {
+		return
+	}
+	owner := sessionOwningPane(&d.state, t.sessionID, t.paneID)
+	if owner == nil {
 		return
 	}
 	agent := t.agentKind
@@ -212,7 +225,7 @@ func (d *Daemon) scanApproval(t *terminal) {
 	}
 	t.lastApproval = key
 	_ = d.publishAttentionLocked(model.AttentionEvent{
-		SessionID: t.sessionID, PaneID: t.paneID, Reason: reason, Source: string(agent),
+		SessionID: owner.ID, PaneID: t.paneID, Reason: reason, Source: string(agent),
 		Summary: reason.Label(), Guessed: true,
 	})
 }

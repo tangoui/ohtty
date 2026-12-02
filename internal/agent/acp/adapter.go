@@ -18,6 +18,8 @@ import (
 // The ACP request shapes follow the AGPL MinCode OSS gateway at 5c6d22b.
 var invocation = map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp", "copilot": "--acp"}
 
+const HandshakeTimeout = 25 * time.Second
+
 func Supports(id agent.ID) bool { return invocation[string(id)] != "" }
 
 type Adapter struct{}
@@ -69,7 +71,7 @@ func (Adapter) Open(ctx context.Context, request agent.StartRequest) (agent.Run,
 		close(item.events)
 		item.eventMu.Unlock()
 	}()
-	handshake, stop := context.WithTimeout(ctx, 25*time.Second)
+	handshake, stop := context.WithTimeout(ctx, HandshakeTimeout)
 	defer stop()
 	var init struct {
 		ProtocolVersion   int

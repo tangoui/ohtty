@@ -31,15 +31,26 @@ type sidebarDropTarget struct {
 
 func (w *Window) groupMenu(group model.Group) []ui.MenuItem {
 	i := slices.IndexFunc(w.state.Groups, func(g model.Group) bool { return g.ID == group.ID })
-	return []ui.MenuItem{
-		{Key: "rename", Label: "重命名分组", Icon: lucide.Pencil},
-		{Key: "create", Label: "在此分组新建会话", Icon: lucide.Plus},
-		{Key: "fold", Label: "折叠 / 展开", Icon: lucide.FoldVertical},
-		{Divider: true},
-		{Key: "up", Label: "上移", Icon: lucide.ArrowUp, Disabled: i <= 0},
-		{Key: "down", Label: "下移", Icon: lucide.ArrowDown, Disabled: i < 0 || i+1 >= len(w.state.Groups)},
-		{Key: "delete", Label: "删除分组", Icon: lucide.Trash2, Danger: true},
+	var items []ui.MenuItem
+	if i >= 0 {
+		items = append(items, ui.MenuItem{Key: "rename", Label: "重命名分组", Icon: lucide.Pencil})
 	}
+	items = append(items,
+		ui.MenuItem{Key: "create", Label: "在此分组新建会话", Icon: lucide.Plus},
+		ui.MenuItem{Divider: true},
+		ui.MenuItem{Key: "collapseAll", Label: "折叠全部", Icon: lucide.ChevronsUp},
+		ui.MenuItem{Key: "expandAll", Label: "展开全部", Icon: lucide.ChevronsDown})
+	if i > 0 {
+		items = append(items, ui.MenuItem{Key: "up", Label: "上移", Icon: lucide.ArrowUp})
+	}
+	if i >= 0 && i+1 < len(w.state.Groups) {
+		items = append(items, ui.MenuItem{Key: "down", Label: "下移", Icon: lucide.ArrowDown})
+	}
+	if i >= 0 {
+		items = append(items, ui.MenuItem{Divider: true},
+			ui.MenuItem{Key: "delete", Label: "删除分组", Icon: lucide.Trash2, Danger: true})
+	}
+	return items
 }
 
 func (w *Window) createInGroup(group model.Group) {
@@ -63,6 +74,25 @@ func (w *Window) groupAction(group model.Group, key string) {
 	case "fold":
 		req.Op = "toggleGroup"
 		w.call(req, nil)
+	case "collapseAll", "expandAll":
+		expanded := key == "expandAll"
+		apply := func(ipc.Result) {
+			if w.expanded == nil {
+				w.expanded = make(map[string]bool)
+			}
+			for _, session := range w.state.Sessions {
+				if session.GroupID == group.ID || session.GroupID == "" && group.ID == model.Ungrouped {
+					w.expanded[session.ID] = expanded
+				}
+			}
+			w.persistSidebar()
+		}
+		if expanded && group.Collapsed {
+			req.Op = "toggleGroup"
+			w.call(req, apply)
+		} else {
+			apply(ipc.Result{})
+		}
 	case "up", "down":
 		i := slices.IndexFunc(w.state.Groups, func(g model.Group) bool { return g.ID == group.ID })
 		if key == "up" {
@@ -141,11 +171,9 @@ func (w *Window) sidebarGroup(c *ui.Context, group model.Group, total, unread in
 		if interaction.Clicked && !w.sidebarDrag.moving && id != model.Ungrouped {
 			w.groupAction(group, "fold")
 		}
-		if id != model.Ungrouped && w.client != nil {
-			if at, ok := c.ContextMenuFor(header.ID()); ok {
-				contextMenuAt(c, header.ID(), at, w.groupMenu(group), func(key string) { w.groupAction(group, key) })
-			}
-		}
+		w.sidebarContextFor(c, header.ID(), func() ([]ui.MenuItem, func(string)) {
+			return w.groupMenu(group), func(key string) { w.groupAction(group, key) }
+		})
 	})
 }
 

@@ -359,10 +359,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 			case "rename":
 				w.beginTabRename(rename.ID, title)
 			case "duplicate":
-				w.call(ipc.Control{Op: "duplicateTab", SessionID: s.ID, TabID: id}, func(r ipc.Result) {
-					w.activateTabLocally(r.TabID)
-					w.setPane(r.PaneID)
-				})
+				w.duplicateTab(s.ID, id)
 			case "close":
 				w.closeTab(id)
 			case "other":

@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/agent"
@@ -75,32 +77,7 @@ func TestToolOperationDoesNotReplay(t *testing.T) {
 }
 
 func TestRetryLegacyToolUpdate(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a POSIX shell fixture")
-	}
 	dir := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", dir)
-	login := filepath.Join(dir, "login")
-	t.Setenv("SHELL", login)
-	moduleRoot := filepath.Join(dir, "node_modules")
-	t.Setenv("OHTTY_TEST_NPM_ROOT", moduleRoot)
-	pi := filepath.Join(moduleRoot, "@earendil-works", "pi-coding-agent", "pi")
-	if err := os.MkdirAll(filepath.Dir(pi), 0700); err != nil {
-		t.Fatal(err)
-	}
-	for path, script := range map[string]string{
-		login:                     "#!/bin/sh\nprintf 'ohtty-login-path=%s\\n' \"$PATH\"\n",
-		filepath.Join(dir, "npm"): "#!/bin/sh\nif [ \"$1\" = root ]; then printf '%s\\n' \"$OHTTY_TEST_NPM_ROOT\"; else exit 0; fi\n",
-		pi:                        "#!/bin/sh\nprintf '1.0.0\\n'\n",
-	} {
-		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink(pi, filepath.Join(dir, "pi")); err != nil {
-		t.Fatal(err)
-	}
 	db, err := store.Open(filepath.Join(dir, "state.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -114,20 +91,33 @@ func TestRetryLegacyToolUpdate(t *testing.T) {
 	if err := db.Save(state); err != nil {
 		t.Fatal(err)
 	}
-	calls := 0
-	d, err := Open(db, func(opt pty.Options) (Process, error) {
-		calls++
-		return pty.Start(opt)
-	})
+	npm := filepath.Join(dir, "npm")
+	var launches []pty.Options
+	d, err := openDaemon(db, func(opt pty.Options) (Process, error) {
+		launches = append(launches, opt)
+		return &toolUpdateProcess{closed: make(chan struct{})}, nil
+	}, ipc.Profile{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Shutdown(context.Background())
+	d.planLocalTool = func(request agent.ToolRequest) (agent.ToolPlan, error) {
+		instance := agent.Instance{
+			AgentID: "pi", Path: filepath.Join(dir, "pi"), Source: "npm", Fingerprint: "pi-fixture",
+			RealPath: filepath.Join(dir, "node_modules", "@earendil-works", "pi-coding-agent", "pi"),
+		}
+		return agent.PlanToolOperation(request, instance, func(program string) string {
+			if program == "npm" {
+				return npm
+			}
+			return ""
+		})
+	}
 	target := ipc.Control{Op: "toolRetryPreview", SessionID: session.ID, TabID: tab.ID, PaneID: previous.ID}
 	first := d.control(nil, nil, ipc.AgentToolsV1, target)
 	second := d.control(nil, nil, ipc.AgentToolsV1, target)
-	if first.ToolPlan == nil || second.ToolPlan == nil || calls != 0 {
-		t.Fatalf("preview started a process or failed: %s, %s, %d launches", first.Error, second.Error, calls)
+	if first.ToolPlan == nil || second.ToolPlan == nil || len(launches) != 0 {
+		t.Fatalf("preview started a process or failed: %s, %s, %d launches", first.Error, second.Error, len(launches))
 	}
 	if plan := first.ToolPlan; plan.Request.AgentID != "pi" || plan.Request.Action != "update" {
 		t.Fatalf("legacy update produced a different tool operation: %+v", plan)
@@ -136,14 +126,33 @@ func TestRetryLegacyToolUpdate(t *testing.T) {
 		return d.control(nil, nil, ipc.AgentToolsV1, ipc.Control{Op: "toolStart", ToolPlanID: plan.ID, ToolFingerprint: plan.Fingerprint})
 	}
 	retried := start(first.ToolPlan)
-	if retried.Error != "" || retried.TabID != tab.ID || retried.PaneID == previous.ID || calls != 1 {
-		t.Fatalf("retry did not replace the original pane in place: %+v, %d launches", retried, calls)
+	if retried.Error != "" || retried.TabID != tab.ID || retried.PaneID == previous.ID || len(launches) != 1 {
+		t.Fatalf("retry did not replace the original pane in place: %+v, %d launches", retried, len(launches))
+	}
+	if launch := launches[0]; launch.Path != npm || !slices.Equal(launch.Args, []string{npm, "install", "--global", "@earendil-works/pi-coding-agent@latest"}) {
+		t.Fatalf("unexpected Pi update command: %q %q", launch.Path, launch.Args)
 	}
 	current := retried.State.Session(session.ID)
 	if len(current.Tabs) != 1 || current.Tab(tab.ID).Name != tab.Name || current.Tab(tab.ID).Root.PaneID != retried.PaneID {
 		t.Fatalf("retry changed the original tab: %+v", current.Tabs)
 	}
-	if stale := start(second.ToolPlan); stale.Error == "" || calls != 1 {
-		t.Fatalf("an obsolete preview started another attempt: %+v, %d launches", stale, calls)
+	if stale := start(second.ToolPlan); stale.Error == "" || len(launches) != 1 {
+		t.Fatalf("an obsolete preview started another attempt: %+v, %d launches", stale, len(launches))
 	}
+}
+
+type toolUpdateProcess struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (p *toolUpdateProcess) Read([]byte) (int, error)    { <-p.closed; return 0, io.EOF }
+func (p *toolUpdateProcess) Write(b []byte) (int, error) { return len(b), nil }
+func (p *toolUpdateProcess) Resize(_, _, _, _ int) error { return nil }
+func (p *toolUpdateProcess) Wait() (int, error)          { <-p.closed; return 0, nil }
+func (p *toolUpdateProcess) Signal(os.Signal) error      { return p.Close() }
+
+func (p *toolUpdateProcess) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return nil
 }

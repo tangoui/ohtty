@@ -44,10 +44,17 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 		listener.Close()
 		return err
 	}
+	bundle, _ := appctl.HelperBundlePath(helperApp)
+	login := loginItem(bundle)
+	// Scoped profiles must never change the production login item.
+	if profile.Scope != "" || bundle == "" {
+		login = autostart.Options{}
+	}
+	configurePermissions(app, service, bundle, login)
 	notify.OnClickWithData(app, func(id, data string) {
 		go NotificationClicked(app, service, profile, id, data)
 	})
-	go service.RunNotifications(nativeNotifier{app: app})
+	go service.RunNotifications(&nativeNotifier{app: app})
 	go func() {
 		if err := service.Serve(listener); err != nil && !errors.Is(err, net.ErrClosed) {
 			log.Printf("IPC: %v", err)
@@ -57,13 +64,6 @@ func runDaemon(app *tango.App, profile ipc.Profile) error {
 	status, err := tray.New(app, tray.Options{Icon: trayIcon, Template: true, Tooltip: appName})
 	if err != nil {
 		log.Printf("tray: %v", err)
-	}
-	bundle, _ := appctl.HelperBundlePath(helperApp)
-	login := loginItem(bundle)
-	// A test profile has its own IPC endpoint and never changes the
-	// production login item.
-	if profile.Scope != "" || bundle == "" {
-		login = autostart.Options{}
 	}
 	applyLogin := func(enabled bool) error {
 		if login.ID == "" {

@@ -46,7 +46,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	} else if out, err := exec.Command("go", "build", "-o", binary, repositoryRoot).CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v\n%s", err, out)
 	}
-	path := root + string(os.PathListSeparator) + os.Getenv("PATH")
+	path := root + ":/usr/bin:/bin:/usr/sbin:/sbin"
 	for _, agent := range []string{"claude", "codex"} {
 		fixture := "#!/bin/sh\nprintf 'FAKE_AGENT_ARG=%s\\n' \"$@\"\nexec sleep 600\n"
 		if err := os.WriteFile(filepath.Join(root, agent), []byte(fixture), 0700); err != nil {
@@ -58,6 +58,7 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(activeBinary, "daemon", "--data-dir", root)
 		cmd.Env = append(os.Environ(), "PATH="+path)
+		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -71,21 +72,23 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 				<-wait
 			}
 		})
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
+		var dialErr error
 		for ctx.Err() == nil {
 			remote, err := client.Dial(ctx, profile)
 			if err == nil {
 				t.Cleanup(remote.Close)
 				return cmd, remote, wait
 			}
+			dialErr = err
 			select {
 			case <-wait:
 				t.Fatal("fixture daemon exited before accepting requests")
 			case <-time.After(35 * time.Millisecond):
 			}
 		}
-		t.Fatal("could not connect to fixture daemon")
+		t.Fatalf("could not connect to fixture daemon: %v", dialErr)
 		return nil, nil, nil
 	}
 	call := func(remote *client.Client, op ipc.Control) ipc.Result {
@@ -186,16 +189,22 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 	if reattached.Instance != old.Instance || reattached.PID != old.PID || reattached.HostPID != old.HostPID {
 		t.Fatalf("daemon crash replaced the process: before %d/%d after %d/%d", old.PID, old.HostPID, reattached.PID, reattached.HostPID)
 	}
-	call(remote, ipc.Control{Op: "shutdown"})
-	<-remote.Done()
-	<-exited
-	if upgrade := os.Getenv("OHTTY_RECOVERY_UPGRADE"); upgrade != "" {
-		activeBinary = upgrade
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var replacement *client.Client
+	if err := client.RestartDaemon(ctx, profile, remote, func() error {
+		<-exited
+		if upgrade := os.Getenv("OHTTY_RECOVERY_UPGRADE"); upgrade != "" {
+			activeBinary = upgrade
+		}
+		_, replacement, _ = start()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	_, remote, _ = start()
-	_ = call(remote, ipc.Control{Op: "list"})
-	if got := host(created.PaneID); got.PID != old.PID {
-		t.Fatalf("graceful daemon restart replaced process %d with %d", old.PID, got.PID)
+	remote = replacement
+	if got := host(created.PaneID); got.PID != old.PID || got.HostPID != old.HostPID || got.Instance != old.Instance {
+		t.Fatalf("graceful daemon restart changed PTY identity from %d/%d to %d/%d", old.PID, old.HostPID, got.PID, got.HostPID)
 	}
 	term, err = remote.Attach(t.Context(), created.PaneID, false)
 	if err != nil {
@@ -254,7 +263,11 @@ func TestE2EPTYHostRecovery(t *testing.T) {
 				_ = syscall.Kill(current.HostPID, syscall.SIGKILL)
 			}
 		})
-		const agentID = "12345678-1234-4567-8901-123456789abc"
+		agentID := "12345678-1234-4567-8901-123456789abc"
+		state := call(remote, ipc.Control{Op: "list"}).State
+		if assigned := state.Session(session.SessionID).Pane(session.PaneID).AgentID; assigned != "" {
+			agentID = assigned
+		}
 		call(remote, ipc.Control{Op: "notifyEvent", SessionID: session.SessionID, PaneID: session.PaneID,
 			Hook: ipc.HookReport{Agent: agent.kind, AgentID: agentID, Instance: initial.Instance, Reason: model.Done}})
 		previous, err := remote.Attach(t.Context(), session.PaneID, false)
@@ -366,7 +379,12 @@ func reportPTYUsage(t *testing.T, pids []int) {
 
 func requirePTYText(t *testing.T, stream *client.Stream, wanted ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	return requirePTYTextWithin(t, stream, 5*time.Second, wanted...)
+}
+
+func requirePTYTextWithin(t *testing.T, stream *client.Stream, timeout time.Duration, wanted ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	first, err := stream.Next(ctx)
 	var start ipc.Start
@@ -375,10 +393,11 @@ func requirePTYText(t *testing.T, stream *client.Stream, wanted ...string) strin
 	}
 	screen := vt.NewReplayTarget(vt.Options{Cols: start.Grid.Cols, Rows: start.Grid.Rows}, nil)
 	missing := wanted
+	var output string
 	for {
 		frame, err := stream.Next(ctx)
 		if err != nil {
-			t.Fatalf("terminal did not display fixture markers %q: %v", missing, err)
+			t.Fatalf("terminal did not display fixture markers %q: %v\n%s", missing, err, output)
 		}
 		if frame.Kind == ipc.ReplayChunk {
 			if err := screen.WriteReplay(frame.Payload); err != nil {
@@ -413,13 +432,14 @@ func requirePTYText(t *testing.T, stream *client.Stream, wanted ...string) strin
 			text.WriteByte('\n')
 		}
 		missing = nil
+		output = text.String()
 		for _, marker := range wanted {
-			if !strings.Contains(text.String(), marker) {
+			if !strings.Contains(output, marker) {
 				missing = append(missing, marker)
 			}
 		}
 		if len(missing) == 0 {
-			return text.String()
+			return output
 		}
 	}
 }

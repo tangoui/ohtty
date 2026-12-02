@@ -1,13 +1,16 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"log"
+	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/daemon"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/platform/permissions"
 	"github.com/tangoui/tango"
 	"github.com/tangoui/tango/sys/appctl"
 	"github.com/tangoui/tango/sys/notify"
@@ -49,15 +52,36 @@ func notificationData(target notificationTarget) []byte {
 	return data
 }
 
-type nativeNotifier struct{ app *tango.App }
+type nativeNotifier struct {
+	app        *tango.App
+	authorized bool
+}
 
-func (n nativeNotifier) Send(title string, e model.AttentionEvent, silent bool) (string, error) {
+func (n *nativeNotifier) Send(title string, e model.AttentionEvent, silent bool) (string, error) {
+	if permissions.Available {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		status := permissions.NotificationStatus(ctx)
+		cancel()
+		// Tango sends an implicit authorization request on its first Send.
+		// Only use it once macOS reports an existing full grant.
+		if status != permissions.Allowed {
+			n.authorized = false
+			return "", nil
+		}
+		if !n.authorized {
+			granted, err := notify.RequestPermission(n.app)
+			if err != nil || !granted {
+				return "", err
+			}
+			n.authorized = true
+		}
+	}
 	data := notificationData(targetForEvent(e))
 	return notify.Send(n.app, notify.Message{
 		Title: title, Subtitle: e.Reason.Label(), Body: e.Summary, Silent: silent, Data: string(data),
 	})
 }
-func (n nativeNotifier) Remove(id string) error { return notify.RemoveDelivered(n.app, id) }
+func (n *nativeNotifier) Remove(id string) error { return notify.RemoveDelivered(n.app, id) }
 
 func NotificationClicked(app *tango.App, d *daemon.Daemon, profile ipc.Profile, id, data string) {
 	var target notificationTarget

@@ -41,6 +41,9 @@ func (w *Window) openSettingsSection(section string) {
 		w.openSettings()
 	}
 	w.settingsSection = section
+	if section == permissionsSection {
+		w.refreshPermissionStatus()
+	}
 	if section == "已知主机" {
 		w.sshSettings.knownLoaded = false
 	}
@@ -140,7 +143,7 @@ func (w *Window) settingsWorkspace(c *ui.Context) {
 				search.Focus()
 				w.settingsSearchFocus = false
 			}
-			w.settingsNavigationGroup(c, "应用设置", settingsSections)
+			w.settingsNavigationGroup(c, "应用设置", applicationSettingsSections())
 			w.settingsNavigationGroup(c, "远程", remoteSettingsSections)
 		}, layout.Fill(), layout.PadVH(0, 12), layout.Gap(5))
 	}, func() {
@@ -268,7 +271,9 @@ func (w *Window) flushSettingsSave() {
 
 func settingsGroup(c *ui.Context, title string, rows ...func()) {
 	ui.Column(c, func() {
-		ui.Text(c, title).Size(16).Weight(text.Medium)
+		if title != "" {
+			ui.Text(c, title).Size(16).Weight(text.Medium)
+		}
 		ui.Column(c, func() {
 			for i, row := range rows {
 				if i != 0 {
@@ -292,6 +297,8 @@ func settingsRow(c *ui.Context, title, help string, control func()) {
 
 func (w *Window) settingsContent(c *ui.Context) {
 	switch w.settingsSection {
+	case permissionsSection:
+		w.permissionSettings(c)
 	case "外观":
 		w.appearanceSettings(c)
 	case "提醒":
@@ -441,6 +448,12 @@ func (w *Window) alertSettings(c *ui.Context) {
 		},
 		func() {
 			settingsRow(c, "系统权限", "允许 ohtty 发送系统通知", func() {
+				if macOSPermissionsAvailable {
+					if ui.Button(c, "查看权限").Small().Text().Clicked() {
+						w.openSettingsSection(permissionsSection)
+					}
+					return
+				}
 				if ui.Button(c, "开启系统通知权限").Small().Text().Disabled(w.manager == nil || w.manager.requestPermission == nil).Clicked() {
 					go w.manager.requestPermission()
 				}

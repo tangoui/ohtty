@@ -50,6 +50,12 @@ func TestT34IsolatedAgentFork(t *testing.T) {
 
 func testNativeFork(t *testing.T, root, binary, server string, provider agent.ID) {
 	t.Helper()
+	remote, call, cwd := isolatedAgentFixture(t, root, binary, server, provider)
+	testNativeForkSession(t, remote, call, cwd, provider)
+}
+
+func isolatedAgentFixture(t *testing.T, root, binary, server string, provider agent.ID) (*client.Client, func(ipc.Control) ipc.Result, string) {
+	t.Helper()
 	base := filepath.Join(root, string(provider))
 	home, codexHome, cwd, data := filepath.Join(base, "home"), filepath.Join(base, "codex"), filepath.Join(base, "work"), filepath.Join(base, "data")
 	for _, dir := range []string{home, codexHome, cwd, data, filepath.Join(home, ".qwen")} {
@@ -121,6 +127,11 @@ func testNativeFork(t *testing.T, root, binary, server string, provider agent.ID
 		}
 		return result
 	}
+	return remote, call, cwd
+}
+
+func testNativeForkSession(t *testing.T, remote *client.Client, call func(ipc.Control) ipc.Result, cwd string, provider agent.ID) {
+	t.Helper()
 	if provider == "codex" {
 		preview := call(ipc.Control{Op: "codexHookPreview", Dir: cwd})
 		if preview.CodexHookConsent == "" || len(preview.CodexHooks) < 3 || call(ipc.Control{Op: "list"}).State.Settings.CodexHookConsent != "" {

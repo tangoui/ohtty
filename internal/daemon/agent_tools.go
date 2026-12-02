@@ -90,14 +90,14 @@ func retryToolTarget(session *model.Session, tabID, paneID string) (*model.Pane,
 		return nil, nil
 	}
 	pane := session.Pane(paneID)
-	if pane.Command.Kind != model.ToolOperation || !pane.ToolOperationFailed() {
+	if !pane.CanRerunToolOperation() {
 		return nil, nil
 	}
 	return pane, tab
 }
 
 func (d *Daemon) previewLocalTool(request ipc.Control, retryPane string) ipc.Result {
-	plan, err := buildToolPlan(request.ToolRequest)
+	plan, err := d.planLocalTool(request.ToolRequest)
 	if err != nil {
 		return fail(err)
 	}
@@ -278,7 +278,7 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 	if preview.plan.HostID != "" {
 		return d.startRemoteTool(request, preview)
 	}
-	plan, err := buildToolPlan(preview.plan.Request)
+	plan, err := d.planLocalTool(preview.plan.Request)
 	if err != nil {
 		return fail(err)
 	}

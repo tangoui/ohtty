@@ -139,6 +139,9 @@ func (d *Daemon) terminalToChat(request ipc.Control) ipc.Result {
 			return fail(err)
 		}
 		available := terminalChatCandidates(root, key.AgentID, cwd)
+		if key.AgentID == "opencode" && request.Chat.Trusted {
+			available = d.openCodeTerminalCandidates(cwd)
+		}
 		if request.Chat.NativeID != "" {
 			if !slices.ContainsFunc(available, func(candidate terminalChatCandidate) bool { return candidate.ID == request.Chat.NativeID }) {
 				return fail(errors.New("选中的对话不再属于这个目录"))

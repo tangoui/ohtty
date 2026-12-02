@@ -78,7 +78,7 @@ func (d *Daemon) reconcileOrphanHosts() {
 			hostCredentialPath(ipc.HostProfile(d.profile, credential.Pane)) != path {
 			continue
 		}
-		if session := d.state.Session(credential.Session); session != nil && session.Pane(credential.Pane) != nil {
+		if sessionOwningPane(&d.state, credential.Session, credential.Pane) != nil {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -101,9 +101,11 @@ func (d *Daemon) reconnectTerminal(session, pane string, old *terminal) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.terminals[pane] != old || d.state.Session(session) == nil {
+	owner := sessionOwningPane(&d.state, session, pane)
+	if d.terminals[pane] != old || owner == nil {
 		return
 	}
+	session = owner.ID
 	select {
 	case <-d.stopping:
 		return
@@ -132,7 +134,11 @@ func (d *Daemon) reconnectTerminal(session, pane string, old *terminal) {
 
 func (d *Daemon) recoverPane(s *model.Session, previous model.Pane) (model.Pane, *terminal) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	term, status, err := attachPTYHost(ctx, d.profile, s.ID, previous.ID)
+	launchSession := previous.LaunchSessionID
+	if launchSession == "" {
+		launchSession = s.ID
+	}
+	term, status, err := attachPTYHost(ctx, d.profile, launchSession, previous.ID)
 	cancel()
 	if err == nil {
 		previous.CurrentDir, previous.CurrentDirRemote = status.CWD, status.Remote
@@ -213,9 +219,11 @@ func (d *Daemon) restoreShellAfterAgentExit(sessionID, paneID string, old *termi
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.terminals[paneID] != old || d.state.Session(sessionID) == nil {
+	owner := sessionOwningPane(&d.state, sessionID, paneID)
+	if d.terminals[paneID] != old || owner == nil {
 		return
 	}
+	sessionID = owner.ID
 	select {
 	case <-d.stopping:
 		return
@@ -234,6 +242,7 @@ func (d *Daemon) restoreShellAfterAgentExit(sessionID, paneID string, old *termi
 		_ = d.save(next)
 		return
 	}
+	pane.LaunchSessionID = ""
 	pane.Status, pane.CurrentDir, pane.ExitCode = model.Running, dir, 0
 	if err := d.save(next); err != nil {
 		term.retire()

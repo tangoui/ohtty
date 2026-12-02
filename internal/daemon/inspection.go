@@ -324,7 +324,7 @@ func (d *Daemon) openInspectionRoot(req ipc.Control) (*os.Root, ipc.InspectionRo
 	dir := session.Dir
 	pinned := session.FileRoot
 	fixed := ""
-	if tab := session.Tab(req.TabID); tab != nil && !tab.IsTerminal() {
+	if tab := session.Tab(req.TabID); tab != nil && !tab.IsTerminal() && !(req.Op == "openInspectionTab" && req.Inspect.UseSessionDir) {
 		if tab.HostID != "" {
 			d.mu.Unlock()
 			return nil, ipc.InspectionRoot{}, errors.New("此操作仅适用于本机目录")

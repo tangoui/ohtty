@@ -6,10 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
 	"strconv"
 
-	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/tango/sys/autostart"
 )
 
@@ -26,19 +24,4 @@ func RemoveOldLoginItem() error {
 		}
 	}
 	return autostart.Disable(item)
-}
-
-func NotifyAfterMigration(profile ipc.Profile, request func()) {
-	account, accountErr := user.Current()
-	home, homeErr := os.UserHomeDir()
-	if profile.LegacyRoot == "" || profile.Scope != "" ||
-		accountErr != nil || homeErr != nil || home != account.HomeDir {
-		return
-	}
-	file, err := os.OpenFile(filepath.Join(profile.Root, "ohtty-notification-requested"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return
-	}
-	file.Close()
-	request()
 }

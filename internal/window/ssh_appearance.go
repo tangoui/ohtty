@@ -1,9 +1,12 @@
 package window
 
 import (
+	"slices"
+
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/theme"
@@ -120,7 +123,9 @@ func (w *Window) sidebarSSHHostHeading(c *ui.Context, id string) {
 		if row.Focusable(input.CursorPointer).Clicked {
 			w.openSSHAppearance(id)
 		}
-		w.sidebarHostContext(c, row.ID(), id)
+		w.sidebarContextFor(c, row.ID(), func() ([]ui.MenuItem, func(string)) {
+			return w.sidebarHostMenu(*host)
+		})
 	})
 }
 
@@ -152,15 +157,69 @@ func (w *Window) drawSidebarHostRows(c *ui.Context, group string, sessions []mod
 	}
 }
 
-func (w *Window) sidebarHostContext(c *ui.Context, id ui.ID, host string) {
-	if host == "" || w.client == nil {
-		return
+func (w *Window) sidebarHostMenu(host model.SSHHost) ([]ui.MenuItem, func(string)) {
+	var items []ui.MenuItem
+	type connection struct {
+		session model.Session
+		tab     model.Tab
 	}
-	if point, ok := c.ContextMenuFor(id); ok {
-		contextMenuAt(c, id, point, []ui.MenuItem{{Key: "appearance", Label: "主机外观…"}}, func(key string) {
-			if key == "appearance" {
-				w.openSSHAppearance(host)
+	var active []connection
+	for _, s := range w.state.Sessions {
+		for _, tab := range s.Tabs {
+			if tab.Kind == model.SSHTab && tab.HostID == host.ID && slices.ContainsFunc(tab.Panes, func(p model.Pane) bool { return p.Status == model.Running }) {
+				active = append(active, connection{s, tab})
 			}
-		})
+		}
+	}
+	if host.HasSSH() && w.supportsSSH() {
+		items = append(items, ui.MenuItem{Key: "connect", Label: "连接", Icon: lucide.Terminal})
+	}
+	if w.remoteToolsAvailable() && host.TransferConfig().Enabled {
+		items = append(items, remoteFilesEntry)
+	}
+	items = append(items,
+		ui.MenuItem{Key: "edit", Label: "编辑主机…", Icon: lucide.Pencil},
+		ui.MenuItem{Key: "appearance", Label: "主机外观…", Icon: lucide.Palette})
+	if host.HasSSH() && w.manager != nil {
+		items = append(items, ui.MenuItem{Key: "copy", Label: "复制 user@host", Icon: lucide.Copy})
+	}
+	if len(active) != 0 {
+		items = append(items, ui.MenuItem{Divider: true})
+		if len(active) == 1 {
+			items = append(items, ui.MenuItem{Key: "disconnect:" + active[0].tab.ID, Label: "断开", Icon: lucide.Unplug, Danger: true})
+		} else {
+			var targets []ui.MenuItem
+			for _, conn := range active {
+				targets = append(targets, ui.MenuItem{Key: "disconnect:" + conn.tab.ID, Label: w.sessionTitle(conn.session) + " · " + w.tabTitle(conn.session, conn.tab), Danger: true})
+			}
+			items = append(items, ui.MenuItem{Key: "disconnect", Label: "断开", Icon: lucide.Unplug, Children: targets})
+		}
+	}
+	return items, func(key string) {
+		switch key {
+		case "connect":
+			w.runSSHEntry("ssh-session:" + host.ID)
+		case "edit":
+			w.openSettingsSection("主机")
+			w.beginSSHHost(host)
+		case "appearance":
+			w.openSSHAppearance(host.ID)
+		case "copy":
+			w.sidebarCopy(host.User + "@" + host.Host)
+		case "openRemoteFiles":
+			if len(active) > 0 {
+				w.openSSHTabFiles(active[0].session, active[0].tab, "")
+			} else {
+				w.openSFTPHost(host.ID)
+			}
+		default:
+			for _, conn := range active {
+				if key == "disconnect:"+conn.tab.ID {
+					w.showSession(conn.session.ID)
+					w.closeTab(conn.tab.ID)
+					break
+				}
+			}
+		}
 	}
 }

@@ -27,3 +27,11 @@ func (c Command) ToolOperationRequest() agent.ToolRequest {
 func (p Pane) ToolOperationFailed() bool {
 	return p.Status == Interrupted || p.Status == Exited && p.ExitCode != 0
 }
+
+func (p Pane) CanRerunToolOperation() bool {
+	if p.Command.Kind != ToolOperation {
+		return false
+	}
+	action := p.Command.ToolOperationRequest().Action
+	return p.ToolOperationFailed() || p.Status == Exited && (action == "install" || action == "update")
+}

@@ -124,7 +124,7 @@ func (d *Daemon) startPreparedAgentPane(sessionID string, command model.Command,
 		case model.Codex:
 			options.Args = append(options.Args, "resume", "--last")
 		}
-	} else if (provider == model.Claude || provider == "qwen-code") && command.Kind != model.Custom && !fork {
+	} else if (provider == model.Claude || provider == "qwen-code" || provider == "copilot") && command.Kind != model.Custom && !fork {
 		agentID = newClaudeSessionID()
 		options.Args = append(options.Args, "--session-id", agentID)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/ui/terminal/vt"
 )
 
 type terminalComposerState uint8
@@ -67,53 +68,93 @@ func (t *terminal) takeoverPromptLocked(provider model.CommandKind, command stri
 	x, y, visible := t.emulator.Cursor()
 	screen := t.emulator.Screen()
 	_, rows := screen.Size()
-	prompt := "›"
-	if provider == model.Claude {
-		prompt = "❯"
-	}
 	// The normal composer has a visible caret immediately after the
 	// prompt (or after the exact slash command that we just entered).
-	var visibleText strings.Builder
-	for index := 0; index < rows; index++ {
-		var line strings.Builder
-		for _, cell := range screen.Line(index).Cells {
-			if cell.Rune == 0 {
-				if cell.Width > 0 {
-					line.WriteByte(' ')
-				}
-			} else {
-				line.WriteRune(cell.Rune)
-			}
-		}
-		visibleText.WriteString(strings.TrimSpace(line.String()) + "\n")
-	}
-	lower := strings.ToLower(visibleText.String())
-	if strings.Contains(lower, "esc to interrupt") || strings.Contains(lower, "esc to cancel") ||
-		approvalScreen(visibleText.String(), nil) || claudeScreenReason(visibleText.String()) != "" {
-		return false
-	}
 	if !visible || y < 0 || y >= rows {
 		return false
 	}
+	lines := make([]string, rows)
+	for index := 0; index < rows; index++ {
+		lines[index] = strings.TrimSpace(takeoverText(screen.Line(index).Cells))
+	}
+	visibleText := strings.Join(lines, "\n")
+	lower := strings.ToLower(visibleText)
+	if strings.Contains(lower, "esc to interrupt") || strings.Contains(lower, "esc to cancel") ||
+		strings.Contains(lower, "esc to go back") || strings.Contains(lower, "esc interrupt") ||
+		approvalScreen(visibleText, nil) || claudeScreenReason(visibleText) != "" {
+		return false
+	}
 	cells := screen.Line(y).Cells
-	x = min(x, len(cells))
-	for _, cell := range cells[x:] {
-		if cell.Rune != 0 && cell.Rune != ' ' {
+	x = max(0, min(x, len(cells)))
+	before := strings.TrimSpace(takeoverText(cells[:x]))
+	after := strings.TrimSpace(takeoverText(cells[x:]))
+	switch provider {
+	case "opencode":
+		if !strings.Contains(lower, "ctrl+p commands") || y < 1 || lines[y-1] != "┃" {
 			return false
 		}
+		for _, line := range lines[y+1 : min(rows, y+5)] {
+			content, ok := strings.CutPrefix(line, "┃")
+			if !ok {
+				return false
+			}
+			if content = strings.TrimSpace(content); content != "" {
+				return strings.Contains(content, " · ") && slashComposer(before, after, "┃", command, "Ask anything")
+			}
+		}
+		return false
+	case "qwen-code":
+		return borderedTakeoverLine(lines, y) && slashComposer(before, after, ">", command, "Type your message")
+	case "kimi":
+		if y < 1 || !strings.HasPrefix(lines[y-1], "── input ─") || before != command || after != "" {
+			return false
+		}
+		for _, line := range lines[y+1:] {
+			if takeoverDivider(line) {
+				break
+			}
+			if line != "" {
+				return false
+			}
+		}
+		return true
+	case "copilot":
+		return borderedTakeoverLine(lines, y) && strings.Contains(lower, "/ commands") &&
+			strings.Contains(lower, "? help") && slashComposer(before, after, "❯", command, "")
+	case model.Claude:
+		return slashComposer(before, after, "❯", command, "")
+	case model.Codex:
+		return slashComposer(before, after, "›", command, "")
 	}
-	var before strings.Builder
-	for _, cell := range cells[:x] {
+	return false
+}
+
+func takeoverText(cells []vt.Cell) string {
+	var text strings.Builder
+	for _, cell := range cells {
 		if cell.Rune == 0 {
 			if cell.Width > 0 {
-				before.WriteByte(' ')
+				text.WriteByte(' ')
 			}
 		} else {
-			before.WriteRune(cell.Rune)
+			text.WriteRune(cell.Rune)
 		}
 	}
-	value := strings.TrimSpace(before.String())
-	return strings.HasPrefix(value, prompt) && strings.TrimSpace(strings.TrimPrefix(value, prompt)) == command
+	return text.String()
+}
+
+func slashComposer(before, after, prompt, command, placeholder string) bool {
+	value, hasPrompt := strings.CutPrefix(before, prompt)
+	return hasPrompt && strings.TrimSpace(value) == command &&
+		(after == "" || command == "" && placeholder != "" && strings.HasPrefix(after, placeholder))
+}
+
+func takeoverDivider(text string) bool {
+	return strings.HasPrefix(text, "────") && strings.Trim(text, "─") == ""
+}
+
+func borderedTakeoverLine(lines []string, y int) bool {
+	return y > 0 && y+1 < len(lines) && takeoverDivider(lines[y-1]) && takeoverDivider(lines[y+1])
 }
 
 func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, conversation model.Conversation) error {
@@ -121,9 +162,10 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 		return errors.New("请先正常退出终端里的 Agent，再重试切换")
 	}
 	provider := model.CommandKind(conversation.Key.AgentID)
-	name, slash := "Codex", "/quit"
-	if provider == model.Claude {
-		name, slash = "Claude Code", "/exit"
+	descriptor, _ := agent.Lookup(conversation.Key.AgentID)
+	name, slash := descriptor.Name, "/exit"
+	if provider == model.Codex || provider == "qwen-code" {
+		slash = "/quit"
 	}
 	busy := errors.New("终端里的 " + name + " 正在工作或等待输入，等这一轮结束后再接管")
 	if transcriptComposerState(conversation) == terminalComposerBusy {
@@ -134,12 +176,14 @@ func (d *Daemon) releaseTerminalAgent(sessionID string, pane model.Pane, convers
 	current := d.state.Session(sessionID).Pane(pane.ID)
 	if term == nil || term.ssh || !sameHandoffSource(current, pane, conversation.Key) ||
 		d.state.Conversations[conversation.ID].Owner != conversation.Owner ||
-		pane.Command.Kind == model.Shell && pane.Foreground != string(provider) {
+		pane.Command.Kind == model.Shell && agent.SessionProvider(agent.ID(commandAgent(pane.Foreground))) != conversation.Key.AgentID {
 		d.mu.Unlock()
 		return errors.New("源终端进程已变化，请重试")
 	}
 	term.mu.Lock()
-	if term.takeover || !term.takeoverPromptLocked(provider, "") || len(term.inputQueue) != 0 {
+	attention := d.state.Attention.Latest[pane.ID]
+	if term.takeover || !term.takeoverPromptLocked(provider, "") || len(term.inputQueue) != 0 ||
+		attention.Reason == model.Approval || attention.Reason == model.Answer || attention.Reason == model.Inferred {
 		term.mu.Unlock()
 		d.mu.Unlock()
 		return busy

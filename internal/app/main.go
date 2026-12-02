@@ -39,6 +39,7 @@ type launch struct {
 	settings          bool
 	permission        bool
 	appearance        string
+	startupStatus     string
 }
 
 func parseLaunch(args []string, executable string) (launch, error) {
@@ -58,6 +59,7 @@ func parseLaunch(args []string, executable string) (launch, error) {
 	flags.BoolVar(&l.permission, "notification-permission", false, "")
 	flags.BoolVar(&l.newWindow, "new-window", false, "")
 	flags.StringVar(&l.appearance, "appearance", "", "")
+	flags.StringVar(&l.startupStatus, "startup-status", "", "")
 	flags.Bool("tango-login", false, "")
 	if err := flags.Parse(args); err != nil {
 		return launch{}, err
@@ -104,7 +106,7 @@ func shouldClaimSingleInstance(daemon bool, devRole string) bool {
 	return daemon || !tangoDevBuild || devRole != "worker"
 }
 
-func run() error {
+func run() (runErr error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -114,6 +116,7 @@ func run() error {
 		return err
 	}
 	if cfg.daemon {
+		defer func() { reportDaemonStartupError(cfg.startupStatus, runErr) }()
 		cfg.profile, err = ipc.MigrateProfile(cfg.profile, migrate.StopLegacyDaemon)
 		if err != nil {
 			return err
@@ -152,17 +155,21 @@ func run() error {
 		app.OnReady(func() {
 			if err := runDaemon(app, cfg.profile); err != nil {
 				log.Printf("%v", err)
+				reportDaemonStartupError(cfg.startupStatus, err)
 				app.Quit()
 				return
 			}
 			if cfg.permission {
 				go func() { _, _ = notify.RequestPermission(app) }()
-			} else {
-				go migrate.NotifyAfterMigration(cfg.profile, func() { _, _ = notify.RequestPermission(app) })
 			}
 		})
 	} else {
-		manager := window.NewManager(app, cfg.profile, func() error { return appctl.LaunchHelper(helperApp, roleArgs(helper, cfg.profile)...) })
+		manager := window.NewManager(app, cfg.profile, func(ctx context.Context) error {
+			return startDaemon(ctx, exe, cfg.profile)
+		})
+		manager.OnLaunchForRestart(func() error {
+			return appctl.LaunchHelper(helperApp, roleArgs(helper, cfg.profile)...)
+		})
 		manager.OnRequestPermission(func() {
 			_ = appctl.LaunchHelper(helperApp, append(roleArgs(helper, cfg.profile), "--notification-permission")...)
 		})

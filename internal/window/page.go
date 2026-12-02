@@ -58,7 +58,7 @@ func (w *Window) page(c *ui.Context) {
 			}
 			ui.Column(c, func() {
 				w.customCreate(c)
-				if session != nil {
+				if session != nil && (w.client != nil || w.connectionProblem == "") {
 					ui.Key(c, session.ID+"-content-"+w.inspection.page, func() { w.sessionContent(c, session) })
 				} else {
 					w.workspaceEmpty(c)
@@ -174,6 +174,9 @@ func (w *Window) workspaceEmpty(c *ui.Context) {
 			}
 		} else {
 			ui.Text(c, "后台服务 "+w.connection).Secondary()
+			if w.connectionProblem != "" {
+				ui.Text(c, w.connectionProblem).Secondary().Layout(layout.MaxW(500), layout.MinW(0))
+			}
 			if ui.Button(c, "重试连接").Small().Clicked() {
 				select {
 				case w.reconnect <- struct{}{}:
@@ -181,7 +184,7 @@ func (w *Window) workspaceEmpty(c *ui.Context) {
 				}
 			}
 		}
-	}, layout.Fill(), layout.Center(), layout.Gap(12))
+	}, layout.Fill(), layout.Center(), layout.Gap(12), layout.Pad(16))
 }
 
 func (w *Window) layout(c *ui.Context, s *model.Session, n *model.Node, titles map[string]string) {

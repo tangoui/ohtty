@@ -7,6 +7,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agent"
 
 	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/platform/permissions"
 	"github.com/tangoui/ohtty/internal/ssh/auth"
 )
 
@@ -89,6 +90,7 @@ type CodexHookDeclaration struct {
 
 type Result struct {
 	CodexHooks         []CodexHookDeclaration `json:",omitempty"`
+	Permissions        *permissions.Snapshot  `json:",omitempty"`
 	CodexHookConsent   string                 `json:",omitempty"`
 	LegacyPalettePanes []string               `json:",omitempty"`
 	RemoteOutput       *RemoteOutput          `json:",omitempty"`

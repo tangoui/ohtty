@@ -67,6 +67,9 @@ func (d *Daemon) createChat(request ipc.Control) ipc.Result {
 		if pane := current.Pane(request.PaneID); pane != nil && !pane.CurrentDirRemote && pane.CurrentDir != "" {
 			directory = pane.CurrentDir
 		}
+		if tab := current.Tab(request.TabID); tab != nil && tab.Kind == model.ChatTab {
+			directory = d.state.Conversations[tab.ConversationID].CWD
+		}
 	}
 	if request.SessionID != "" && (current == nil || current.HostID != "local") {
 		d.mu.Unlock()

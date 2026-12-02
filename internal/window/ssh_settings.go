@@ -235,6 +235,10 @@ func (w *Window) sshHostRow(c *ui.Context, host model.SSHHost) {
 			ui.Text(c, host.Name).Weight(text.Medium).NoWrap().Ellipsis()
 			ui.Text(c, address).Secondary().Size(c.Theme.FontSizeSM).NoWrap().Ellipsis()
 		}, layout.Grow(1), layout.MinW(0), layout.Gap(3))
+		if ui.Button(c, "终端").Text().Small().Icon(lucide.SquareTerminal).A11yLabel("在终端中打开 " + host.Name).Disabled(!host.HasSSH()).Clicked() {
+			w.closeSettings()
+			w.openSSHHostTerminal(host.ID)
+		}
 		if ui.Button(c, "文件").Text().Small().Icon(lucide.FolderOpen).A11yLabel("文件 " + host.Name).Disabled(!w.remoteToolsAvailable()).Clicked() {
 			w.closeSettings()
 			w.openSFTPHost(host.ID)

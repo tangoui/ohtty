@@ -97,15 +97,16 @@ const (
 )
 
 type windowSettings struct {
-	PageSplits          map[string]float32        `json:"pageSplits,omitempty"`
-	SidebarPresentation sidebarPreferences        `json:"sidebarPresentation,omitzero"`
-	SidebarWidth        int                       `json:"sidebarWidth"`
-	SidebarCollapsed    bool                      `json:"sidebarCollapsed,omitempty"`
-	CollapsedGroups     map[string]bool           `json:"collapsedGroups,omitempty"`
-	Workspaces          map[int]workspaceSettings `json:"workspaces,omitempty"`
-	Appearance          string                    `json:"appearance,omitempty"`
-	TerminalFontSize    int                       `json:"terminalFontSize,omitempty"`
-	TerminalAppearance  terminalAppearance        `json:"terminalAppearance,omitzero"`
+	PermissionHintDismissed bool                      `json:"permissionHintDismissed,omitempty"`
+	PageSplits              map[string]float32        `json:"pageSplits,omitempty"`
+	SidebarPresentation     sidebarPreferences        `json:"sidebarPresentation,omitzero"`
+	SidebarWidth            int                       `json:"sidebarWidth"`
+	SidebarCollapsed        bool                      `json:"sidebarCollapsed,omitempty"`
+	CollapsedGroups         map[string]bool           `json:"collapsedGroups,omitempty"`
+	Workspaces              map[int]workspaceSettings `json:"workspaces,omitempty"`
+	Appearance              string                    `json:"appearance,omitempty"`
+	TerminalFontSize        int                       `json:"terminalFontSize,omitempty"`
+	TerminalAppearance      terminalAppearance        `json:"terminalAppearance,omitzero"`
 }
 
 type workspaceSettings struct {

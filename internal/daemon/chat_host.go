@@ -380,7 +380,11 @@ func launchChatHost(profile ipc.Profile, config chatHostConfig) (ipc.ChatHostSna
 	}
 	stopped := make(chan struct{})
 	go func() { _ = command.Wait(); close(stopped) }()
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	timeout := 12 * time.Second
+	if acp.Supports(config.Start.Instance.AgentID) {
+		timeout = acp.HandshakeTimeout + 5*time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	ticker := time.NewTicker(30 * time.Millisecond)
 	defer ticker.Stop()

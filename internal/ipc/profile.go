@@ -18,6 +18,8 @@ type Profile struct {
 	legacyPipe bool
 }
 
+const canonicalHostIdentity = ".canonical-host-identity"
+
 func HostProfile(profile Profile, pane string) Profile {
 	sum := sha256.Sum256([]byte(profile.IdentityRoot() + "\x00" + pane))
 	id := hex.EncodeToString(sum[:8])
@@ -53,14 +55,50 @@ func NewProfile(root string) (Profile, error) {
 	}
 	profile := Profile{Root: path}
 	if next := siblingProfile(path, ".ohssh", ".ohtty"); next != "" && migratedAlias(path, next) {
-		profile.Root, profile.LegacyRoot = next, path
-	} else if previous := siblingProfile(path, ".ohtty", ".ohssh"); previous != "" && migratedAlias(previous, path) {
-		profile.LegacyRoot = previous
+		profile.Root = next
+	}
+	if legacy := siblingProfile(profile.Root, ".ohtty", ".ohssh"); legacy != "" {
+		profile.LegacyRoot = legacyHostRoot(legacy, profile.Root)
 	}
 	if !isDefault {
 		profile.Scope = profileScope(profile.Root)
 	}
 	return profile, nil
+}
+
+// OpenHookProfile resolves old endpoint spellings before hooks can queue writes.
+func OpenHookProfile(endpoint string) (Profile, error) {
+	if next := siblingProfile(endpoint, ".ohssh", ".ohtty"); next != "" && endpoint != "" {
+		endpoint = next
+	}
+	return NewProfile(endpoint)
+}
+
+func legacyHostRoot(legacy, root string) string {
+	if _, err := os.Lstat(filepath.Join(root, canonicalHostIdentity)); err == nil {
+		return ""
+	}
+	if migratedAlias(legacy, root) || previousMigration(root) {
+		return legacy
+	}
+	return ""
+}
+
+func previousMigration(root string) bool {
+	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+		return false
+	}
+	items, err := os.ReadDir(filepath.Dir(root))
+	if err != nil {
+		return false
+	}
+	prefix := filepath.Base(root) + "-migration-backup-"
+	for _, item := range items {
+		if item.IsDir() && strings.HasPrefix(item.Name(), prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func profileScope(root string) string {

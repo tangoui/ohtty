@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent/claude"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
@@ -46,5 +47,28 @@ func TestTerminalTranscriptIdentityRejectsAmbiguousAndOtherDirectories(t *testin
 	write(other, dir, "cli", started)
 	if got := terminalTranscriptID(pane, terminalChatCandidates(root, "codex", dir)); got != "" {
 		t.Fatalf("ambiguous terminal guessed %q", got)
+	}
+}
+
+func TestQwenTerminalCandidatesScope(t *testing.T) {
+	root, project, foreign := t.TempDir(), t.TempDir(), t.TempDir()
+	dir := filepath.Join(root, "projects", claude.EncodedProject(canonicalChatDirectory(project)), "chats")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	good := "f084a785-58b9-4e31-b2e0-9f3237548d74"
+	bad := "0bf97db1-e6a9-4b3d-8208-f0f4fb285606"
+	for id, workDir := range map[string]string{good: project, bad: foreign} {
+		data, err := json.Marshal(map[string]any{"session_id": id, "work_dir": workDir, "started_at": 1796193481.253})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, id+".runtime.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := terminalChatCandidates(root, "qwen-code", project)
+	if len(rows) != 1 || rows[0].ID != good || rows[0].started.Unix() != 1796193481 {
+		t.Fatalf("unexpected candidates: %+v", rows)
 	}
 }

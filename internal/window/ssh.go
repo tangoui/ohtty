@@ -66,6 +66,19 @@ func (w *Window) runSSHEntry(action string) bool {
 	return false
 }
 
+// openSSHHostTerminal opens a new SSH terminal tab for host in the current
+// session, or in a new session when none is selected.
+func (w *Window) openSSHHostTerminal(host string) {
+	if h := w.state.SSHHost(host); h == nil || !h.HasSSH() {
+		return
+	}
+	w.call(ipc.Control{Op: "createSSHTab", SessionID: w.view.session, Name: host}, func(result ipc.Result) {
+		w.showSession(result.SessionID)
+		w.activateTabLocally(result.TabID)
+		w.setPane(result.PaneID)
+	})
+}
+
 func (w *Window) openSFTPHost(host string) {
 	if !w.remoteToolsAvailable() || !w.fileTransferEnabled(host) {
 		return

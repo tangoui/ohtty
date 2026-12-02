@@ -45,6 +45,7 @@ func (w *Window) sidebar(c *ui.Context) {
 		groups[id] = append(groups[id], session)
 	}
 	w.sidebarTargets = w.sidebarTargets[:0]
+	w.sidebarContext = nil
 	ui.Column(c, func() {
 		w.sidebarHeader(c)
 		var located geom.Rect
@@ -64,9 +65,17 @@ func (w *Window) sidebar(c *ui.Context) {
 					unread = len(attention)
 				}
 				sidebarSection(c, prefs.cardsFor("attention"), prefs, true, func() {
-					if captionButton(c, fmt.Sprintf("需要处理  %d", unread), fmt.Sprintf("需要处理 · %d", unread), lucide.Bell, text.Semibold, c.Theme.Error.Base) {
+					heading, action := captionRow(c, fmt.Sprintf("需要处理  %d", unread), fmt.Sprintf("需要处理 · %d", unread), lucide.Bell, text.Semibold, c.Theme.Error.Base)
+					if action.Clicked {
 						w.toggleGroup("attention")
 					}
+					w.sidebarContextFor(c, heading.ID(), func() ([]ui.MenuItem, func(string)) {
+						label := "折叠待处理"
+						if w.collapsedGroups["attention"] {
+							label = "展开待处理"
+						}
+						return []ui.MenuItem{{Key: "fold", Label: label}}, func(string) { w.toggleGroup("attention") }
+					})
 					if !w.collapsedGroups["attention"] {
 						for _, s := range attention {
 							remember(s, "attention")
@@ -96,12 +105,15 @@ func (w *Window) sidebar(c *ui.Context) {
 		}, layout.Fill(), layout.MinH(0))
 		if w.client != nil {
 			if point, ok := c.ContextMenuFor(scroll.ID()); ok {
-				if !slices.ContainsFunc(w.sidebarTargets, func(row sidebarDropTarget) bool { return row.rect.Contains(point) }) {
+				if w.sidebarContext != nil {
+					w.sidebarContext()
+				} else {
 					contextMenuAt(c, scroll.ID(), point, []ui.MenuItem{{Key: "create", Label: "新建分组", Icon: lucide.FolderPlus}},
 						func(string) { w.groupCreateOpen, w.groupCreateFor = true, "" })
 				}
 			}
 		}
+		w.sidebarContext = nil
 		w.finishSidebarDrag(c)
 		w.keepSidebarPosition(c, scroll, prefs)
 		if w.locateSession != "" && located.H > 0 && scroll.Rect().H > 0 {
@@ -112,6 +124,7 @@ func (w *Window) sidebar(c *ui.Context) {
 			}
 			w.locateSession = ""
 		}
+		w.permissionHint(c)
 		ui.Row(c, func() {
 			w.settingsMenu(c)
 			ui.Row(c, func() {}, layout.Grow(1))
@@ -412,11 +425,9 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 					}, layout.Shrink(0), layout.Middle())
 				}, layout.H(height), layout.Middle(), layout.Gap(8))
 			})
-			if w.client != nil {
-				if point, ok := c.ContextMenuFor(row.ID()); ok {
-					contextMenuAt(c, row.ID(), point, w.sessionActions(s), func(key string) { w.sessionAction(s, key) })
-				}
-			}
+			w.sidebarContextFor(c, row.ID(), func() ([]ui.MenuItem, func(string)) {
+				return w.sessionActions(s), func(key string) { w.sessionAction(s, key) }
+			})
 			if selected {
 				row.A11yState(a11y.Selected)
 			}
@@ -543,19 +554,9 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 				}
 			})
 		}
-		if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
-			if point, ok := c.ContextMenuFor(row.ID()); ok {
-				contextMenuAt(c, row.ID(), point, []ui.MenuItem{remoteFilesEntry, {Key: "appearance", Label: "主机外观…"}}, func(key string) {
-					if key == remoteFilesEntry.Key {
-						w.openSSHTabFiles(session, tab, "")
-					} else if key == "appearance" {
-						w.openSSHAppearance(tab.HostID)
-					}
-				})
-			}
-		} else {
-			w.sidebarHostContext(c, row.ID(), tab.HostID)
-		}
+		w.sidebarContextFor(c, row.ID(), func() ([]ui.MenuItem, func(string)) {
+			return w.sidebarTabMenu(session, entry, title)
+		})
 		if action.Clicked && !menuAction {
 			w.selectConversationEntry(session.ID, entry)
 		}
@@ -660,6 +661,9 @@ func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, ti
 			}
 		})
 		row.A11y(func(n *a11y.Node) { n.Description = s.Name + " · " + state.label })
+		w.sidebarContextFor(c, row.ID(), func() ([]ui.MenuItem, func(string)) {
+			return w.sidebarPaneMenu(s, pane)
+		})
 		if action.Clicked {
 			w.showSession(s.ID)
 			w.showPane(pane.ID)
@@ -668,6 +672,11 @@ func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, ti
 }
 
 func captionButton(c *ui.Context, title, name string, glyph *icon.Icon, weight text.Weight, color theme.Color) bool {
+	_, interaction := captionRow(c, title, name, glyph, weight, color)
+	return interaction.Clicked
+}
+
+func captionRow(c *ui.Context, title, name string, glyph *icon.Icon, weight text.Weight, color theme.Color) (*ui.Box, ui.Interaction) {
 	box := ui.Row(c, func() {
 		if glyph != nil {
 			ui.Icon(c, glyph).Size(12).Color(color)
@@ -682,7 +691,7 @@ func captionButton(c *ui.Context, title, name string, glyph *icon.Icon, weight t
 	if interaction.FocusVisible {
 		box.Border(1, c.Theme.FocusRing)
 	}
-	return interaction.Clicked
+	return box, interaction
 }
 
 func sublabel(path, command string) string {

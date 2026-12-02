@@ -4,18 +4,87 @@ import (
 	"crypto/rand"
 	"errors"
 	"path/filepath"
+	"slices"
 
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 )
 
+func sessionOwningPane(state *model.State, launchSession, pane string) *model.Session {
+	if session := state.Session(launchSession); session.Pane(pane) != nil {
+		return session
+	}
+	for i := range state.Sessions {
+		if session := &state.Sessions[i]; session.Pane(pane) != nil {
+			return session
+		}
+	}
+	return nil
+}
+
+func transferTabs(state *model.State, req ipc.Control) (ipc.Result, error) {
+	source, target := state.Session(req.SessionID), state.Session(req.NodeID)
+	if source == nil || target == nil || source == target {
+		return ipc.Result{}, errors.New("找不到要移动标签的会话")
+	}
+	ids := req.IDs
+	if len(ids) == 0 {
+		ids = []string{req.TabID}
+	}
+	if !slices.Contains(ids, req.TabID) {
+		return ipc.Result{}, ipc.ErrProtocol
+	}
+	for _, id := range ids {
+		tab := source.Tab(id)
+		if tab == nil {
+			return ipc.Result{}, errors.New("标签页已关闭")
+		}
+		conversations := []string{tab.ConversationID}
+		for _, pane := range tab.Panes {
+			conversations = append(conversations, pane.ConversationID)
+		}
+		for _, id := range conversations {
+			if handoff := state.Conversations[id].PendingHandoff; handoff.ID != "" && handoff.Problem == "" {
+				return ipc.Result{}, errors.New("请等待对话形态切换完成")
+			}
+		}
+		// Keep the identity already exported to the process and PTY host.
+		for i := range tab.Panes {
+			if tab.Panes[i].LaunchSessionID == "" {
+				tab.Panes[i].LaunchSessionID = source.ID
+			}
+			if tab.Panes[i].LaunchSessionID == target.ID {
+				tab.Panes[i].LaunchSessionID = ""
+			}
+			moveTabAttention(state, tab.Panes[i].ID, target.ID)
+		}
+		moveTabAttention(state, tab.ID, target.ID)
+		target.Tabs = append(target.Tabs, *tab)
+		if _, err := source.CloseTab(id); err != nil {
+			return ipc.Result{}, err
+		}
+	}
+	target.SelectTab(req.TabID)
+	target.ProjectFirstTab()
+	result := ipc.Result{SessionID: target.ID, TabID: req.TabID}
+	if len(source.Tabs) == 0 {
+		state.Sessions = slices.DeleteFunc(state.Sessions, func(s model.Session) bool { return s.ID == req.SessionID })
+	}
+	return result, state.Validate()
+}
+
+func moveTabAttention(state *model.State, id, session string) {
+	if event, ok := state.Attention.Latest[id]; ok {
+		event.SessionID = session
+		state.Attention.Latest[id] = event
+		state.Attention.Revision++
+	}
+}
+
 func (d *Daemon) duplicateTab(session *model.Session, original *model.Tab, palette *ipc.TerminalPalette) (model.Tab, []*terminal, error) {
-	tab := model.Tab{ID: rand.Text(), Name: original.Name, Kind: original.Kind, Directory: original.Directory}
+	tab := model.Tab{ID: rand.Text(), Name: original.Name, Kind: original.Kind, Directory: original.Directory, HostID: original.HostID}
 	if original.Kind == model.SSHTab {
 		return model.Tab{}, nil, errors.New("通过连接 SSH 主机打开新标签")
-	}
-	if original.Kind == model.GitTab {
-		return model.Tab{}, nil, errors.New("Git 工作树已有标签页")
 	}
 	if original.Kind == model.ChatTab {
 		return model.Tab{}, nil, errors.New("请从聊天派生新对话")

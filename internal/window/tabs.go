@@ -136,7 +136,11 @@ func (w *Window) recentTerminalPane() string {
 }
 
 func (w *Window) openInspectionTab(kind model.TabKind, relative []byte) {
-	if current := w.currentTab(w.state.Session(w.view.session)); current != nil && current.HostID != "" && w.remoteToolsAvailable() {
+	w.openInspectionTabIn(kind, relative, false)
+}
+
+func (w *Window) openInspectionTabIn(kind model.TabKind, relative []byte, sessionDirectory bool) {
+	if current := w.currentTab(w.state.Session(w.view.session)); !sessionDirectory && current != nil && current.HostID != "" && w.remoteToolsAvailable() {
 		if kind == model.FilesTab {
 			kind = model.SFTPTab
 		}
@@ -147,8 +151,8 @@ func (w *Window) openInspectionTab(kind model.TabKind, relative []byte) {
 		return
 	}
 	req := ipc.Control{Op: "openInspectionTab", TabKind: kind,
-		Inspect: ipc.InspectionRequest{Path: relative}}
-	if tab := w.currentTab(w.state.Session(w.view.session)); tab != nil && tab.IsTerminal() {
+		Inspect: ipc.InspectionRequest{Path: relative, UseSessionDir: sessionDirectory}}
+	if tab := w.currentTab(w.state.Session(w.view.session)); !sessionDirectory && tab != nil && tab.IsTerminal() {
 		req.PaneID = w.recentTerminalPane()
 	}
 	w.requestInspection("tabs:open", req, func(reply inspectionReply) {
@@ -168,6 +172,14 @@ func (w *Window) openInspectionTab(kind model.TabKind, relative []byte) {
 				w.reloadFiles(w.inspection.files.source)
 			}
 		}
+	})
+}
+
+func (w *Window) duplicateTab(session, tab string) {
+	w.call(ipc.Control{Op: "duplicateTab", SessionID: session, TabID: tab}, func(r ipc.Result) {
+		w.showSession(session)
+		w.activateTabLocally(r.TabID)
+		w.setPane(r.PaneID)
 	})
 }
 

@@ -77,6 +77,7 @@ func (c Command) AgentKind() CommandKind {
 }
 
 type Pane struct {
+	LaunchSessionID  string      `json:"launchSessionId,omitempty"`
 	ChatOpen         bool        `json:"chatOpen,omitempty"`
 	ForkedFrom       string      `json:"forkedFrom,omitempty"`
 	AgentProfile     string      `json:"agentProfile,omitempty"`
@@ -259,6 +260,9 @@ func (s *State) Session(id string) *Session {
 }
 
 func (s *Session) Pane(id string) *Pane {
+	if s == nil {
+		return nil
+	}
 	if len(s.Tabs) != 0 {
 		if tab := s.TabForPane(id); tab != nil {
 			for i := range tab.Panes {
