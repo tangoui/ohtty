@@ -35,27 +35,28 @@ func (w *Window) chatPage(c *ui.Context, tab model.Tab) {
 			}
 			w.fetchChat(conversation, view)
 			w.chatTimeline(c, conversation, view, provider)
-			chatColumn(c, func() {
-				if view.retryTerminal || conversation.PendingHandoff.Target == "terminal" && conversation.PendingHandoff.Problem != "" {
-					w.chatTerminalReturnRetry(c, tab.ID, conversation, view)
-				}
-				w.chatFooter(c, conversation, view, provider)
-			})
+			ui.Column(c, func() {
+				chatColumn(c, func() {
+					if view.retryTerminal || conversation.PendingHandoff.Target == "terminal" && conversation.PendingHandoff.Problem != "" {
+						w.chatTerminalReturnRetry(c, tab.ID, conversation, view)
+					}
+					w.chatFooter(c, conversation, view, provider)
+				})
+			}, layout.Shrink(0), layout.MinW(0))
 		}, layout.Fill(), layout.MinW(0), layout.MinH(0))
 	})
 }
 
 func chatColumn(c *ui.Context, body func()) {
+	margin := max(32, min(48, c.Size().W*.035))
 	ui.Row(c, func() {
-		ui.Column(c, body, layout.Grow(1), layout.MaxW(640), layout.MinW(0), layout.Gap(8))
-	}, layout.Center(), layout.PadVH(0, 20))
+		ui.Column(c, body, layout.Grow(1), layout.MaxW(1160), layout.MinW(0), layout.Gap(8))
+	}, layout.Center(), layout.MinW(0), layout.PadVH(0, margin))
 }
 
 func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
-	location := homePath(w.home, conversation.CWD)
-	meta := compactDirectoryLabel(location) + " · " + composerModelLabel(w.composerState(view), conversation.Composer.Model) + " · 当前 CLI 登录"
-	ui.Row(c, func() {
-		agentBadge(c, provider.ID, 24)
+	modelName := composerModelLabel(w.composerState(view), conversation.Composer.Model)
+	w.agentContentHeader(c, provider.ID, conversation.CWD, modelName, func() {
 		if conversation.Owner.Surface == "chat" && view.title == "" && conversation.Title == "" && len(view.rows) == 0 {
 			switch choice := chatDropdown(c, provider.Name, []ui.MenuItem{
 				{Key: "claude", Label: "Claude Code", Icon: agentMenuIcon(c, "claude"), Disabled: provider.ID == "claude"},
@@ -67,14 +68,9 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 		} else {
 			ui.Text(c, provider.Name).Weight(text.Semibold).NoWrap()
 		}
-		ui.Tooltip(c, location, func() {
-			ui.Text(c, meta).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-		})
-		blocked := conversation.Owner.Surface != "chat" || conversation.Key.NativeID == "" || conversation.PendingHandoff.ID != "" ||
-			view.sending || view.host != nil && (view.host.Working || len(view.host.Pending) > 0)
-		if ui.Button(c, "在终端中继续").Icon(lucide.Terminal).Small().Disabled(blocked).Clicked() {
-			w.continueChatInTerminal(view, conversation, tab.ID)
-		}
+	}, "chat", w.chatTerminalSwitchBlocked(conversation, view), "", func() {
+		w.switchChatToTerminal(tab, conversation, view)
+	}, func() {
 		options := []ui.MenuItem{
 			{Key: "fork", Label: "分叉对话", Icon: lucide.GitFork, Disabled: conversation.Key.NativeID == "" ||
 				conversation.PendingHandoff.ID != "" || agent.SessionSupportFor(provider.ID).Fork != agent.Supported},
@@ -84,7 +80,7 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 			{Key: "close", Label: "关闭聊天标签", Icon: lucide.X},
 		}
 		switch ui.Dropdown(c, options).Trigger(ui.TriggerClick).Body(func() {
-			ui.Icon(c, lucide.Ellipsis).Size(16).Color(c.Theme.TextSecondary)
+			ui.IconButton(c, lucide.Ellipsis, "聊天操作").Size(22, 16).NoHoverBg()
 		}).Clicked() {
 		case "fork":
 			w.forkTerminalConversation(ipc.Control{SessionID: w.view.session, TabID: tab.ID,
@@ -101,8 +97,7 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 		case "close":
 			w.closeTab(tab.ID)
 		}
-	}, layout.H(44), layout.Middle(), layout.Gap(9), layout.PadVH(0, 14))
-	pickerDivider(c)
+	})
 }
 
 func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor) {
@@ -111,13 +106,13 @@ func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, vi
 		ui.Column(c, func() {
 			ui.Scroll(c, func() {
 				chatColumn(c, func() { w.chatWelcome(c, conversation, view, provider) })
-			}, layout.MaxH(max(120, c.Size().H-228)), layout.MinH(0))
+			}, layout.Stretch(), layout.MaxH(max(120, c.Size().H-228)), layout.MinH(0))
 		}, layout.Grow(1), layout.MinH(0), layout.Center()).Clip()
 		return
 	}
 	scroll := ui.Scroll(c, func() {
-		ui.Column(c, func() {
-			chatColumn(c, func() {
+		chatColumn(c, func() {
+			ui.Column(c, func() {
 				for _, event := range rows {
 					ui.Key(c, "chat-event-"+event.ID, func() { chatMessage(c, view, event) })
 				}
@@ -126,8 +121,9 @@ func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, vi
 						ui.Key(c, "chat-request-"+event.Request, func() { w.renderChatRequest(c, view, conversation, event) })
 					}
 				}
-			})
-		}, layout.PadVH(16, 0))
+			}, layout.PadVH(16, 0), layout.Gap(16), layout.MinW(0)).
+				Semantics(a11y.RoleGroup, "聊天消息列表")
+		})
 	}, layout.Grow(1), layout.MinH(0))
 	_, offset := scroll.Offset()
 	_, bottom := scroll.MaxOffset()
@@ -181,7 +177,7 @@ func chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent) {
 					ui.Text(c, message)
 				}
 				if event.Context != "" {
-					chatContextPreview(c, event.Context, view.expandedTools[event.ID], func() {
+					chatContextPreview(c, event.Context, view.expandedTools[event.ID], 20, func() {
 						view.expandedTools[event.ID] = !view.expandedTools[event.ID]
 					})
 				}
@@ -223,32 +219,41 @@ func (w *Window) chatWelcome(c *ui.Context, conversation model.Conversation, vie
 		{"帮我修一个报错", "粘贴错误信息或截图", "帮我分析并修复这个报错："},
 		{"写个脚本", "说明目标，先拟方案", "先帮我拟一个脚本方案。它需要做到："},
 	}
-	for start := 0; start < len(suggestions); start += 2 {
-		ui.Row(c, func() {
-			for _, suggestion := range suggestions[start : start+2] {
-				card := ui.Column(c, func() {
-					ui.Text(c, suggestion.title).Weight(text.Medium).NoWrap().Ellipsis()
-					ui.Text(c, suggestion.detail).Size(12).Secondary().NoWrap().Ellipsis()
-				}, layout.Grow(1), layout.MinW(0), layout.Gap(3), layout.PadVH(8, 10)).
-					Border(1, c.Theme.BorderSecondary).Radius(8).Semantics(a11y.RoleButton, suggestion.title)
-				action := card.Focusable(input.CursorPointer)
-				if action.Hovered {
-					card.Bg(c.Theme.ItemHoverBg)
-				}
-				if action.Clicked {
-					if view.draft == "" {
-						view.draft = suggestion.draft
-					}
-					if suggestion.title == "接着终端里的任务" {
-						w.attachChatTerminal(conversation, view)
-					}
-					view.focusComposer = true
-					w.scheduleChatDraft(conversation, view)
-					c.Invalidate()
-				}
-			}
-		}, layout.Gap(8))
+	cards := ui.Div(c, layout.Dir(layout.Column), layout.Gap(8), layout.MinW(0))
+	columns := 2
+	if width := cards.Rect().W; width >= 800 {
+		columns = 4
+	} else if width == 0 {
+		c.Invalidate()
 	}
+	cards.Body(func() {
+		for start := 0; start < len(suggestions); start += columns {
+			ui.Row(c, func() {
+				for _, suggestion := range suggestions[start : start+columns] {
+					card := ui.Column(c, func() {
+						ui.Text(c, suggestion.title).Weight(text.Medium).NoWrap().Ellipsis()
+						ui.Text(c, suggestion.detail).Size(12).Secondary().NoWrap().Ellipsis()
+					}, layout.Grow(1), layout.MinW(0), layout.Gap(3), layout.PadVH(8, 10)).
+						Border(1, c.Theme.BorderSecondary).Radius(8).Semantics(a11y.RoleButton, suggestion.title)
+					action := card.Focusable(input.CursorPointer)
+					if action.Hovered {
+						card.Bg(c.Theme.ItemHoverBg)
+					}
+					if action.Clicked {
+						if view.draft == "" {
+							view.draft = suggestion.draft
+						}
+						if suggestion.title == "接着终端里的任务" {
+							w.attachChatTerminal(conversation, view)
+						}
+						view.focusComposer = true
+						w.scheduleChatDraft(conversation, view)
+						c.Invalidate()
+					}
+				}
+			}, layout.Gap(8))
+		}
+	})
 }
 
 func (w *Window) attachChatTerminal(conversation model.Conversation, view *chatView) {
@@ -323,7 +328,7 @@ func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, vi
 	ui.Column(c, func() {
 		if view.context != "" {
 			ui.Row(c, func() {
-				chatContextPreview(c, view.context, view.contextOpen, func() { view.contextOpen = !view.contextOpen })
+				chatContextPreview(c, view.context, view.contextOpen, 28, func() { view.contextOpen = !view.contextOpen })
 				if ui.IconButton(c, lucide.X, "移除上下文").Size(24, 13).Clicked() {
 					view.context, view.contextOpen = "", false
 					w.scheduleChatDraft(conversation, view)
@@ -350,15 +355,15 @@ func (w *Window) chatComposer(c *ui.Context, conversation model.Conversation, vi
 		}
 		view.composerFocused = field.Focused()
 		w.chatComposerActions(c, conversation, view, provider)
-	}, layout.PadVH(6, 9), layout.Gap(4)).
-		Border(1, c.Theme.BorderSecondary).Radius(12)
+	}, layout.PadVH(8, 9), layout.Gap(4), layout.Shrink(0), layout.MinW(0)).
+		Border(1, c.Theme.BorderSecondary).Radius(12).Semantics(a11y.RoleGroup, "编辑消息")
 }
 
-func chatContextPreview(c *ui.Context, quoted string, open bool, toggle func()) {
+func chatContextPreview(c *ui.Context, quoted string, open bool, height float32, toggle func()) {
 	source, _, _ := strings.Cut(quoted, "\n")
 	source = strings.TrimPrefix(source, "来源：")
 	ui.Column(c, func() {
-		if ui.Button(c, model.SafeSummary(source)).Icon(lucide.Paperclip).Small().Text().Clicked() {
+		if ui.Button(c, model.SafeSummary(source)).Icon(lucide.Paperclip).Small().Text().Layout(layout.H(height), layout.PadVH(0, 4)).Clicked() {
 			toggle()
 			c.Invalidate()
 		}

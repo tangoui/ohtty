@@ -79,7 +79,7 @@ func (w *Window) groupAction(group model.Group, key string) {
 	}
 }
 
-func (w *Window) sidebarGroup(c *ui.Context, group model.Group, total, unread int, prefs sidebarPreferences) {
+func (w *Window) sidebarGroup(c *ui.Context, group model.Group, total, unread int) {
 	id := group.ID
 	title := group.Name
 	glyph := lucide.Folder
@@ -89,10 +89,6 @@ func (w *Window) sidebarGroup(c *ui.Context, group model.Group, total, unread in
 	if group.Auto && title == "~" {
 		title = "主目录"
 		glyph = lucide.House
-	}
-	height := float32(26)
-	if prefs.Compact {
-		height = 23
 	}
 	ui.Key(c, id, func() {
 		var header *ui.Box
@@ -120,14 +116,14 @@ func (w *Window) sidebarGroup(c *ui.Context, group model.Group, total, unread in
 					ui.Icon(c, disclosure).Size(10).Color(c.Theme.TextSecondary)
 				}
 				ui.Icon(c, glyph).Size(13).Color(c.Theme.TextSecondary)
-				ui.Text(c, title).Size(11).Weight(text.Semibold).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+				ui.Text(c, title).Size(12).Weight(text.Semibold).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 				ui.Text(c, fmt.Sprint(total)).Size(10).Secondary()
 				if unread != 0 {
 					ui.Text(c, fmt.Sprintf("• %d", unread)).Size(10).Color(c.Theme.Error.Base)
 				}
 			}
 			toolButton(c, lucide.Plus, "在 "+title+" 新建会话", w.client == nil, func() { w.createInGroup(group) })
-		}, layout.H(height), layout.PadVH(0, 5), layout.Gap(5), layout.Middle()).Semantics(a11y.RoleButton, "分组 "+title)
+		}, layout.H(sidebarGroupHeight), layout.PadVH(0, 8), layout.Gap(5), layout.Middle()).Semantics(a11y.RoleButton, "分组 "+title)
 		header.A11y(func(n *a11y.Node) {
 			n.Description = fmt.Sprintf("%d 个会话，%d 个待处理", total, unread)
 		})

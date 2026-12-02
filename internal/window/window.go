@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/client"
 	"github.com/tangoui/ohtty/internal/hookconfig"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -300,10 +299,11 @@ type Window struct {
 	gitSummaries                       map[string]gitTabSummary
 	tabDrag                            tabDrag
 	tabScrollActive                    bool
+	tabScrollTail                      float32
 	inspection                         inspectionView
 	settingsSection                    string
 	agentPicker                        agentPicker
-	agentPickerInventory               map[string][]agent.Inventory
+	agentPickerInventory               map[string]ipc.AgentInventoryUpdate
 	chats                              map[string]*chatView
 	agentTools                         agentToolsView
 	settingsSearch                     string
@@ -426,14 +426,25 @@ func (w *Window) connect() {
 			if err == nil && result.State != nil {
 				backoff = 100 * time.Millisecond
 				autoLaunch = false
+				var inventory ipc.Result
+				if remote.Welcome.Capabilities&ipc.AgentInventoryV1 != 0 {
+					inventoryCtx, stop := context.WithTimeout(w.ctx, time.Second)
+					_ = remote.Call(inventoryCtx, ipc.Control{Op: "agentInventory", AgentProbe: true}, &inventory)
+					stop()
+				}
 				w.post(func() {
 					if w.client != remote {
 						w.known = false
 						w.attention = model.Attention{}
+						w.agentPickerInventory = nil
+						w.agentTools.requestedAt = time.Time{}
 					}
 					w.client = remote
 					w.connection = "运行中"
 					w.update(*result.State)
+					if inventory.Inventory != nil {
+						w.updateAgentInventory(ipc.AgentInventoryUpdate{AgentInventoryStatus: *inventory.Inventory, Agents: inventory.Agents})
+					}
 					if w.settingsOpen {
 						w.openSettings()
 					}
@@ -478,6 +489,15 @@ func (w *Window) connect() {
 						w.post(func() {
 							if w.client == remote {
 								w.updateGitVersions(versions)
+							}
+						})
+					case <-remote.InventoryChanges():
+						updates := remote.TakeInventoryChanges()
+						w.post(func() {
+							if w.client == remote {
+								for _, update := range updates {
+									w.updateAgentInventory(update)
+								}
 							}
 						})
 					case <-remote.Done():
@@ -724,7 +744,7 @@ func (w *Window) shortcuts() {
 	}); err != nil {
 		log.Printf("chat send shortcut: %v", err)
 	}
-	bind("CmdOrCtrl+Shift+J", func() { w.confirmTerminalHandoff(w.view.pane) })
+	bind("CmdOrCtrl+Shift+J", w.switchAgentSurface)
 	bind("CmdOrCtrl+Shift+E", func() { w.openInspectionTab(model.FilesTab, nil) })
 	bind("CmdOrCtrl+Shift+G", func() { w.openInspectionTab(model.GitTab, nil) })
 	for key, step := range map[string]int{"F7": 1, "Shift+F7": -1} {

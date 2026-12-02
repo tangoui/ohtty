@@ -82,7 +82,7 @@ func TestConversationTabsRequireScopedIdentity(t *testing.T) {
 	}
 }
 
-func TestConversationTabAppearanceAndMenu(t *testing.T) {
+func TestConversationTabAppearanceAndHeader(t *testing.T) {
 	for _, style := range []struct {
 		name string
 		dark bool
@@ -151,20 +151,25 @@ func TestConversationTabAppearanceAndMenu(t *testing.T) {
 			}
 			assertForm("聊天")
 			capture("01-chat")
-			click(a11y.RoleButton, "修复续接 · 聊天形态菜单")
-			for _, label := range []string{"继续在终端", "继续用聊天", "分叉对话", "关闭当前形态"} {
-				find(a11y.RoleMenuItem, label)
+			if header := find(a11y.RoleGroup, "Agent 对话顶栏"); header.Bounds.H != 36 {
+				t.Fatalf("header height = %v, want 36", header.Bounds.H)
 			}
-			capture("02-menu")
+			find(a11y.RoleRadio, "聊天")
+			for _, label := range []string{"修复续接 · 聊天形态菜单", "修复续接 · 终端形态菜单"} {
+				if _, ok := driver.A11yFind(a11y.RoleButton, label); ok {
+					t.Fatalf("obsolete form menu %q", label)
+				}
+			}
 
 			// Supply the ownership update that the handoff RPC broadcasts, while
-			// exercising the real menu and selection with an offline UI driver.
+			// exercising the real segments and selection with an offline UI driver.
 			entry := w.state.Conversations["conversation"]
 			entry.Owner = model.ConversationOwner{Surface: "terminal", Instance: "pane", Generation: 2}
 			w.state.Conversations[entry.ID] = entry
-			click(a11y.RoleMenuItem, "继续在终端")
+			driver.Frame()
+			click(a11y.RoleRadio, "终端")
 			if w.view.pane != "pane" {
-				t.Fatalf("terminal menu selected pane %q", w.view.pane)
+				t.Fatalf("terminal segment selected pane %q", w.view.pane)
 			}
 			term := conversationFixtureTerminal(t, "Codex · 修复续接\r\n\r\n已接续同一个对话。\r\n")
 			w.terms = map[string]*paneView{"pane": {term: term, source: newPaneSource(t.Context(), "pane")}}
@@ -176,8 +181,7 @@ func TestConversationTabAppearanceAndMenu(t *testing.T) {
 			entry.Owner = model.ConversationOwner{Surface: "chat", Instance: "writer-2", Generation: 3}
 			w.state.Conversations[entry.ID] = entry
 			driver.Frame()
-			click(a11y.RoleButton, "修复续接 · 终端形态菜单")
-			click(a11y.RoleMenuItem, "继续用聊天")
+			click(a11y.RoleRadio, "聊天")
 			assertForm("聊天")
 			capture("04-back-to-chat")
 		})

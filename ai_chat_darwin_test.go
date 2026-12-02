@@ -234,11 +234,6 @@ for line in sys.stdin:
 		}
 		app := automation.Launch(t, ".", "--data-dir", root, "--session", session, "--appearance", appearance)
 		win := ohttyWindow(app)
-		switchForm := func(from, choice string) {
-			t.Helper()
-			win.FindContains(a11y.RoleButton, from+"形态菜单").Click()
-			win.Find(a11y.RoleMenuItem, choice).Click()
-		}
 		wantTabs := len(terminal.State.Session(session).Tabs)
 		generation := terminal.State.Conversations[conversation].Owner.Generation
 		for round := 0; round < 2; round++ {
@@ -255,7 +250,7 @@ for line in sys.stdin:
 				if provider == "codex" {
 					waitTerminalText(t, win, "Working (esc to interrupt)")
 				}
-				switchForm("终端", "继续用聊天")
+				win.Find(a11y.RoleRadio, "聊天").Click()
 			} else {
 				selected := win.FindContains(a11y.RoleTab, "").WithState(a11y.Selected)
 				bounds := selected.Bounds()
@@ -285,8 +280,7 @@ for line in sys.stdin:
 				idle.Close()
 				win.Find(a11y.RoleButton, "重试").Click()
 			}
-			win.FindContains(a11y.RoleButton, "在终端中继续").Wait()
-			win.FindContains(a11y.RoleButton, "聊天形态菜单").Wait()
+			win.Find(a11y.RoleRadio, "聊天").WaitState(a11y.Checked)
 			if win.FindContains(a11y.RoleText, "只读历史").Count() != 0 {
 				t.Fatal("chat exposed the old handoff banner")
 			}
@@ -337,8 +331,12 @@ for line in sys.stdin:
 					t.Fatal(err)
 				}
 			}
-			switchForm("聊天", "继续在终端")
-			win.FindContains(a11y.RoleButton, "终端形态菜单").Wait()
+			if round == 1 {
+				win.Press("CmdOrCtrl+Shift+J")
+			} else {
+				win.Find(a11y.RoleRadio, "终端").Click()
+			}
+			win.Find(a11y.RoleRadio, "终端").WaitState(a11y.Checked)
 			state = call(remote, ipc.Control{Op: "list"}).State
 			entry = state.Conversations[conversation]
 			if entry.Owner.Surface != "terminal" || entry.Owner.Generation != generation+2 ||

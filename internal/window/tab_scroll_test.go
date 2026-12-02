@@ -33,23 +33,38 @@ func overflowingTabBar(t *testing.T) (*Window, *ui.Driver) {
 
 func TestTabBarWheelScrollsBothAxes(t *testing.T) {
 	w, d := overflowingTabBar(t)
-	tab := func() a11y.Node {
+	firstVisible := func() a11y.Node {
 		d.Settle()
-		n, ok := d.A11yFind(a11y.RoleTab, "tab-02")
+		view, ok := d.A11yFind(a11y.RoleTabList, "会话标签")
 		if !ok {
-			t.Fatal("second tab not found")
+			t.Fatal("tab list not found")
 		}
-		return *n
+		for i := 1; i <= 12; i++ {
+			tab, ok := d.A11yFind(a11y.RoleTab, fmt.Sprintf("tab-%02d", i))
+			if !ok || tab.Bounds.X+tab.Bounds.W <= view.Bounds.X+tabLeadingGutter {
+				continue
+			}
+			if tab.Bounds.X != view.Bounds.X+tabLeadingGutter {
+				t.Fatalf("leading tab %q starts at %v in %v", tab.Name, tab.Bounds, view.Bounds)
+			}
+			return *tab
+		}
+		t.Fatal("no visible tab")
+		return a11y.Node{}
 	}
-	start := tab()
+	start := firstVisible()
 	at := geom.Pt(start.Bounds.X+10, start.Bounds.Y+10)
 	d.Inject(input.Scroll{Pos: at, DX: 33, DY: 2})
-	if dx := start.Bounds.X - tab().Bounds.X; dx != 33 {
-		t.Fatalf("horizontal wheel moved tabs by %v, want 33", dx)
+	if tab := firstVisible(); tab.Name != "tab-02" {
+		t.Fatalf("horizontal gesture led with %q, want tab-02", tab.Name)
 	}
 	d.Scroll(at, 35)
-	if dx := start.Bounds.X - tab().Bounds.X; dx != 68 {
-		t.Fatalf("vertical wheel moved tabs by %v, want cumulative 68", dx)
+	if tab := firstVisible(); tab.Name != "tab-03" {
+		t.Fatalf("vertical wheel led with %q, want tab-03", tab.Name)
+	}
+	d.Scroll(at, -35)
+	if tab := firstVisible(); tab.Name != "tab-02" {
+		t.Fatalf("reverse wheel led with %q, want tab-02", tab.Name)
 	}
 	if w.tabs.active != "tab-01" {
 		t.Fatal("scrolling changed the active tab")

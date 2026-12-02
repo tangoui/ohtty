@@ -68,6 +68,42 @@ func (d *Daemon) remoteAgents(request ipc.Control) ipc.Result {
 	return ipc.Result{Agents: inventory}
 }
 
+func scanRemoteInventory(ctx context.Context, term *terminal, force bool, prior inventoryData) (inventoryData, error) {
+	if term == nil {
+		return inventoryData{}, errors.New("请先连接此主机的 SSH 终端")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 13*time.Second)
+	defer cancel()
+	peer, err := dialRemoteTool(ctx, term)
+	if err != nil {
+		return inventoryData{}, err
+	}
+	defer peer.Close()
+	if peer.Welcome.Capabilities&ipc.AgentToolsV1 == 0 {
+		return inventoryData{}, errors.New("此 SSH 宿主版本较旧，请打开新的 SSH 标签页")
+	}
+	request := ipc.Control{Op: "sshTool", Name: "agentInventory", AgentProbe: true}
+	if peer.Welcome.Capabilities&ipc.AgentInventoryV1 != 0 {
+		scan := prior.Scan
+		if force {
+			scan.LoginPath, scan.LoginPathAt = "", time.Time{}
+		}
+		request.AgentInventory = &scan
+	}
+	var result ipc.Result
+	if err := peer.Call(ctx, request, &result); err != nil {
+		return inventoryData{}, err
+	}
+	if result.InventoryScan != nil {
+		return inventoryData{Agents: result.Agents, Scan: *result.InventoryScan}, nil
+	}
+	if result.RemoteOutput == nil {
+		return inventoryData{}, ipc.ErrProtocol
+	}
+	items, _ := agent.ParseRemoteInventory(agent.Catalog(), string(result.RemoteOutput.Data))
+	return inventoryData{Agents: items}, nil
+}
+
 func (d *Daemon) remoteAgentTerminal(request ipc.Control) ipc.Result {
 	term, host, directory := d.findRemoteHost(request)
 	if host == "" || request.AgentName == "" {

@@ -60,33 +60,38 @@ func (w *Window) tabbar(c *ui.Context) *model.Session {
 			toolButton(c, icon.PanelLeft, "展开侧栏", false, w.toggleSidebar)
 		}
 		var tabs *ui.ScrollBox
+		var strip *ui.Box
 		inset := titleControlBottomInset()
 		ui.ConfigProvider(c).Components(theme.Components{Scrollbar: theme.ScrollbarToken{
 			TrackInset: 1, Thickness: 3, ThumbRadius: 1.5,
 		}}).Body(func() {
 			tabs = ui.ScrollH(c, func() {
-				ui.Row(c, func() {
+				strip = ui.Row(c, func() {
 					for _, entry := range entries {
 						ui.Key(c, entry.id, func() { bounds = append(bounds, w.drawTab(c, *session, entry, titles[entry.id])) })
 					}
-				}, layout.H(workspaceTitleHeight-inset), layout.Middle(), layout.Gap(3))
+				}, layout.H(workspaceTitleHeight-inset), layout.Middle(), layout.Gap(3),
+					layout.Padding(geom.Insets{Left: tabLeadingGutter, Right: w.tabScrollTail}))
 			}, layout.Fill(), layout.H(workspaceTitleHeight), layout.MinW(0),
 				layout.Self(layout.AlignStart), layout.Margin(geom.Insets{Bottom: -inset}))
 		})
 		tabs.Semantics(a11y.RoleTabList, "会话标签")
 		w.wheelTabs(c, tabs)
-		w.scrollActiveTab(tabs, bounds)
+		w.alignTabScroll(c, tabs, bounds)
+		if strip != nil {
+			w.paintTabLeadingFade(c, strip, tabs)
+		}
 		w.finishTabDrag(c, tabs, bounds)
 		session = w.state.Session(w.view.session)
 		if session != nil {
-			w.tabOverflow(c)
-			w.tabCreationControls(c)
 			if current := w.currentTab(session); current != nil && current.Kind == model.SSHTab && w.remoteToolsAvailable() {
 				toolButton(c, lucide.ArrowLeftRight, "SSH 端口转发", false, w.showForwards)
 			}
+			w.tabOverflow(c)
+			w.tabCreationControls(c)
 		}
 	}, layout.H(workspaceTitleHeight), layout.Gap(4), layout.Middle(),
-		layout.Padding(geom.Insets{Left: 12, Right: 12, Bottom: titleControlBottomInset()}))
+		layout.Padding(geom.Insets{Left: 2, Right: 8, Bottom: titleControlBottomInset()}))
 	return session
 }
 
@@ -207,11 +212,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 		rename = projection.group.chat
 	}
 	editing := w.renameTabID == id || w.renameTabID == rename.ID
-	cap := float32(164)
-	if projection.group != nil {
-		cap = 220
-	}
-	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.MinW(72), layout.MaxW(cap), layout.Shrink(0), layout.Middle(), layout.Gap(6))
+	tab := ui.Div(c, layout.Dir(layout.Row), layout.H(tabPillHeight), layout.MinW(72), layout.MaxW(tabMaxWidth), layout.Shrink(0), layout.Middle(), layout.Gap(6))
 	if !editing {
 		tab.Style(layout.PadVH(0, 10))
 	}
@@ -252,37 +253,17 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 			w.tabRenameInput(c, s, rename, title)
 			return
 		}
-		if projection.group != nil {
-			agentBadge(c, projection.group.provider, 14)
-		} else if id := w.tabBrandAgent(s, entry); id != "" {
-			agentBadge(c, id, 14)
-		} else {
-			ui.Icon(c, tabKindIcon(entry.Kind)).Size(14).Color(c.Theme.TextSecondary)
-		}
-		w.sshHostDot(c, entry.HostID)
+		w.workspaceTabIcon(c, projection, w.tabVisualAgent(s, projection), state)
 		// Center the x-height within the pill instead of the font line box.
 		label := ui.Text(c, title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
 			layout.Margin(geom.Insets{Bottom: 2}))
 		if w.tabs.active == id {
-			label.Weight(text.Medium)
+			label.Weight(text.Weight(560))
 		} else {
 			label.Secondary()
 		}
-		if state.projectBadge() {
-			state.marker(c)
-		}
-		if projection.group != nil {
-			menuAction = w.conversationMenu(c, s, projection, title, 20)
-		} else if entry.Kind == model.SSHTab && w.remoteToolsAvailable() {
+		if entry.Kind == model.SSHTab && w.remoteToolsAvailable() {
 			menuAction = w.sshFileMenu(c, s, entry, title, true)
-		} else if movedToChat {
-			ui.Tooltip(c, "已转到聊天", func() {
-				ui.Icon(c, lucide.ArrowUpRight).Size(12).Color(c.Theme.Primary.Base)
-			})
-		} else if chatPane != "" {
-			ui.Tooltip(c, "可转聊天", func() {
-				ui.Icon(c, lucide.MessageCircle).Size(12).Color(c.Theme.Primary.Base)
-			})
 		}
 		if count := w.gitSummaries[id].count; entry.Kind == model.GitTab && count > 0 {
 			ui.Tag(c, strconv.Itoa(count)).Size(ui.Small).Color("secondary")
@@ -308,11 +289,8 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 		if accent := w.terminalAppearance().Accent; accent != "" && accent != windowAccents[0].color {
 			background = theme.Mix(background, c.Theme.Primary.Base, .17)
 		}
-		tab.A11yState(a11y.Selected).Bg(background)
-		if !c.Theme.Dark {
-			tab.Border(1, theme.RGBA(0, 0, 0, .08)).
-				Shadow([]paint.Shadow{{Y: 1, Blur: 2, Color: theme.RGBA(0, 0, 0, .04)}})
-		}
+		tab.A11yState(a11y.Selected).Bg(background).Border(1, c.Theme.BorderSecondary).
+			Shadow([]paint.Shadow{{Y: 1, Blur: 2, Color: theme.RGBA(0, 0, 0, .04)}})
 	case interaction.Hovered:
 		if c.Theme.Dark {
 			tab.Bg(theme.RGBA(255, 255, 255, .05))
@@ -432,7 +410,9 @@ func (w *Window) tabDirectory(session model.Session, tab model.Tab) string {
 
 const (
 	workspaceTitleHeight = 38
-	tabPillHeight        = 26
+	tabPillHeight        = 28
+	tabMaxWidth          = 180
+	tabLeadingGutter     = 8
 )
 
 func titleControlBottomInset() float32 {
@@ -483,29 +463,98 @@ func (w *Window) finishTabDrag(c *ui.Context, scroll *ui.ScrollBox, bounds []tab
 	}
 }
 
-func (w *Window) scrollActiveTab(scroll *ui.ScrollBox, bounds []tabBounds) {
+// Keep the scroll viewport on a tab boundary. The tail is only as wide as
+// needed to reveal the last tab without leaving a fragment at the leading edge.
+func (w *Window) alignTabScroll(c *ui.Context, scroll *ui.ScrollBox, bounds []tabBounds) {
 	view := scroll.Rect()
+	if len(bounds) == 0 || view.W == 0 || bounds[len(bounds)-1].rect.W == 0 {
+		return
+	}
+	painted, _ := scroll.PaintedOffset()
+	offset, _ := scroll.Offset()
+	tabStart := func(tab tabBounds) float64 {
+		distance := tab.rect.X - view.X
+		if c.IsRTL() {
+			distance = view.Right() - tab.rect.Right()
+		}
+		return painted + float64(distance-tabLeadingGutter)
+	}
+	last := bounds[len(bounds)-1]
+	minimumEnd := tabStart(last) + float64(tabLeadingGutter+last.rect.W-view.W)
+	nextBoundary := func(want float64) float64 {
+		for _, tab := range bounds {
+			if start := tabStart(tab); start >= want-.5 {
+				return max(0, start)
+			}
+		}
+		return max(0, tabStart(last))
+	}
+	previousBoundary := func(want float64) float64 {
+		for i := len(bounds) - 1; i >= 0; i-- {
+			if start := tabStart(bounds[i]); start <= want+.5 {
+				return max(0, start)
+			}
+		}
+		return 0
+	}
+	end := nextBoundary(max(0, minimumEnd))
+	tail := float32(end - max(0, minimumEnd))
+	if math.Abs(float64(tail-w.tabScrollTail)) > .5 {
+		w.tabScrollTail = tail
+		c.Invalidate()
+		return
+	}
+
 	target := w.renameTabID
 	if target == "" && w.tabScrollActive {
 		target = w.tabs.active
 	}
-	if target == "" || view.W == 0 {
+	if target != "" {
+		for _, tab := range bounds {
+			if tab.id != target && !slices.Contains(tab.members, target) {
+				continue
+			}
+			start := tabStart(tab)
+			switch {
+			case start < offset-.5:
+				offset = start
+			case start+float64(tabLeadingGutter+tab.rect.W) > offset+float64(view.W)+.5:
+				offset = nextBoundary(start + float64(tabLeadingGutter+tab.rect.W-view.W))
+			}
+			w.tabScrollActive = false
+			break
+		}
+	}
+	aligned := nextBoundary(offset)
+	if offset < painted-.5 {
+		aligned = previousBoundary(offset)
+	}
+	aligned = min(aligned, end)
+	if math.Abs(aligned-offset) > .5 || math.Abs(offset-painted) > .5 {
+		scroll.ScrollTo(aligned, 0)
+	}
+}
+
+func (w *Window) paintTabLeadingFade(c *ui.Context, strip *ui.Box, scroll *ui.ScrollBox) {
+	offset, _ := scroll.PaintedOffset()
+	if offset <= .5 {
 		return
 	}
-	for _, tab := range bounds {
-		if (tab.id != target && !slices.Contains(tab.members, target)) || tab.rect.W == 0 {
-			continue
-		}
-		offset, _ := scroll.PaintedOffset()
-		if tab.rect.X < view.X {
-			scroll.ScrollTo(offset+float64(tab.rect.X-view.X), 0)
-		}
-		if end := tab.rect.X + tab.rect.W; end > view.X+view.W {
-			scroll.ScrollTo(offset+float64(end-view.X-view.W), 0)
-		}
-		w.tabScrollActive = false
-		return
+	view := scroll.Rect()
+	fade := geom.R(view.X, view.Y, tabLeadingGutter, workspaceTitleHeight-titleControlBottomInset())
+	start, end := fade.X, fade.Right()
+	if c.IsRTL() {
+		fade.X = view.Right() - tabLeadingGutter
+		start, end = fade.Right(), fade.X
 	}
+	background := c.Theme.BgLayout
+	edge := theme.Mix(background, c.Theme.TextSecondary, .12)
+	strip.PaintOver(func(list *paint.List, _ geom.Rect) {
+		list.Add(paint.LinearGradient{
+			Rect: fade, P0: geom.Pt(start, fade.Y), P1: geom.Pt(end, fade.Y),
+			From: edge, To: background,
+		})
+	})
 }
 
 func (w *Window) wheelTabs(c *ui.Context, tabs *ui.ScrollBox) {
@@ -550,7 +599,7 @@ func (w *Window) drawTabRenameInput(c *ui.Context, s model.Session, tab model.Ta
 	submitted := field.Submitted()
 	font := c.ThemeFor(theme.CompInput).Components.Input.InputFontSizeSM
 	width := text.Measure(w.renameTabName, text.Style{Size: font, FontFamily: c.Theme.FontFamily}, text.Options{NoWrap: true}).W + 42
-	field.Layout(layout.H(tabPillHeight), layout.W(max(72, min(164, width))), layout.Shrink(0))
+	field.Layout(layout.H(tabPillHeight), layout.W(max(72, min(tabMaxWidth, width))), layout.Shrink(0))
 	if field.Changed() {
 		c.Invalidate()
 	}

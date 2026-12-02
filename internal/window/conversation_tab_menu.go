@@ -6,7 +6,6 @@ import (
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
-	"github.com/tangoui/tango/ui/layout"
 )
 
 func (w *Window) conversationMenuItems(session model.Session, entry conversationTab) []ui.MenuItem {
@@ -46,18 +45,6 @@ func (w *Window) conversationMenuItems(session model.Session, entry conversation
 		{Divider: true},
 		{Key: "close", Label: "关闭当前形态", Icon: lucide.X, Disabled: pending},
 	}
-}
-
-func (w *Window) conversationMenu(c *ui.Context, session model.Session, entry conversationTab, title string, height float32) bool {
-	menu := ui.Dropdown(c, w.conversationMenuItems(session, entry)).Trigger(ui.TriggerClick).Body(func() {
-		ui.Button(c, entry.shape()).Small().Icon(lucide.ChevronDown).
-			A11yLabel(title+" · "+entry.shape()+"形态菜单").Layout(layout.H(height), layout.Shrink(0))
-	})
-	action := menu.Clicked()
-	if action != "" {
-		w.conversationAction(session, entry, action)
-	}
-	return action != ""
 }
 
 func (w *Window) conversationAction(session model.Session, entry conversationTab, action string) {

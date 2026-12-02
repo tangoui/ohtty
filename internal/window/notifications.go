@@ -170,7 +170,11 @@ func (w *Window) appearance(pane model.Pane) statusAppearance {
 		state.attention = e.Unread
 		return state
 	}
-	return paneAppearance(pane, w.activities[pane.ID])
+	activity := w.activities[pane.ID]
+	if activity == 0 && pane.Command.Kind == model.Shell && pane.Status == model.Running && pane.Foreground == "" {
+		activity = activityIdle
+	}
+	return paneAppearance(pane, activity)
 }
 
 func (w *Window) attentionTime(s model.Session) uint64 {

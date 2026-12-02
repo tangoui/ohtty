@@ -5,10 +5,35 @@ import (
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 )
+
+func TestAgentInventoryUpdatesOpenPickerInPlace(t *testing.T) {
+	w := Window{agentPicker: agentPicker{
+		open: true, loading: true, selected: "codex", query: "co",
+		scope: pickerScope{Host: "local"}, choice: model.AgentLaunchChoice{AgentID: "codex", Surface: "chat"},
+	}}
+	rows := []agent.Inventory{{Tool: agent.Descriptor{ID: "codex"}, GUI: agent.Instance{Path: "/bin/codex"}}}
+	w.updateAgentInventory(ipc.AgentInventoryUpdate{
+		AgentInventoryStatus: ipc.AgentInventoryStatus{Host: "local", Revision: 2}, Agents: rows,
+	})
+	w.updateAgentInventory(ipc.AgentInventoryUpdate{
+		AgentInventoryStatus: ipc.AgentInventoryStatus{Host: "local", Revision: 1, Refreshing: true},
+	})
+	w.updateAgentInventory(ipc.AgentInventoryUpdate{
+		AgentInventoryStatus: ipc.AgentInventoryStatus{Host: "remote", Revision: 3, Refreshing: true},
+	})
+	p := w.agentPicker
+	if !p.open || p.loading || len(p.items) != 1 || p.selected != "codex" || p.query != "co" || p.choice.Surface != "chat" {
+		t.Fatalf("picker lost its state during refresh: %+v", p)
+	}
+	if len(w.agentTools.rows) != 1 {
+		t.Fatalf("AI Tools did not receive the inventory: %+v", w.agentTools.rows)
+	}
+}
 
 func TestAgentPickerGroupsAndSearch(t *testing.T) {
 	p := agentPicker{

@@ -18,15 +18,17 @@ var (
 )
 
 type Client struct {
-	peer      *ipc.Peer
-	Welcome   ipc.Welcome
-	mu        sync.Mutex
-	pending   map[uint64]*pendingResult
-	streams   map[uint64]*Stream
-	state     chan model.State
-	attention chan model.Attention
-	git       chan map[string]uint64
-	next      atomic.Uint64
+	peer          *ipc.Peer
+	Welcome       ipc.Welcome
+	mu            sync.Mutex
+	pending       map[uint64]*pendingResult
+	streams       map[uint64]*Stream
+	state         chan model.State
+	attention     chan model.Attention
+	git           chan map[string]uint64
+	inventoryWake chan struct{}
+	inventory     map[string]ipc.AgentInventoryUpdate
+	next          atomic.Uint64
 }
 
 func Dial(ctx context.Context, profile ipc.Profile) (*Client, error) {
@@ -45,6 +47,7 @@ func Dial(ctx context.Context, profile ipc.Profile) (*Client, error) {
 		peer: ipc.NewPeer(conn), Welcome: welcome, pending: make(map[uint64]*pendingResult),
 		streams: make(map[uint64]*Stream), state: make(chan model.State, 1),
 		attention: make(chan model.Attention, 1), git: make(chan map[string]uint64, 1),
+		inventoryWake: make(chan struct{}, 1),
 	}
 	go c.read()
 	return c, nil
@@ -55,6 +58,16 @@ func (c *Client) Done() <-chan struct{}                { return c.peer.Done() }
 func (c *Client) Changes() <-chan model.State          { return c.state }
 func (c *Client) Attention() <-chan model.Attention    { return c.attention }
 func (c *Client) GitUpdates() <-chan map[string]uint64 { return c.git }
+
+func (c *Client) InventoryChanges() <-chan struct{} { return c.inventoryWake }
+
+func (c *Client) TakeInventoryChanges() map[string]ipc.AgentInventoryUpdate {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	updates := c.inventory
+	c.inventory = nil
+	return updates
+}
 
 func (c *Client) Call(ctx context.Context, request ipc.Control, result *ipc.Result) error {
 	return c.call(ctx, c.next.Add(1), request, result, nil)
@@ -177,6 +190,23 @@ func (c *Client) read() {
 			default:
 			}
 			c.git <- versions
+		case ipc.AgentInventoryChanged:
+			var update ipc.AgentInventoryUpdate
+			if c.Welcome.Capabilities&ipc.AgentInventoryV1 == 0 || ipc.Decode(f.Payload, &update) != nil {
+				return
+			}
+			c.mu.Lock()
+			if c.inventory == nil {
+				c.inventory = make(map[string]ipc.AgentInventoryUpdate)
+			}
+			if update.Revision > c.inventory[update.Host].Revision {
+				c.inventory[update.Host] = update
+			}
+			c.mu.Unlock()
+			select {
+			case c.inventoryWake <- struct{}{}:
+			default:
+			}
 		case ipc.AttachStart, ipc.ReplayChunk, ipc.ReplayEnd, ipc.Output, ipc.GridResize, ipc.StreamEnd:
 			c.mu.Lock()
 			s := c.streams[f.Stream]

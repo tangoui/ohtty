@@ -1,0 +1,107 @@
+package window
+
+import (
+	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/icon/lucide"
+	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/paint"
+	"github.com/tangoui/tango/ui/theme"
+)
+
+const (
+	sidebarSessionHeight = 32
+	sidebarChildHeight   = 28
+	sidebarGroupHeight   = 28
+	workspaceDotSize     = 6
+)
+
+func (w *Window) tabVisualAgent(session model.Session, entry conversationTab) agent.ID {
+	if entry.pane != nil {
+		if brand := entry.pane.BrandAgent(); brand != "" {
+			return brand
+		}
+	}
+	if brand := w.tabBrandAgent(session, entry.tab); brand != "" {
+		return brand
+	}
+	if entry.group != nil {
+		return entry.group.provider
+	}
+	return ""
+}
+
+func (w *Window) workspaceTabIcon(c *ui.Context, entry conversationTab, brand agent.ID, status statusAppearance) {
+	switch {
+	case brand != "":
+		agentBadge(c, brand, workspaceAgentIconSize)
+	case entry.tab.IsTerminal():
+		w.terminalStatusDot(c, status, entry.tab.HostID)
+	default:
+		ui.Icon(c, tabKindIcon(entry.tab.Kind)).Size(workspaceAgentIconSize).Color(c.Theme.TextSecondary)
+	}
+}
+
+func (a statusAppearance) sidebarProblem() bool {
+	return a.waiting || a.tag == "error" || a.shape == markerRing || a.shape == markerSquare
+}
+
+func (a statusAppearance) sidebarDone() bool {
+	return a.tag == "success" || a.label == "已退出"
+}
+
+func (w *Window) terminalStatusDot(c *ui.Context, status statusAppearance, hostID string) {
+	color := c.Theme.TextTertiary
+	switch {
+	case status.sidebarProblem():
+		color = c.Theme.Error.Base
+	case status.sidebarDone():
+		color = c.Theme.Success.Base
+	case status.tag == "processing":
+		color = theme.Hex("#2563eb")
+		if c.Theme.Dark {
+			color = theme.Hex("#60a5fa")
+		}
+	}
+	ui.Row(c, func() {
+		hostColor, hasHostColor := sshHostColor(w.state.SSHHost(hostID))
+		dot := func() {
+			ui.Div(c, layout.Size(workspaceDotSize, workspaceDotSize), layout.Shrink(0)).Bg(color).Radius(workspaceDotSize / 2).A11yHidden()
+		}
+		if hasHostColor {
+			ui.Row(c, dot, layout.Size(10, 10), layout.Center(), layout.Middle(), layout.Shrink(0)).
+				Radius(5).Border(1, hostColor).A11yHidden()
+		} else {
+			dot()
+		}
+	}, layout.Size(workspaceAgentIconSize, workspaceAgentIconSize), layout.Center(), layout.Middle(), layout.Shrink(0)).A11yHidden()
+}
+
+func sidebarStatusMarker(c *ui.Context, status statusAppearance) {
+	switch {
+	case status.sidebarProblem():
+		ui.Div(c, layout.Size(workspaceDotSize, workspaceDotSize), layout.Shrink(0)).
+			Bg(c.Theme.Error.Base).Radius(workspaceDotSize / 2).A11yHidden()
+	case status.sidebarDone():
+		ui.Icon(c, lucide.Check).Size(12).Color(c.Theme.TextTertiary)
+	}
+}
+
+func sidebarModeMarker(c *ui.Context, chat, selected bool) {
+	glyph := lucide.Terminal
+	if chat {
+		glyph = lucide.CircleDashed
+	}
+	marker := ui.Row(c, func() {
+		ui.Icon(c, glyph).Size(13).Color(c.Theme.TextTertiary)
+	}, layout.Size(18, 18), layout.Center(), layout.Middle(), layout.Shrink(0)).Radius(5).A11yHidden()
+	if selected {
+		marker.Bg(c.Theme.ItemHoverBg)
+	}
+}
+
+func styleSelectedSidebarRow(c *ui.Context, row *ui.Box) {
+	row.Bg(activeTabBackground(c.Theme)).Border(1, c.Theme.BorderSecondary).
+		Shadow([]paint.Shadow{{Y: 1, Blur: 2, Color: theme.RGBA(0, 0, 0, .05)}})
+}

@@ -22,19 +22,6 @@ func (p sidebarPreferences) cardsFor(group string) bool {
 	return p.Mode == sidebarCards || group == "attention" && !p.PlainAttention
 }
 
-func (p sidebarPreferences) rowHeight(group string) float32 {
-	if p.cardsFor(group) {
-		if p.Compact {
-			return 34
-		}
-		return 44
-	}
-	if p.Compact {
-		return 24
-	}
-	return 30
-}
-
 func (w *Window) sidebarPreferences() sidebarPreferences {
 	prefs := w.sidebarPrefs
 	if w.manager != nil {

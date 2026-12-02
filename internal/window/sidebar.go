@@ -87,7 +87,7 @@ func (w *Window) sidebar(c *ui.Context) {
 					ui.Row(c, func() {}, layout.H(gap)).A11yHidden()
 				}
 				sidebarSection(c, prefs.cardsFor(group.ID), prefs, false, func() {
-					w.sidebarGroup(c, group, totals[group.ID], unreadByGroup[group.ID], prefs)
+					w.sidebarGroup(c, group, totals[group.ID], unreadByGroup[group.ID])
 					if !group.Collapsed {
 						w.drawSidebarHostRows(c, group.ID, groups[group.ID], remember)
 					}
@@ -277,7 +277,7 @@ func (w *Window) keepSidebarPosition(c *ui.Context, scroll *ui.ScrollBox, prefs 
 	if w.sidebarRenderedAnchor != prefs {
 		for _, row := range w.sidebarTargets {
 			if row.id == w.sidebarTop.id && row.group == w.sidebarTop.group && row.rect.H > 0 {
-				if row.kind == "session" && row.rect.H != prefs.rowHeight(row.group) {
+				if row.kind == "session" && row.rect.H != sidebarSessionHeight {
 					c.Invalidate()
 					return
 				}
@@ -364,41 +364,27 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 		title := w.sessionTitle(s)
 		meta, full, _ := w.sidebarMetadata(s, state, c.Now())
 		identity := w.sidebarIdentity(s)
-		cards := prefs.cardsFor(group)
-		height := prefs.rowHeight(group)
-		tileSize, titleSize, metaSize := float32(21), float32(13), float32(11)
-		if cards {
-			tileSize = 28
-		}
+		height := float32(sidebarSessionHeight)
+		titleSize := float32(13)
 		if prefs.Compact {
-			tileSize, titleSize, metaSize = 18, 12, 10
-			if cards {
-				tileSize = 24
-			}
+			titleSize = 12
 		}
 		selected := w.view.session == s.ID
-		weight := text.Medium
-		if selected {
-			weight = text.Semibold
-		}
 		ui.Tooltip(c, title+" · "+full, func() {
-			row := ui.Div(c, layout.H(height), layout.PadVH(0, 5))
+			row := ui.Div(c, layout.H(height), layout.PadVH(0, 8))
 			row.Semantics(a11y.RoleButton, title).A11y(func(node *a11y.Node) { node.Description = full })
 			action := row.Focusable(input.CursorPointer)
 			rect = row.Rect()
 			w.trackSidebarDrag(c, row, action, sidebarDropTarget{id: s.ID, group: group, kind: "session"})
 			row.Body(func() {
 				ui.Row(c, func() {
-					tile := ui.Row(c, func() {
-						identity.drawIcon(c)
-					}, layout.Size(tileSize, tileSize), layout.Center(), layout.Shrink(0))
-					if cards {
-						tile.Bg(theme.Mix(c.Theme.BgContainer, identity.color(c.Theme), .12)).Radius(6)
-					}
-					if color, ok := sshHostColor(w.state.SSHHost(w.sessionSSHHost(s))); ok {
-						tile.PaintOver(func(list *paint.List, rect geom.Rect) {
-							list.Fill(geom.R(rect.X, rect.Y, 5, 5), geom.Rad(3), color)
-						})
+					switch {
+					case identity.brand != "":
+						agentBadge(c, identity.brand, workspaceAgentIconSize)
+					case len(s.Tabs) == 0 || s.Tabs[0].IsTerminal():
+						w.terminalStatusDot(c, state, w.sessionSSHHost(s))
+					default:
+						ui.Icon(c, identity.glyph).Size(workspaceAgentIconSize).Color(c.Theme.TextSecondary)
 					}
 					switch {
 					case w.renameID == s.ID:
@@ -406,16 +392,10 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 					case w.dirEditID == s.ID:
 						w.sessionDirectoryInput(c, s)
 					default:
-						content := func() {
-							ui.Text(c, title).Size(titleSize).Weight(weight).NoWrap().Ellipsis().Layout(layout.MinW(0))
-							if meta != "" {
-								ui.Text(c, meta).Size(metaSize).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
-							}
-						}
-						if cards {
-							ui.Column(c, content, layout.Grow(1), layout.MinW(0))
-						} else {
-							ui.Row(c, content, layout.Grow(1), layout.MinW(0), layout.Middle(), layout.Gap(6))
+						ui.Text(c, title).Size(titleSize).Weight(text.Weight(560)).NoWrap().Ellipsis().
+							Layout(layout.Grow(1), layout.MinW(0))
+						if meta != "" {
+							ui.Text(c, meta).Size(11).Color(c.Theme.TextTertiary).NoWrap().Layout(layout.Shrink(0))
 						}
 					}
 					ui.Row(c, func() {
@@ -426,7 +406,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 							w.sidebarTreeToggle(c, s, title, len(entries))
 						}
 					}, layout.Shrink(0), layout.Middle())
-				}, layout.H(height), layout.Middle(), layout.Gap(6))
+				}, layout.H(height), layout.Middle(), layout.Gap(8))
 			})
 			if w.client != nil {
 				if point, ok := c.ContextMenuFor(row.ID()); ok {
@@ -436,10 +416,12 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 			if selected {
 				row.A11yState(a11y.Selected)
 			}
-			if action.Hovered {
+			if selected && !w.sessionExpanded(s.ID) {
+				styleSelectedSidebarRow(c, row)
+			} else if action.Hovered {
 				row.Bg(c.Theme.ItemHoverBg)
 			}
-			row.Radius(6)
+			row.Radius(7)
 			if action.FocusVisible {
 				row.Border(1, c.Theme.FocusRing)
 			}
@@ -460,16 +442,11 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 		}).Placement("right").Style(layout.Stretch(), layout.MinW(0))
 		if len(s.Tabs) != 0 && w.sessionExpanded(s.ID) {
 			titles := w.visibleTabTitles(s, entries, true)
-			// With the guide, gap, and tab padding, the tab icon starts
-			// on the same vertical axis as the session title.
-			ui.Row(c, func() {
-				ui.Div(c, layout.W(1), layout.Stretch(), layout.Shrink(0)).Bg(c.Theme.BorderSecondary).A11yHidden()
-				ui.Column(c, func() {
-					for _, entry := range entries {
-						w.sidebarTabRow(c, s, entry, titles[entry.id], prefs)
-					}
-				}, layout.Grow(1), layout.MinW(0))
-			}, layout.Margin(geom.Insets{Left: tileSize - 1, Top: 2, Bottom: 3}), layout.Gap(4), layout.Stretch())
+			ui.Column(c, func() {
+				for _, entry := range entries {
+					w.sidebarTabRow(c, s, entry, titles[entry.id], prefs)
+				}
+			}, layout.Stretch(), layout.MinW(0))
 		}
 	})
 	return rect
@@ -503,9 +480,9 @@ func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string,
 
 func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conversationTab, title string, prefs sidebarPreferences) {
 	tab := entry.tab
-	height, font := float32(25), float32(12)
+	font := float32(12)
 	if prefs.Compact {
-		height, font = 21, 11
+		font = 11
 	}
 	ui.Key(c, entry.id, func() {
 		state := w.conversationStatus(entry)
@@ -514,29 +491,32 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 			selected = !slices.ContainsFunc(entry.children, func(child conversationTab) bool { return child.group != nil && child.pane.ID == w.view.pane })
 		}
 		menuAction := false
+		brand := w.tabVisualAgent(session, entry)
 		row := ui.Row(c, func() {
-			if entry.group != nil {
-				agentBadge(c, entry.group.provider, 13)
-			} else {
-				w.sidebarTabIcon(c, session, tab)
-			}
-			w.sshHostDot(c, tab.HostID)
+			w.workspaceTabIcon(c, entry, brand, state)
 			label := ui.Text(c, title).Size(font).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 			if selected {
 				label.Weight(text.Medium)
+			} else {
+				label.Secondary()
 			}
-			if state.projectBadge() && !entry.agentSplit {
-				state.marker(c)
+			if !entry.agentSplit {
+				sidebarStatusMarker(c, state)
 			}
-			if entry.group != nil {
-				menuAction = w.conversationMenu(c, session, entry, title, height-4)
+			if brand != "" && !entry.agentSplit {
+				sidebarModeMarker(c, tab.Kind == model.ChatTab, selected)
 			} else if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
 				menuAction = w.sshFileMenu(c, session, tab, title, false)
 			}
-		}, layout.H(height), layout.PadVH(0, 6), layout.Gap(6), layout.Middle()).
-			Semantics(a11y.RoleButton, "标签页 "+title).Radius(c.Theme.RadiusSM)
-		if state.projectBadge() {
-			row.A11y(func(node *a11y.Node) { node.Description = state.label })
+		}, layout.H(sidebarChildHeight), layout.PadVH(0, 8), layout.Gap(8), layout.Middle()).
+			Semantics(a11y.RoleButton, "标签页 "+title).Radius(7)
+		if state.projectBadge() || tab.IsTerminal() || brand != "" {
+			row.A11y(func(node *a11y.Node) {
+				node.Description = state.label
+				if brand != "" && !entry.agentSplit {
+					node.Description = entry.shape() + " · " + state.label
+				}
+			})
 		}
 		action := row.Focusable(input.CursorPointer)
 		if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
@@ -553,7 +533,8 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 			w.sidebarHostContext(c, row.ID(), tab.HostID)
 		}
 		if selected {
-			row.A11yState(a11y.Selected).Bg(c.Theme.ItemSelectedBg)
+			row.A11yState(a11y.Selected)
+			styleSelectedSidebarRow(c, row)
 		} else if action.Hovered {
 			row.Bg(c.Theme.ItemHoverBg)
 		}
@@ -586,17 +567,9 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 						}
 					}
 				}, layout.Grow(1), layout.MinW(0))
-			}, layout.Margin(geom.Insets{Left: 11}), layout.Gap(3), layout.Stretch())
+			}, layout.Margin(geom.Insets{Left: 12}), layout.Gap(3), layout.Stretch())
 		}
 	})
-}
-
-func (w *Window) sidebarTabIcon(c *ui.Context, session model.Session, tab model.Tab) {
-	if id := w.tabBrandAgent(session, tab); id != "" {
-		agentBadge(c, id, 13)
-		return
-	}
-	ui.Icon(c, tabKindIcon(tab.Kind)).Size(13).Color(c.Theme.TextSecondary)
 }
 
 func paneTitles(s model.Session, root *model.Node) map[string]string {
@@ -657,34 +630,35 @@ func paneCaption(s model.Session, pane model.Pane) string {
 }
 
 func (w *Window) sidebarPane(c *ui.Context, s model.Session, pane model.Pane, title string, prefs sidebarPreferences) {
-	height, font := float32(23), float32(12)
+	font := float32(12)
 	if prefs.Compact {
-		height, font = 19, 11
+		font = 11
 	}
 	ui.Key(c, pane.ID, func() {
 		state := w.appearance(pane)
-		shortStatus := state.label
-		if event := w.attention.Latest[pane.ID]; event.Reason == model.Done && event.Duration > 0 {
-			shortStatus += " " + event.Duration.Round(time.Second).String()
-		}
+		selected := w.view.session == s.ID && w.view.pane == pane.ID
+		brand := pane.BrandAgent()
 		row := ui.Row(c, func() {
-			if id := pane.BrandAgent(); id != "" {
-				agentBadge(c, id, 11)
+			if brand != "" {
+				agentBadge(c, brand, workspaceAgentIconSize)
 			} else {
-				ui.Icon(c, lucide.Terminal).Size(11).Color(c.Theme.TextSecondary)
+				hostID := ""
+				if tab := s.TabForPane(pane.ID); tab != nil {
+					hostID = tab.HostID
+				}
+				w.terminalStatusDot(c, state, hostID)
 			}
 			ui.Text(c, title).Size(font).Secondary().NoWrap().Ellipsis().Layout(layout.Fill(), layout.MinW(0))
-			if state.projectBadge() {
-				state.marker(c)
+			sidebarStatusMarker(c, state)
+			if brand != "" {
+				sidebarModeMarker(c, false, selected)
 			}
-			if state.visiblePaneBadge() {
-				ui.Text(c, shortStatus).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
-			}
-		}, layout.H(height), layout.PadVH(0, 6), layout.Margin(geom.Insets{Left: 16}), layout.Gap(6), layout.Middle())
+		}, layout.H(sidebarChildHeight), layout.PadVH(0, 8), layout.Margin(geom.Insets{Left: 16}), layout.Gap(8), layout.Middle())
 		row.Semantics(a11y.RoleButton, "分屏 "+title).A11y(func(n *a11y.Node) { n.Description = s.Name + " · " + state.label })
 		interaction := row.Focusable(input.CursorPointer)
-		if w.view.session == s.ID && w.view.pane == pane.ID {
+		if selected {
 			row.A11yState(a11y.Selected)
+			styleSelectedSidebarRow(c, row)
 		} else if interaction.Hovered {
 			row.Bg(c.Theme.ItemHoverBg)
 		}

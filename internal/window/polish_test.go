@@ -215,8 +215,8 @@ func TestSidebarNamesDuplicateTabsAndIndentsEachLevel(t *testing.T) {
 		}
 	}
 	split, ok := d.A11yFind(a11y.RoleButton, "分屏 zsh · project 1")
-	if !ok || split.Bounds.X != first.Bounds.X+16 || first.Bounds.X <= row.Bounds.X {
-		t.Fatal("expected one indentation level for tabs and one more for splits")
+	if !ok || split.Bounds.X != first.Bounds.X+16 || first.Bounds.X != row.Bounds.X {
+		t.Fatal("expected tabs aligned with the session and an indent for splits")
 	}
 	name, hasName := d.FindText("Workspace")
 	count, hasCount := d.FindText("3")

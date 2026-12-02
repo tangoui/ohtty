@@ -324,12 +324,9 @@ func (w *Window) agentPickerBody(c *ui.Context, p *agentPicker, top float32) {
 				}
 				ui.Key(c, "picker-row-"+row.key, func() {
 					clicked := false
-					rowBox := ui.Column(c, func() {
+					ui.Column(c, func() {
 						clicked = w.drawPickerRow(c, row, i == index, p.choice.Surface, p.query)
 					})
-					if !row.missing && p.newlyInstalled[row.item.Tool.ID] {
-						rowBox.Opacity(c.AnimFrom(rowBox.ID(), "inventory-row", .3, 1, 150*time.Millisecond))
-					}
 					if clicked && !w.busy {
 						p.selectRow(row)
 						if !row.missing {

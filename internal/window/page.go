@@ -92,7 +92,8 @@ func workspaceCard(th *theme.Theme) theme.Color {
 
 func (w *Window) sessionContent(c *ui.Context, session *model.Session) {
 	w.refreshSFTPBadges(c, session)
-	if tab := w.currentTab(session); tab != nil && tab.Kind == model.ChatTab {
+	tab := w.currentTab(session)
+	if tab != nil && tab.Kind == model.ChatTab {
 		w.chatPage(c, *tab)
 		return
 	}
@@ -104,11 +105,14 @@ func (w *Window) sessionContent(c *ui.Context, session *model.Session) {
 	case gitPage:
 		w.gitPage(c)
 	default:
-		if tab := w.currentTab(session); tab != nil && tab.Kind == model.SSHTab {
-			w.forwardPanel(c)
+		if tab != nil && tab.IsTerminal() {
+			w.terminalAgentHeader(c, session, tab)
+			if tab.Kind == model.SSHTab {
+				w.forwardPanel(c)
+			}
 		}
 		root := session.Root
-		if tab := w.currentTab(session); tab != nil {
+		if tab != nil {
 			root = tab.Root
 		}
 		if maximized := session.Pane(w.view.maximized); maximized != nil {

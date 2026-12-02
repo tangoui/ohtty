@@ -13,34 +13,47 @@ import (
 )
 
 const loginPathTimeout = 20 * time.Second
-const loginPathTTL = time.Minute
+const loginPathTTL = time.Hour
+
+type loginPathRecord struct {
+	Shell, Inherited, Path string
+	At                     time.Time
+}
 
 var cachedLoginPath struct {
 	sync.Mutex
-	shell, inherited, path string
-	expires                time.Time
+	loginPathRecord
 }
 
 func loginPath(shell string, refresh bool) (string, error) {
+	record, err := loginPathContext(context.Background(), shell, refresh, loginPathRecord{})
+	return record.Path, err
+}
+
+func loginPathContext(parent context.Context, shell string, refresh bool, persisted loginPathRecord) (loginPathRecord, error) {
 	inherited := os.Getenv("PATH")
 	cachedLoginPath.Lock()
-	if !refresh && cachedLoginPath.shell == shell && cachedLoginPath.inherited == inherited && time.Now().Before(cachedLoginPath.expires) {
-		path := cachedLoginPath.path
-		cachedLoginPath.Unlock()
-		return path, nil
+	if !refresh {
+		for _, record := range []loginPathRecord{cachedLoginPath.loginPathRecord, persisted} {
+			if record.Shell == shell && record.Inherited == inherited && time.Since(record.At) < loginPathTTL {
+				cachedLoginPath.loginPathRecord = record
+				cachedLoginPath.Unlock()
+				return record, nil
+			}
+		}
 	}
 	cachedLoginPath.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), loginPathTimeout)
+	ctx, cancel := context.WithTimeout(parent, loginPathTimeout)
 	defer cancel()
 	value, err := readLoginPath(ctx, shell)
 	if err != nil {
-		return "", err
+		return loginPathRecord{}, err
 	}
+	record := loginPathRecord{Shell: shell, Inherited: inherited, Path: value, At: time.Now()}
 	cachedLoginPath.Lock()
-	cachedLoginPath.shell, cachedLoginPath.inherited, cachedLoginPath.path = shell, inherited, value
-	cachedLoginPath.expires = time.Now().Add(loginPathTTL)
+	cachedLoginPath.loginPathRecord = record
 	cachedLoginPath.Unlock()
-	return value, nil
+	return record, nil
 }
 
 func readLoginPath(ctx context.Context, shell string) (string, error) {

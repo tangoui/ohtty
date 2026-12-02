@@ -329,5 +329,6 @@ func (d *Daemon) selectToolPath(request agent.ToolRequest) ipc.Result {
 	if err := d.save(next); err != nil {
 		return fail(err)
 	}
+	d.requestInventory("local", inventoryJob{again: true})
 	return ipc.Result{State: new(d.state.Clone())}
 }

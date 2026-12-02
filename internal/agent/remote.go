@@ -18,6 +18,11 @@ func ParseRemoteInventory(catalog []Descriptor, data string) ([]Inventory, map[s
 		instances[fields[1]] = Instance{AgentID: ID(fields[1]), Path: fields[2], RealPath: fields[3],
 			Version: semanticVersion.FindString(fields[4]), Source: installSource(fields[3]),
 			Fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields[2:], "\x00"))))}
+		if fields[5] != "" && fields[5] != "unknown" {
+			instance := instances[fields[1]]
+			instance.VersionKey = versionFingerprint(instance.RealPath, fields[5])
+			instances[fields[1]] = instance
+		}
 	}
 	inventory := make([]Inventory, 0, len(catalog))
 	for _, item := range catalog {

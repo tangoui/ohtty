@@ -442,9 +442,28 @@ chmod 755 /usr/local/bin/npm`
 		return result
 	}
 	request := ipc.Control{Op: "remoteAgentInventory", SessionID: source.SessionID, TabID: source.TabID, AgentName: "codex", AgentProbe: true}
-	if before := call(request).Agents; len(before) != 1 || before[0].Selected().Path != "" {
-		t.Fatalf("remote host was not empty: %+v", before)
+	waitInventory := func(installed bool) {
+		t.Helper()
+		for deadline := time.Now().Add(14 * time.Second); ; {
+			result := call(request)
+			if result.Inventory != nil && !result.Inventory.Refreshing {
+				if result.Inventory.Problem != "" {
+					t.Fatal(result.Inventory.Problem)
+				}
+				if len(result.Agents) == 1 {
+					row := result.Agents[0].Selected()
+					if (row.Path != "") == installed && (!installed || row.Version == "0.31.0") {
+						return
+					}
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("remote inventory installed=%t: %+v", installed, result)
+			}
+			time.Sleep(35 * time.Millisecond)
+		}
 	}
+	waitInventory(false)
 	for _, operation := range []string{"install", "uninstall"} {
 		preview := call(ipc.Control{Op: "remoteToolPreview", SessionID: source.SessionID, TabID: source.TabID,
 			ToolRequest: agent.ToolRequest{AgentID: "codex", Action: operation}}).ToolPlan
@@ -476,13 +495,7 @@ chmod 755 /usr/local/bin/npm`
 		}
 		requirePTYText(t, stream, want)
 		stream.Close()
-		rows := call(request).Agents
-		if len(rows) != 1 {
-			t.Fatalf("unexpected installed tools: %+v", rows)
-		}
-		if operation == "install" && rows[0].Selected().Version != "0.31.0" || operation == "uninstall" && rows[0].Selected().Path != "" {
-			t.Fatalf("unexpected remote inventory after %s: %+v", operation, rows)
-		}
+		waitInventory(operation == "install")
 		call(ipc.Control{Op: "closeTabs", SessionID: source.SessionID, IDs: []string{started.TabID}})
 	}
 	call(ipc.Control{Op: "selectTab", SessionID: source.SessionID, TabID: source.TabID})

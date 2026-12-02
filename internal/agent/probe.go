@@ -22,6 +22,7 @@ type Host struct {
 type Instance struct {
 	AgentID                                                  ID
 	Path, RealPath, Fingerprint, Version, Source, SearchPath string
+	VersionKey                                               string `json:"-"`
 }
 type Inventory struct {
 	Tool       Descriptor
@@ -105,7 +106,8 @@ func findInstance(host Host, item Descriptor, path string) Instance {
 					continue
 				}
 				fingerprint := fmt.Appendf(nil, "%s\x00%s\x00%d\x00%d\x00%d", candidate, real, stat.Size(), stat.ModTime().UnixNano(), stat.Mode())
-				return Instance{AgentID: item.ID, Path: candidate, RealPath: real, SearchPath: path, Source: installSource(real), Fingerprint: fmt.Sprintf("%x", sha256.Sum256(fingerprint))}
+				versionKey := versionFingerprint(real, fmt.Sprintf("%d:%d", stat.ModTime().UnixNano(), stat.Size()))
+				return Instance{AgentID: item.ID, Path: candidate, RealPath: real, SearchPath: path, Source: installSource(real), Fingerprint: fmt.Sprintf("%x", sha256.Sum256(fingerprint)), VersionKey: versionKey}
 			}
 		}
 	}
@@ -130,8 +132,13 @@ func installSource(path string) string {
 var semanticVersion = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\b`)
 
 func readVersion(ctx context.Context, instance Instance) string {
+	version, _ := ReadVersion(ctx, instance)
+	return version
+}
+
+func ReadVersion(ctx context.Context, instance Instance) (string, bool) {
 	if instance.Path == "" {
-		return ""
+		return "", false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -141,9 +148,15 @@ func readVersion(ctx context.Context, instance Instance) string {
 	var output versionOutput
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if cmd.Run() != nil {
-		return ""
+		return "", false
 	}
-	return semanticVersion.FindString(string(output))
+	return ParseVersion(string(output)), true
+}
+
+func ParseVersion(output string) string { return semanticVersion.FindString(output) }
+
+func versionFingerprint(real, identity string) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%s", real, identity)))
 }
 
 type versionOutput []byte

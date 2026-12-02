@@ -27,7 +27,8 @@ func (w *Window) agentToolSettings(c *ui.Context) {
 		ui.Text(c, "后台服务暂不支持 AI 工具管理").Secondary()
 		return
 	}
-	if view.rows == nil && !view.pending && view.status == "" {
+	if w.client.Welcome.Capabilities&ipc.AgentInventoryV1 != 0 && time.Since(view.requestedAt) >= 10*time.Minute ||
+		view.rows == nil && !view.pending && !view.refreshing && view.status == "" {
 		w.refreshAgentTools(false)
 	}
 	ui.Row(c, func() {
@@ -74,7 +75,7 @@ func (w *Window) agentToolSettings(c *ui.Context) {
 			}
 		}
 	}, layout.Gap(6), layout.Middle())
-	if view.pending {
+	if view.pending || view.refreshing {
 		ui.Text(c, "正在查询…").Size(12).Secondary()
 	}
 	if view.status != "" {
@@ -142,7 +143,9 @@ func (w *Window) agentToolHostMenu(c *ui.Context, view *agentToolsView) {
 	}
 	selected := targets[index]
 	view.remoteHost, view.remoteSession, view.remoteTab = selected.host, selected.session, selected.tab
-	view.rows = nil
+	cached := w.agentPickerInventory[view.inventoryHost()]
+	view.rows, view.refreshing = cached.Agents, cached.Refreshing
+	view.requestedAt = time.Time{}
 	w.refreshAgentTools(false)
 }
 

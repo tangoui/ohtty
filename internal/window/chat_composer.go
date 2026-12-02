@@ -86,7 +86,8 @@ func (w *Window) chatComposerActions(c *ui.Context, conversation model.Conversat
 		ui.Row(c, func() {}, layout.Grow(1), layout.MinW(0))
 		w.composerModels(c, view, state, selection)
 		w.composerSend(c, conversation, view, state)
-	}, layout.Middle(), layout.Gap(5), layout.PadVH(0, 3))
+	}, layout.H(34), layout.Shrink(0), layout.Middle(), layout.Gap(5), layout.PadVH(0, 3)).
+		Semantics(a11y.RoleGroup, "消息工具")
 }
 
 func (w *Window) composerAttachments(c *ui.Context, conversation model.Conversation, view *chatView, provider agent.Descriptor, state *agent.ComposerState, selection agent.ComposerSelection) {

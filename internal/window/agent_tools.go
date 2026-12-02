@@ -26,6 +26,8 @@ type agentToolsView struct {
 	queued                                   []queuedAgentTool
 	pickerSession                            string
 	refresh                                  []trackedAgentTool
+	refreshing                               bool
+	requestedAt                              time.Time
 }
 
 type queuedAgentTool struct {
@@ -85,7 +87,14 @@ func (w *Window) refreshAgentTools(updates bool) {
 
 func (w *Window) detectAgentTools(id agent.ID, updates, refresh bool) {
 	view := &w.agentTools
+	if view.pending || !w.agentToolsSupported() {
+		return
+	}
 	request := ipc.Control{Op: "agentInventory", AgentProbe: true, AgentUpdates: updates, AgentName: id}
+	if w.client.Welcome.Capabilities&ipc.AgentInventoryV1 != 0 {
+		request.AgentName = ""
+		view.requestedAt = time.Now()
+	}
 	if refresh {
 		request.Name = "refresh-login-path"
 	}
@@ -93,6 +102,10 @@ func (w *Window) detectAgentTools(id agent.ID, updates, refresh bool) {
 		request.Op, request.SessionID, request.TabID = "remoteAgentInventory", view.remoteSession, view.remoteTab
 	}
 	w.agentToolsCall(request, func(r ipc.Result) {
+		if r.Inventory != nil {
+			w.updateAgentInventory(ipc.AgentInventoryUpdate{AgentInventoryStatus: *r.Inventory, Agents: r.Agents})
+			return
+		}
 		if id == "" || view.rows == nil {
 			view.rows = r.Agents
 		} else if len(r.Agents) == 1 {
@@ -105,12 +118,20 @@ func (w *Window) detectAgentTools(id agent.ID, updates, refresh bool) {
 		}
 	})
 }
+
+func (view *agentToolsView) inventoryHost() string {
+	if view.remoteHost != "" {
+		return view.remoteHost
+	}
+	return "local"
+}
+
 func (w *Window) returnToAgentPicker() {
 	w.agentTools.returnPicker = false
 	w.closeSettings()
 	p := &w.agentPicker
 	p.open, p.focus = true, true
-	w.requestAgentPickerInventory(true)
+	w.requestAgentPickerInventory(w.client != nil && w.client.Welcome.Capabilities&ipc.AgentInventoryV1 == 0)
 }
 func (w *Window) previewAgentTool(item agent.Inventory, action string) {
 	if running := w.runningAgentTools(w.agentTools.remoteHost)[item.Tool.ID]; running.pane != "" {
@@ -267,7 +288,9 @@ func (w *Window) checkToolOperation() {
 		if job.picker && pane != nil && pane.Status == model.Exited && pane.ExitCode == 0 && view.returnPicker {
 			w.returnToAgentPicker()
 		}
-		view.refresh = append(view.refresh, job)
+		if w.client != nil && w.client.Welcome.Capabilities&ipc.AgentInventoryV1 == 0 {
+			view.refresh = append(view.refresh, job)
+		}
 	}
 	if view.pending || !w.agentToolsSupported() {
 		return

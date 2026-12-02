@@ -45,7 +45,7 @@ func TestSidebarListCardsAndMixedPresentation(t *testing.T) {
 		for _, expected := range []struct {
 			label   string
 			visible bool
-		}{{"确认候选窗位置", false}, {"workspace · 刚刚", true}, {"下方细节", false}} {
+		}{{"确认候选窗位置", false}, {"刚刚", true}, {"下方细节", false}} {
 			if _, visible := d.FindText(expected.label); visible != expected.visible {
 				t.Fatalf("visibility of %q = %t, want %t", expected.label, visible, expected.visible)
 			}
@@ -55,15 +55,15 @@ func TestSidebarListCardsAndMixedPresentation(t *testing.T) {
 			t.Fatalf("selected Git tab = %+v", tab)
 		}
 	}
-	check(false, true, 30, 44)
+	check(false, true, 32, 32)
 	w.setSidebarAttentionCards(false)
-	check(false, false, 30, 30)
+	check(false, false, 32, 32)
 	w.setSidebarMode(sidebarCards)
-	check(true, false, 44, 44)
+	check(true, false, 32, 32)
 	w.setSidebarDensity(true)
-	check(true, false, 34, 34)
+	check(true, false, 32, 32)
 	w.setSidebarMode(sidebarList)
-	check(false, false, 24, 24)
+	check(false, false, 32, 32)
 }
 
 func TestSidebarSwitchKeepsFirstVisibleSession(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/agenthook"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
@@ -30,6 +31,10 @@ type Process interface {
 }
 
 type Daemon struct {
+	inventory         *inventoryCache
+	inventoryHost     func(context.Context, bool, loginPathRecord) (agent.Host, loginPathRecord, error)
+	inventoryProbe    func(context.Context, agent.Host, agent.ID) (agent.Inventory, error)
+	inventoryVersion  func(context.Context, agent.Instance) (string, bool)
 	ftpFiles          map[string]*ftpWorkspace
 	toolPreviews      map[string]toolPreview
 	mu                sync.Mutex
@@ -60,7 +65,11 @@ type Daemon struct {
 }
 
 func Open(db *store.Store, start func(pty.Options) (Process, error)) (*Daemon, error) {
-	return openDaemon(db, start, ipc.Profile{})
+	d, err := openDaemon(db, start, ipc.Profile{})
+	if err == nil {
+		d.requestInventory("local", inventoryJob{again: true})
+	}
+	return d, err
 }
 
 func OpenHosted(db *store.Store, profile ipc.Profile) (*Daemon, error) {
@@ -71,14 +80,17 @@ func OpenHosted(db *store.Store, profile ipc.Profile) (*Daemon, error) {
 	if policy, err := loadPolicy(profile); err == nil && policy.Epoch > d.state.Settings.HistoryEpoch {
 		d.state.Settings.DisableHistory, d.state.Settings.HistoryEpoch = policy.Disabled, policy.Epoch
 		if err := d.store.Save(d.state); err != nil {
+			d.inventory.close()
 			return nil, err
 		}
 	}
 	if err := savePolicy(profile, d.state.Settings, d.state.Settings.DisableHistory); err != nil {
+		d.inventory.close()
 		return nil, err
 	}
 	d.reconcileChatHandoffs()
 	d.recoverTerminals()
+	d.startupInventories()
 	go d.chatAttentionLoop()
 	agenthook.DrainPending(profile, func(request ipc.Control) {
 		_ = d.receiveHook(request.SessionID, request.PaneID, request.Hook)
@@ -99,6 +111,7 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 		start = func(o pty.Options) (Process, error) { return pty.Start(o) }
 	}
 	return &Daemon{
+		inventory: newInventoryCache(db.Directory()), inventoryHost: localInventoryHost, inventoryProbe: agent.Probe, inventoryVersion: agent.ReadVersion,
 		state: state, store: db, start: start, instance: rand.Text(),
 		terminals: make(map[string]*terminal), conns: make(map[net.Conn]struct{}), peers: make(map[*ipc.Peer]uint64),
 		chatJournal: store.NewChatJournal(db.Directory()),
@@ -275,6 +288,10 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return fail(ipc.ErrProtocol)
 		}
 		if r.Op == "remoteAgentInventory" {
+			if caps&ipc.AgentInventoryV1 != 0 {
+				term, host, _ := d.findRemoteHost(r)
+				return d.cachedInventory(r, host, term)
+			}
 			return d.remoteAgents(r)
 		}
 		if r.Op == "remoteAgentTerminal" {
@@ -354,6 +371,9 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 	case "agentInventory":
 		if caps&ipc.AgentToolsV1 == 0 {
 			return fail(ipc.ErrProtocol)
+		}
+		if caps&ipc.AgentInventoryV1 != 0 {
+			return d.cachedInventory(r, "local", nil)
 		}
 		return d.agentInventory(r)
 	case "agentDefault":
@@ -957,6 +977,13 @@ func (d *Daemon) finished(sessionID, paneID string, term *terminal, code int) {
 	if err := d.save(next); err != nil {
 		log.Printf("save process exit: %v", err)
 	}
+	if pane.Command.Kind == model.ToolOperation {
+		host := ""
+		if tab := next.Session(sessionID).TabForPane(paneID); tab != nil {
+			host = tab.HostID
+		}
+		d.refreshToolInventoryLocked(host)
+	}
 }
 
 func (d *Daemon) Shutdown(ctx context.Context) error {
@@ -982,6 +1009,7 @@ func (d *Daemon) ShutdownAll(ctx context.Context) error {
 
 func (d *Daemon) shutdown(endSessions bool) {
 	defer close(d.done)
+	d.inventory.close()
 	d.mu.Lock()
 	if d.listener != nil {
 		d.listener.Close()

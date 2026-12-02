@@ -18,7 +18,7 @@ func agentBadge(c *ui.Context, id agent.ID, size float32) {
 	scale := int(math.Ceil(float64(c.PixelScale() * size / 24)))
 	box := ui.Div(c, layout.Size(size, size), layout.Center(), layout.Middle(), layout.Shrink(0)).A11yHidden()
 	if img := mark.Image(c.Theme.Dark, scale); img != nil {
-		box.PaintOver(func(list *paint.List, rect geom.Rect) { list.DrawImage(img, rect, geom.Radii{}) })
+		box.PaintOver(func(list *paint.List, rect geom.Rect) { list.DrawImage(img, rect, geom.Rad(size/4)) })
 		return
 	}
 	box.Bg(c.Theme.ItemHoverBg).Radius(size / 4).Body(func() {

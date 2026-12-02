@@ -19,6 +19,13 @@ func (h *ptyHost) remoteTool(request ipc.Control) ipc.Result {
 		if request.Name == "agentInventory" {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
+			if request.AgentInventory != nil {
+				items, scan, err := h.ssh.CachedAgentInventory(ctx, *request.AgentInventory)
+				if err != nil {
+					return fail(err)
+				}
+				return ipc.Result{Agents: items, InventoryScan: &scan}
+			}
 			output, err := h.ssh.AgentInventory(ctx, request.AgentName, request.AgentProbe)
 			if err != nil {
 				return fail(err)

@@ -176,25 +176,10 @@ func (w *Window) sidebarMetadata(s model.Session, state statusAppearance, now ti
 			location += " · " + id.remoteDir
 		}
 	}
-	meta := filepath.Base(s.Dir)
-	if homePath(w.home, s.Dir) == "~" {
-		meta = "~"
-	} else if s.Dir == "" {
-		meta = ""
-	}
-	if id.host != "" {
-		meta = id.host
-		if id.remoteDir != "" {
-			meta = id.remoteDir
-		}
-	}
+	meta := ""
 	if !activity.IsZero() {
-		recent := sidebarActivityTime(now.Sub(activity))
-		if meta != "" {
-			meta += " · "
-		}
-		meta += recent
-		location += " · " + recent
+		meta = sidebarActivityTime(now.Sub(activity))
+		location += " · " + meta
 	}
 	summary := model.SafeSummary(latest.Summary)
 	if latest.Source == "codex" && latest.Reason == model.Done {

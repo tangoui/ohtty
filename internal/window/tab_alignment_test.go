@@ -3,6 +3,7 @@ package window
 import (
 	"image"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/model"
@@ -56,6 +57,7 @@ func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 	session := model.Session{ID: "workspace", Name: "Workspace", ActiveTab: "shell", Tabs: []model.Tab{
 		{ID: "shell", Kind: model.TerminalTab, Name: "xxxx"},
 		{ID: "files", Kind: model.FilesTab, Name: "xxxxx"},
+		{ID: "long", Kind: model.TerminalTab, Name: strings.Repeat("long tab name ", 10)},
 	}}
 	w := Window{state: model.State{Sessions: []model.Session{session}}}
 	w.view.session, w.view.tab = session.ID, "shell"
@@ -71,6 +73,14 @@ func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 			t.Errorf("titlebar button %q does not share the center", name)
 		}
 	}
+	newTab, ok := driver.A11yFind(a11y.RoleButton, "新建标签页选项")
+	if !ok || math.Abs(float64(newTab.Bounds.X+newTab.Bounds.W)-752) > 1 {
+		t.Errorf("split button must end 8 points from the right edge: %v", newTab)
+	}
+	long, ok := driver.A11yFind(a11y.RoleTab, session.Tabs[2].Name)
+	if !ok || long.Bounds.W != 180 {
+		t.Errorf("long tab should be capped at 180 points: %v", long)
+	}
 	if _, ok := driver.FindText("Workspace"); ok {
 		t.Error("workspace caption is still in the titlebar")
 	}
@@ -80,16 +90,16 @@ func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 			t.Fatalf("missing tab %q", title)
 		}
 		bounds := tab.Bounds
-		if bounds.H != 26 || math.Abs(float64(bounds.Y+bounds.H/2)-center) > 1 {
+		if bounds.H != 28 || math.Abs(float64(bounds.Y+bounds.H/2)-center) > 1 {
 			t.Errorf("tab %q is outside the titlebar center: %+v", title, bounds)
 		}
 		label, ok := driver.FindText(title)
-		if !ok || math.Abs(float64(label.X-bounds.X)-30) > 1 {
-			t.Errorf("tab %q label starts at %+v, want 10+14+6 pt past the left edge", title, label)
+		if !ok || math.Abs(float64(label.X-bounds.X)-32) > 1 {
+			t.Errorf("tab %q label starts at %+v, want 10+16+6 pt past the left edge", title, label)
 		}
 		x, y := int(bounds.X), int(bounds.Y)
-		iconY := tabInkCenter(frame, image.Rect(x+10, y+3, x+24, y+23))
-		labelY := tabInkCenter(frame, image.Rect(x+30, y+3, int(bounds.X+bounds.W)-24, y+23))
+		iconY := tabInkCenter(frame, image.Rect(x+10, y+3, x+26, y+25))
+		labelY := tabInkCenter(frame, image.Rect(x+32, y+3, int(bounds.X+bounds.W)-24, y+25))
 		if math.Abs(iconY-center) > 1 || math.Abs(labelY-iconY) > 1 {
 			t.Errorf("tab %q pixel centers are icon=%.1f label=%.1f titlebar=%.1f", title, iconY, labelY, center)
 		}

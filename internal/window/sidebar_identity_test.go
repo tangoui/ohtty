@@ -20,12 +20,12 @@ func TestSidebarFormatsStoredCodexCompletion(t *testing.T) {
 		"p": {Reason: model.Done, Source: "codex", Unread: true, Summary: `{"title":"Reply with OK"}`},
 	}
 	short, full, _ := w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
-	if short != filepath.Base(dir) || !strings.HasSuffix(full, " · Reply with OK") {
+	if short != "" || !strings.HasSuffix(full, " · Reply with OK") {
 		t.Fatalf("sidebar metadata = %q / %q", short, full)
 	}
 	w.attention.Latest["p"] = model.AttentionEvent{Reason: model.Done, Source: "codex", Unread: true, Summary: `{"title":"truncated`}
 	short, full, _ = w.sidebarMetadata(session, statusAppearance{attention: true}, time.Now())
-	if short != filepath.Base(dir) || strings.Contains(full, `{"title"`) {
+	if short != "" || strings.Contains(full, `{"title"`) {
 		t.Fatalf("sidebar fallback = %q / %q", short, full)
 	}
 }

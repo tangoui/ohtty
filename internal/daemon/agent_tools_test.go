@@ -64,6 +64,7 @@ func TestToolOperationDoesNotReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(d.inventory.close)
 	prior := model.Pane{ID: "gone", Status: model.Running, Command: model.Command{Kind: model.ToolOperation, AgentName: "gemini", OperationID: "approved", Text: "安装 Gemini"}}
 	d.profile = ipc.Profile{Root: dir}
 	got, term := d.recoverPane(&model.Session{Dir: dir, ID: "s"}, prior)

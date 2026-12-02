@@ -109,23 +109,23 @@ func TestE2ESidebarPresentation(t *testing.T) {
 		row := win.Find(a11y.RoleButton, "ohtty · zsh")
 		row.WaitState(a11y.Selected)
 		if appearance == "dark" {
-			if got := row.Bounds().H; got != 44 {
-				t.Fatalf("reopened card row height = %v, want 44", got)
+			if got := row.Bounds().H; got != 32 {
+				t.Fatalf("reopened card row height = %v, want 32", got)
 			}
 			menu(win, "紧凑列表")
 		}
-		if got := row.Bounds().H; got != 30 {
-			t.Fatalf("list row height = %v, want 30", got)
+		if got := row.Bounds().H; got != 32 {
+			t.Fatalf("list row height = %v, want 32", got)
 		}
 		pendingRow := win.Find(a11y.RoleButton, "侧栏验收 · Claude").Node()
-		if pendingRow.Bounds.H != 44 || !strings.Contains(pendingRow.Description, "是否先验证紧凑布局？") {
+		if pendingRow.Bounds.H != 32 || !strings.Contains(pendingRow.Description, "是否先验证紧凑布局？") {
 			t.Fatalf("list-mode reminder card = %+v", pendingRow)
 		}
 		saveEvidence(win, "list-"+appearance)
 		menu(win, "卡片")
 		row.WaitState(a11y.Selected)
-		if got := row.Bounds().H; got != 44 {
-			t.Fatalf("card row height = %v, want 44", got)
+		if got := row.Bounds().H; got != 32 {
+			t.Fatalf("card row height = %v, want 32", got)
 		}
 		win.Find(a11y.RoleButton, "api · pnpm dev").Wait()
 		if desc := row.Node().Description; !strings.Contains(desc, "main") || !strings.Contains(desc, "刚刚") {
@@ -144,12 +144,12 @@ func TestE2ESidebarPresentation(t *testing.T) {
 			win.Find(a11y.RoleOption, "紧凑").Click()
 			win.Find(a11y.RoleSwitch, "待处理会话使用卡片").Click()
 			win.Find(a11y.RoleButton, "返回应用").Click()
-			if row.Bounds().H != 24 || win.Find(a11y.RoleButton, "侧栏验收 · Claude").Bounds().H != 24 {
+			if row.Bounds().H != 32 || win.Find(a11y.RoleButton, "侧栏验收 · Claude").Bounds().H != 32 {
 				t.Fatal("appearance settings did not apply compact list with plain reminders")
 			}
 			saveEvidence(win, "list-compact-dark")
 			menu(win, "卡片")
-			if row.Bounds().H != 34 {
+			if row.Bounds().H != 32 {
 				t.Fatal("switch to cards did not keep compact density")
 			}
 			saveEvidence(win, "cards-compact-dark")
@@ -262,14 +262,25 @@ func TestE2ESidebarSessionTree(t *testing.T) {
 			win.Find(a11y.RoleButton, "需要处理 · 2").Wait()
 		}
 		for _, test := range cases {
-			if got := win.Find(a11y.RoleButton, "标签页 "+string(test.agent)).Node().Description; got != test.label {
-				t.Fatalf("tab status for %s = %q, want %q", test.agent, got, test.label)
+			if got := win.Find(a11y.RoleButton, "标签页 "+string(test.agent)+" · project").Node().Description; got != "终端 · "+test.label {
+				t.Fatalf("tab status for %s = %q, want 终端 · %s", test.agent, got, test.label)
 			}
 		}
 		primary.Click()
 		primary.WaitState(a11y.Selected)
 		win.Move(460, 105)
 		save(win, "tree-list-"+appearance)
+		if win.Find(a11y.RoleGroup, "Agent 对话顶栏").Count() != 0 {
+			t.Fatal("shell tab displayed the Agent header")
+		}
+		win.Find(a11y.RoleButton, "标签页 codex · project").Click()
+		header := win.Find(a11y.RoleGroup, "Agent 对话顶栏")
+		if got := header.Bounds().H; got != 36 {
+			t.Fatalf("Agent header height = %v, want 36", got)
+		}
+		win.Find(a11y.RoleRadio, "终端").WaitState(a11y.Checked)
+		win.Move(460, 105)
+		save(win, "agent-terminal-"+appearance)
 		secondary.Click()
 		secondary.WaitState(a11y.Selected)
 		win.Move(460, 105)

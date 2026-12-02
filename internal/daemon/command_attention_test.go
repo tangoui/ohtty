@@ -74,6 +74,7 @@ func TestClaudeScreenGuessClearsOnInputAndDoesNotReturnUntilMenuDisappears(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(d.inventory.close)
 	d.state.Sessions = []model.Session{{ID: "s", Name: "Fixture", HostID: "local", Dir: root,
 		Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running, Command: model.Command{Kind: model.Claude}}}}}
 	term := &terminal{sessionID: "s", paneID: "p", agentKind: model.Claude,

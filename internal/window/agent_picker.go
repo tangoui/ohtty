@@ -30,7 +30,6 @@ type agentPicker struct {
 	submit, alternate    bool
 	items                []agent.Inventory
 	inventoryError       string
-	newlyInstalled       map[agent.ID]bool
 	inventoryRequest     context.Context
 	installPreviews      map[agent.ID]*pickerInstallPreview
 }
@@ -75,8 +74,9 @@ func (w *Window) openAgentPicker(scope pickerScope) {
 		return
 	}
 	recent := w.lastAgentChoice(scope.Host)
+	cached := w.agentPickerInventory[scope.Host]
 	w.agentPicker = agentPicker{open: true, focus: true, loading: true, scope: scope, choice: recent, recent: recent,
-		selected: string(recent.AgentID), items: w.agentPickerInventory[scope.Host]}
+		selected: string(recent.AgentID), items: cached.Agents}
 	w.requestAgentPickerInventory(false)
 }
 func (w *Window) requestAgentPickerInventory(refresh bool) {
@@ -84,7 +84,8 @@ func (w *Window) requestAgentPickerInventory(refresh bool) {
 	p := &w.agentPicker
 	scope := p.scope
 	request := ipc.Control{Op: "agentInventory", AgentProbe: true}
-	p.loading, p.problem, p.inventoryError, p.installPreviews = true, "", "", nil
+	p.loading = refresh || len(p.items) == 0 || w.agentPickerInventory[scope.Host].Refreshing
+	p.problem, p.inventoryError, p.installPreviews = "", "", nil
 	if remote == nil {
 		p.loading, p.inventoryError = false, "后台服务已断开"
 		return
@@ -114,23 +115,34 @@ func (w *Window) requestAgentPickerInventory(refresh bool) {
 				p.inventoryError = err.Error()
 				return
 			}
-			previous := make(map[agent.ID]bool, len(p.items))
-			for _, item := range p.items {
-				previous[item.Tool.ID] = item.Selected().Path != ""
+			status := ipc.AgentInventoryStatus{Host: scope.Host}
+			if result.Inventory != nil {
+				status = *result.Inventory
 			}
-			p.newlyInstalled = make(map[agent.ID]bool)
-			for _, item := range result.Agents {
-				if item.Selected().Path != "" && !previous[item.Tool.ID] {
-					p.newlyInstalled[item.Tool.ID] = true
-				}
-			}
-			p.items = result.Agents
-			if w.agentPickerInventory == nil {
-				w.agentPickerInventory = make(map[string][]agent.Inventory)
-			}
-			w.agentPickerInventory[scope.Host] = result.Agents
+			w.updateAgentInventory(ipc.AgentInventoryUpdate{AgentInventoryStatus: status, Agents: result.Agents})
 		})
 	}()
+}
+
+func (w *Window) updateAgentInventory(update ipc.AgentInventoryUpdate) {
+	if cached := w.agentPickerInventory[update.Host]; cached.Revision > update.Revision {
+		update = cached
+	}
+	if w.agentPickerInventory == nil {
+		w.agentPickerInventory = make(map[string]ipc.AgentInventoryUpdate)
+	}
+	w.agentPickerInventory[update.Host] = update
+	if p := &w.agentPicker; p.scope.Host == update.Host {
+		p.items, p.loading, p.inventoryError = update.Agents, update.Refreshing, update.Problem
+	}
+	if view := &w.agentTools; view.inventoryHost() == update.Host && update.Revision != 0 {
+		view.rows, view.refreshing = update.Agents, update.Refreshing
+		if update.Problem != "" {
+			view.status = update.Problem
+		} else if update.UpdatesChecked && !update.Refreshing {
+			view.status = "已检查支持的官方版本渠道"
+		}
+	}
 }
 
 func (w *Window) pickerInstallPreview(p *agentPicker, id agent.ID) *pickerInstallPreview {

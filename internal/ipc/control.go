@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/tangoui/ohtty/internal/agent"
 
@@ -47,38 +48,39 @@ type Control struct {
 	SSHSecret       string           `json:",omitempty"`
 	SSHAnswers      []string         `json:",omitempty"`
 	Op              string
-	HostToken       string            `json:",omitempty"`
-	SessionID       string            `json:",omitempty"`
-	PaneID          string            `json:",omitempty"`
-	TabID           string            `json:",omitempty"`
-	TabKind         model.TabKind     `json:",omitempty"`
-	GroupID         string            `json:",omitempty"`
-	IDs             []string          `json:",omitempty"`
-	NodeID          string            `json:",omitempty"`
-	StreamID        uint64            `json:",omitempty"`
-	Revision        *uint64           `json:",omitempty"`
-	Name            string            `json:",omitempty"`
-	Dir             string            `json:",omitempty"`
-	Command         model.Command     `json:",omitzero"`
-	Direction       model.Direction   `json:",omitempty"`
-	Ratio           float64           `json:",omitempty"`
-	Grid            Grid              `json:",omitzero"`
-	LiveOnly        bool              `json:",omitempty"`
-	Settings        model.Settings    `json:",omitzero"`
-	Sequence        uint64            `json:",omitempty"`
-	PreserveUnread  bool              `json:",omitempty"`
-	Active          bool              `json:",omitempty"`
-	Hook            HookReport        `json:",omitzero"`
-	Inspect         InspectionRequest `json:",omitzero"`
-	AgentName       agent.ID          `json:",omitempty"`
-	AgentProbe      bool              `json:",omitempty"`
-	RememberAgent   bool              `json:",omitempty"`
-	ToolCleanup     []string          `json:",omitempty"`
-	ToolRequest     agent.ToolRequest `json:",omitzero"`
-	ToolPlanID      string            `json:",omitempty"`
-	ToolFingerprint string            `json:",omitempty"`
-	AgentUpdates    bool              `json:",omitempty"`
-	Chat            ChatRequest       `json:",omitzero"`
+	HostToken       string              `json:",omitempty"`
+	SessionID       string              `json:",omitempty"`
+	PaneID          string              `json:",omitempty"`
+	TabID           string              `json:",omitempty"`
+	TabKind         model.TabKind       `json:",omitempty"`
+	GroupID         string              `json:",omitempty"`
+	IDs             []string            `json:",omitempty"`
+	NodeID          string              `json:",omitempty"`
+	StreamID        uint64              `json:",omitempty"`
+	Revision        *uint64             `json:",omitempty"`
+	Name            string              `json:",omitempty"`
+	Dir             string              `json:",omitempty"`
+	Command         model.Command       `json:",omitzero"`
+	Direction       model.Direction     `json:",omitempty"`
+	Ratio           float64             `json:",omitempty"`
+	Grid            Grid                `json:",omitzero"`
+	LiveOnly        bool                `json:",omitempty"`
+	Settings        model.Settings      `json:",omitzero"`
+	Sequence        uint64              `json:",omitempty"`
+	PreserveUnread  bool                `json:",omitempty"`
+	Active          bool                `json:",omitempty"`
+	Hook            HookReport          `json:",omitzero"`
+	Inspect         InspectionRequest   `json:",omitzero"`
+	AgentName       agent.ID            `json:",omitempty"`
+	AgentProbe      bool                `json:",omitempty"`
+	RememberAgent   bool                `json:",omitempty"`
+	ToolCleanup     []string            `json:",omitempty"`
+	ToolRequest     agent.ToolRequest   `json:",omitzero"`
+	ToolPlanID      string              `json:",omitempty"`
+	ToolFingerprint string              `json:",omitempty"`
+	AgentUpdates    bool                `json:",omitempty"`
+	AgentInventory  *AgentInventoryScan `json:",omitempty"`
+	Chat            ChatRequest         `json:",omitzero"`
 }
 
 type CodexHookDeclaration struct {
@@ -106,12 +108,35 @@ type Result struct {
 	Inspect            *InspectionResult      `json:",omitempty"`
 	Host               *HostState             `json:",omitempty"`
 	Agents             []agent.Inventory      `json:",omitempty"`
+	Inventory          *AgentInventoryStatus  `json:",omitempty"`
+	InventoryScan      *AgentInventoryScan    `json:",omitempty"`
 	ToolPlan           *agent.ToolPlan        `json:",omitempty"`
 	Chat               *ChatResult            `json:",omitempty"`
 	ChatHost           *ChatHostSnapshot      `json:",omitempty"`
 	ToolQueued         bool                   `json:",omitempty"`
 	ChatHandoffProblem string                 `json:",omitempty"`
 	ChatCandidates     []ChatCandidate        `json:",omitempty"`
+}
+
+type AgentInventoryStatus struct {
+	Host           string
+	At             time.Time
+	Revision       uint64
+	Refreshing     bool
+	UpdatesChecked bool
+	Problem        string `json:",omitempty"`
+}
+
+type AgentInventoryUpdate struct {
+	AgentInventoryStatus
+	Agents []agent.Inventory
+}
+
+// AgentInventoryScan carries reusable SSH probe data between the daemon and its PTY host.
+type AgentInventoryScan struct {
+	LoginPath   string
+	LoginPathAt time.Time
+	Versions    map[string]string `json:",omitempty"`
 }
 
 type HostState struct {
