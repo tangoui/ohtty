@@ -91,6 +91,33 @@ def load_mark(row, theme, fg, sources, resvg, scratch):
     return rasterize(normalize_svg(svg, fg), resvg, scratch)
 
 
+# Marks that ship on their own light plate. The plate is removed so only the
+# mark sits on the shared tile; otherwise the tile shows as a dark frame.
+PLATED = {"codex-color"}
+
+
+def strip_plate(mark):
+    px = mark.load()
+    width, height = mark.size
+
+    def plate(x, y):
+        r, g, b, a = px[x, y]
+        return a == 0 or min(r, g, b) > 236
+
+    stack = [(x, y) for x in range(width) for y in (0, height - 1)]
+    stack += [(x, y) for y in range(height) for x in (0, width - 1)]
+    seen = set()
+    while stack:
+        x, y = stack.pop()
+        if (x, y) in seen or not (0 <= x < width and 0 <= y < height) or not plate(x, y):
+            continue
+        seen.add((x, y))
+        r, g, b, _ = px[x, y]
+        px[x, y] = (r, g, b, 0)
+        stack += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    return mark
+
+
 def badge(mark, color, size):
     side = size * QUALITY
     canvas = Image.new("RGBA", (side, side))
@@ -142,6 +169,8 @@ def main():
                 if len(row) > 6 + index:
                     bg = row[6 + index]
                 mark = load_mark(row, theme, fg, sources, args.resvg, scratch)
+                if key in PLATED:
+                    mark = strip_plate(mark)
                 for scale in (1, 2, 3):
                     badge(mark, bg, 24 * scale).save(output / f"{key}-{theme}@{scale}x.png", optimize=True)
         (ASSETS / "icons").mkdir(exist_ok=True)
