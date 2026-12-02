@@ -340,7 +340,7 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 			terminalChatRestriction(entry.Panes[0]) != "" {
 			items = append([]ui.MenuItem{w.terminalChatMenuItem(s, entry.Panes[0], "chat", "在聊天中继续", "")}, items...)
 		}
-		ui.ContextMenuAt(c, tab.ID(), point, items, func(key string) {
+		contextMenuAt(c, tab.ID(), point, items, func(key string) {
 			if projection.group != nil && (key == "fork" || key == "chat" || key == "terminal") {
 				w.conversationAction(s, projection, key)
 				return
@@ -632,7 +632,7 @@ func (w *Window) tabOverflow(c *ui.Context) {
 			items = append(items, ui.MenuItem{Key: entry.tab.ID, Label: titles[entry.id], Icon: tabKindIcon(entry.tab.Kind)})
 		}
 	}
-	selection := ui.Dropdown(c, items).Trigger(ui.TriggerClick).MaxHeight(max(100, c.Size().H-workspaceTitleHeight-24)).Body(func() {
+	selection := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).MaxHeight(max(100, c.Size().H-workspaceTitleHeight-24)), func() {
 		tabActionGroup(c, func() {
 			ui.Disabled(c, len(items) == 0, func() {
 				tabActionHalf(c, lucide.ChevronDown, "全部打开的标签", "全部打开的标签", 26)
@@ -661,7 +661,7 @@ func (w *Window) tabCreationControls(c *ui.Context) {
 				}
 				return
 			}
-			choice := ui.Dropdown(c, w.tabCreationItems()).Trigger(ui.TriggerClick).Body(func() {
+			choice := dismissibleDropdown(c, ui.Dropdown(c, w.tabCreationItems()).Trigger(ui.TriggerClick), func() {
 				choose()
 			}).Clicked()
 			w.runTabCreation(choice)

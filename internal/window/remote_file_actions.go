@@ -14,7 +14,8 @@ import (
 type remoteFileAction struct {
 	open                   bool
 	kind, name, value, job string
-	err                    string
+	err, initialValue      string
+	dismiss                draftDismiss
 }
 
 func (w *Window) fileProtocol() string {
@@ -39,10 +40,11 @@ func (w *Window) beginRemoteFileAction(kind string, entry ipc.DirectoryEntry) {
 	if kind == "chmod" {
 		action.value = fmt.Sprintf("%04o", entry.Permissions)
 	}
+	action.initialValue = action.value
 	w.inspection.remoteFiles.action = action
 	if kind == "chmod" && w.fileProtocol() != model.SFTP {
 		draft := &w.inspection.remoteFiles.action
-		draft.value = ""
+		draft.value, draft.initialValue = "", ""
 		draft.err = "正在读取权限…"
 		w.requestInspection("sftp:permissions", ipc.Control{Op: "remoteFileChange", Name: "permissions", RemoteTool: ipc.RemoteTool{Path: entry.Name}}, func(reply inspectionReply) {
 			if !draft.open || draft.kind != "chmod" || draft.name != name {
@@ -55,6 +57,7 @@ func (w *Window) beginRemoteFileAction(kind string, entry ipc.DirectoryEntry) {
 			draft.err = ""
 			if reply.data.SFTP != nil && reply.data.SFTP.FileMode != nil && draft.value == "" {
 				draft.value = fmt.Sprintf("%04o", *reply.data.SFTP.FileMode)
+				draft.initialValue = draft.value
 			}
 		})
 	}
@@ -83,7 +86,8 @@ func (w *Window) remoteFileActionModal(c *ui.Context) {
 			ui.Text(c, a.err).Color(c.Theme.Error.Text)
 		}
 	})
-	if !dialog.Ok() {
+	a.dismiss.finish(c, &a.open, dialog.Cancelled(), a.value != a.initialValue)
+	if !dialog.Ok() || dialog.Cancelled() {
 		return
 	}
 	if a.kind == "overwrite" {

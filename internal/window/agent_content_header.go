@@ -1,9 +1,6 @@
 package window
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -80,31 +77,15 @@ func (w *Window) toolOperationHeader(c *ui.Context, tab *model.Tab) bool {
 		}
 		job := w.agentTools.operations[pane.ID]
 		title := pane.Command.Text
-		status := ""
-		switch pane.Status {
-		case model.Running:
+		if pane.Status == model.Running {
 			title = "正在" + title
-		case model.Exited:
-			action, _, _ := strings.Cut(title, " ")
-			if pane.ExitCode == 0 {
-				status = action + "完成"
-			} else {
-				status = fmt.Sprintf("%s失败（退出码 %d）", action, pane.ExitCode)
-			}
-		case model.Interrupted:
-			status = "操作已中断"
 		}
 		workspaceContentHeader(c, "AI 工具操作顶栏", func() {
 			agentBadge(c, pane.Command.AgentName, workspaceAgentIconSize)
 			ui.Text(c, title).Size(13).Weight(text.Weight(560)).NoWrap().Ellipsis().Layout(layout.MinW(0))
-			if status != "" {
-				ui.Text(c, status).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))
-			}
 			ui.Div(c, layout.Grow(1))
-			if ui.Button(c, "查看 AI 工具").Small().Icon(lucide.Settings2).Clicked() {
-				w.openSettingsSection("AI 工具")
-				w.agentTools.returnPicker = job.picker
-				w.refreshAgentTools(false)
+			if pane.Status == model.Running && ui.Button(c, "查看 AI 工具").Small().Icon(lucide.Settings2).Clicked() {
+				w.openToolOperationSettings(w.view.session, tab, job.picker)
 			}
 			if ui.Button(c, "返回新建选择").Small().Icon(lucide.ArrowLeft).Clicked() {
 				if job.picker != nil {
@@ -117,6 +98,16 @@ func (w *Window) toolOperationHeader(c *ui.Context, tab *model.Tab) bool {
 		return true
 	}
 	return false
+}
+
+func (w *Window) openToolOperationSettings(session string, tab *model.Tab, picker *agentPicker) {
+	w.openSettingsSection("AI 工具")
+	w.agentTools.returnPicker = picker
+	if tab.Kind == model.SSHTab {
+		w.selectAgentToolHost(tab.HostID, session, tab.ID)
+	} else {
+		w.selectAgentToolHost("", "", "")
+	}
 }
 
 func (w *Window) activeTerminalAgent(tab *model.Tab) (*model.Pane, agent.Descriptor) {

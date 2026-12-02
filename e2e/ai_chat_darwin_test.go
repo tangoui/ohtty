@@ -50,17 +50,22 @@ def terminal_handoff(thread, prompt, exit_command):
 
 func TestE2EAIChat(t *testing.T) {
 	for _, provider := range []string{"codex", "claude"} {
-		t.Run(provider, func(t *testing.T) { testAIChatRoundTrip(t, provider, false) })
+		t.Run(provider, func(t *testing.T) { testAIChatRoundTrip(t, provider, aiChatTestOptions{}) })
 	}
 }
 
 func TestE2EDirectChatHandoff(t *testing.T) {
 	for _, provider := range []string{"codex", "claude"} {
-		t.Run(provider, func(t *testing.T) { testAIChatRoundTrip(t, provider, true) })
+		t.Run(provider, func(t *testing.T) { testAIChatRoundTrip(t, provider, aiChatTestOptions{handoffOnly: true}) })
 	}
 }
 
-func testAIChatRoundTrip(t *testing.T, provider string, handoffOnly bool, splitTheme ...string) {
+type aiChatTestOptions struct {
+	handoffOnly               bool
+	splitTheme, composerTheme string
+}
+
+func testAIChatRoundTrip(t *testing.T, provider string, opts aiChatTestOptions) {
 	if os.Getenv(automation.EnvE2E) == "" || testing.Short() {
 		t.Skip("set TANGO_E2E=1")
 	}
@@ -69,7 +74,7 @@ func testAIChatRoundTrip(t *testing.T, provider string, handoffOnly bool, splitT
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	if len(splitTheme) > 0 {
+	if opts.splitTheme != "" {
 		root, err = filepath.EvalSymlinks(root)
 		if err != nil {
 			t.Fatal(err)
@@ -178,7 +183,7 @@ for line in sys.stdin:
 		command := exec.Command(binary, "daemon", "--data-dir", root)
 		command.Env = []string{"PATH=" + root + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + root, "TMPDIR=" + root, "LANG=en_US.UTF-8",
 			"CODEX_HOME=" + filepath.Join(root, "codex-home"), "CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude-home")}
-		if len(splitTheme) > 0 {
+		if opts.splitTheme != "" {
 			command.Env = append(command.Env, "SHELL=/bin/zsh")
 		}
 		if err := command.Start(); err != nil {
@@ -235,8 +240,8 @@ for line in sys.stdin:
 	if initial.ChatHost == nil || initial.ChatHost.NativeID != mockChatThread {
 		t.Fatalf("wrong session identity: %+v", initial.ChatHost)
 	}
-	if len(splitTheme) > 0 {
-		testChatInSplit(t, root, profile, remote, created, conversation, initial.ChatHost.Generation, splitTheme[0])
+	if opts.splitTheme != "" {
+		testChatInSplit(t, root, profile, remote, created, conversation, initial.ChatHost.Generation, opts.splitTheme)
 		return
 	}
 	roundTrip := func(initialGeneration uint64) {
@@ -251,7 +256,7 @@ for line in sys.stdin:
 		generation := terminal.State.Conversations[conversation].Owner.Generation
 		for round := 0; round < 2; round++ {
 			waitTerminalText(t, win, "FIXTURE TERMINAL "+mockChatThread)
-			if handoffOnly && round == 1 {
+			if opts.handoffOnly && round == 1 {
 				var stale ipc.Result
 				err := remote.Call(t.Context(), ipc.Control{Op: "terminalToChat", SessionID: session, PaneID: terminal.PaneID,
 					Chat: ipc.ChatRequest{ConversationID: conversation, Generation: generation - 1, Takeover: true, Trusted: true}}, &stale)
@@ -315,7 +320,7 @@ for line in sys.stdin:
 				state.Session(session).Pane(terminal.PaneID).Status != model.Exited {
 				t.Fatalf("takeover changed identity or kept the source writer: %+v", entry)
 			}
-			if round == 0 && handoffOnly {
+			if round == 0 && opts.handoffOnly {
 				editor.Click()
 				win.Type("Continue this conversation after switching")
 				win.Press("Enter")
@@ -361,7 +366,7 @@ for line in sys.stdin:
 		app.Quit()
 
 	}
-	if handoffOnly {
+	if opts.handoffOnly {
 		if provider == "codex" {
 			if err := os.WriteFile(filepath.Join(root, "hold-terminal"), nil, 0600); err != nil {
 				t.Fatal(err)
@@ -390,6 +395,14 @@ for line in sys.stdin:
 				t.Fatal("terminal output leaked into the editor or the composer is too wide")
 			}
 			capture(window, "empty", appearance)
+		}
+		if appearance := opts.composerTheme; appearance != "" {
+			app := automation.LaunchOptions(t, repositoryRoot, automation.Options{
+				Args: []string{"--data-dir", root, "--session", session, "--appearance", appearance},
+				Env:  []string{"HOME=" + root, "CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude-home"), "CODEX_HOME=" + filepath.Join(root, "codex-home")},
+			})
+			checkE2EChatComposer(t, ohttyWindow(app), appearance)
+			return
 		}
 		dark, darkWindow := open("dark")
 		checkEmpty(darkWindow, "dark")

@@ -3,6 +3,7 @@ package window
 import (
 	"crypto/rand"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,11 +17,17 @@ import (
 	"github.com/tangoui/tango/ui/text"
 )
 
-type sshEditor struct {
+type sshHostDraft struct {
 	host               model.SSHHost
 	port, secret, totp string
 	fileConfig         model.FileTransferConfig
 	ftpPort, ftpSecret string
+}
+
+type sshEditor struct {
+	sshHostDraft
+	initial            sshHostDraft
+	dismiss            draftDismiss
 	fileChanged        bool
 	page, message      string
 	open, busy, failed bool
@@ -29,9 +36,14 @@ type sshEditor struct {
 	forward            *sshForwardDraft
 }
 
-type sshForwardDraft struct {
+type sshForwardFields struct {
 	rule                 model.SSHForward
 	bindPort, targetPort string
+}
+
+type sshForwardDraft struct {
+	sshForwardFields
+	initial sshForwardFields
 }
 
 func (w *Window) beginSSHHost(host model.SSHHost) {
@@ -44,7 +56,10 @@ func (w *Window) beginSSHHost(host model.SSHHost) {
 	if ftpPort == 0 {
 		ftpPort = 21
 	}
-	w.sshForm = sshEditor{host: host, port: strconv.Itoa(host.Port), page: "连接", open: true, fileConfig: f, ftpPort: strconv.Itoa(ftpPort)}
+	draft := sshHostDraft{host: host, port: strconv.Itoa(host.Port), fileConfig: f, ftpPort: strconv.Itoa(ftpPort)}
+	initial := draft
+	initial.host.ForwardRules = slices.Clone(host.ForwardRules)
+	w.sshForm = sshEditor{sshHostDraft: draft, initial: initial, page: "连接", open: true}
 }
 
 func (w *Window) sshHostDrawer(c *ui.Context) {
@@ -56,7 +71,7 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 	if f.host.ID != "" {
 		title = "编辑主机 · " + f.host.Name
 	}
-	drawer := adaptiveDrawer(c, &f.open, title).Placement(ui.DrawerRight).MaskClosable(false).Keyboard(!f.busy).Closable(!f.busy)
+	drawer := adaptiveDrawer(c, &f.open, title).Placement(ui.DrawerRight).MaskClosable(!f.busy).Keyboard(!f.busy).Closable(!f.busy)
 	drawer.Footer(func() {
 		ui.Row(c, func() {
 			if !f.appearanceOnly && f.host.HasSSH() {
@@ -104,6 +119,9 @@ func (w *Window) sshHostDrawer(c *ui.Context) {
 			w.sshConnectionSettings(c)
 		}
 	})
+	dirty := !reflect.DeepEqual(f.sshHostDraft, f.initial) ||
+		(f.forward != nil && f.forward.sshForwardFields != f.forward.initial)
+	f.dismiss.finish(c, &f.open, drawer.Closed(), dirty)
 	if !f.open {
 		*f = sshEditor{}
 		return
@@ -188,7 +206,7 @@ func (w *Window) sshConnectionSettings(c *ui.Context) {
 }
 
 func sshChoice(c *ui.Context, title, label string, items []ui.MenuItem, disabled bool) string {
-	return ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
+	return dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick), func() {
 		ui.Button(c, label).Small().Disabled(disabled).A11yLabel(title).IconRight(lucide.ChevronDown).Layout(layout.Fill())
 	}).Clicked()
 }
@@ -275,7 +293,8 @@ func (w *Window) sshForwardSettings(c *ui.Context) {
 			}
 			sshDraftRow(c, fmt.Sprintf("%s  ·  %s:%d", rule.Kind, label, rule.BindPort), fmt.Sprintf("%s:%d", rule.TargetHost, rule.TargetPort), func() {
 				if ui.Button(c, "编辑").Small().Text().Clicked() {
-					f.forward = &sshForwardDraft{rule: rule, bindPort: strconv.Itoa(rule.BindPort), targetPort: strconv.Itoa(rule.TargetPort)}
+					fields := sshForwardFields{rule: rule, bindPort: strconv.Itoa(rule.BindPort), targetPort: strconv.Itoa(rule.TargetPort)}
+					f.forward = &sshForwardDraft{sshForwardFields: fields, initial: fields}
 				}
 				if ui.Button(c, "移除").Small().Text().Clicked() {
 					f.host.ForwardRules = slices.Delete(f.host.ForwardRules, i, i+1)
@@ -289,7 +308,8 @@ func (w *Window) sshForwardSettings(c *ui.Context) {
 	}
 	if f.forward == nil {
 		if ui.Button(c, "添加规则").Icon(lucide.Plus).Small().Text().Clicked() {
-			f.forward = &sshForwardDraft{rule: model.SSHForward{Kind: "L", BindHost: "127.0.0.1", Saved: true}}
+			fields := sshForwardFields{rule: model.SSHForward{Kind: "L", BindHost: "127.0.0.1", Saved: true}}
+			f.forward = &sshForwardDraft{sshForwardFields: fields, initial: fields}
 		}
 		return
 	}

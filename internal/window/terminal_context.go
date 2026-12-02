@@ -155,7 +155,7 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 		items = append(items, ui.MenuItem{Key: "chat-context", Label: "交给 AI", Icon: lucide.MessageCircle},
 			ui.MenuItem{Key: "copy-chat-context", Label: "复制上下文", Icon: lucide.Copy})
 	}
-	ui.ContextMenuAtWith(c, box.ID(), point, items, func(action string) {
+	contextMenuAtWith(c, box.ID(), point, items, func(action string) {
 		if w.view.session != s.ID || w.view.tab != tab.ID || w.terms[id] == nil {
 			return
 		}
@@ -169,7 +169,7 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 				return
 			}
 			if action == "chat-context" && !isSSH && isChatAgentPane(&pane) {
-				w.problem = "等待终端中的 Agent 提供可续接的对话 ID"
+				w.reportProblem("等待终端中的 Agent 提供可续接的对话 ID")
 				w.invalidate()
 				return
 			}

@@ -183,7 +183,7 @@ func planRemoteTool(request agent.ToolRequest, inventory []agent.Inventory, inst
 	return plan, nil
 }
 
-func (d *Daemon) previewRemoteTool(request ipc.Control) ipc.Result {
+func (d *Daemon) previewRemoteTool(request ipc.Control, retryPane string) ipc.Result {
 	term, host, directory := d.findRemoteHost(request)
 	if host == "" {
 		return fail(errors.New("请选择 SSH 主机的标签页"))
@@ -200,21 +200,10 @@ func (d *Daemon) previewRemoteTool(request ipc.Control) ipc.Result {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	now := time.Now()
-	if d.toolPreviews == nil {
-		d.toolPreviews = make(map[string]toolPreview)
+	if retryPane != "" {
+		directory = request.Dir
 	}
-	for id, entry := range d.toolPreviews {
-		if now.After(entry.expires) {
-			delete(d.toolPreviews, id)
-		}
-	}
-	if len(d.toolPreviews) >= 128 {
-		return fail(errors.New("确认请求过多，请稍后再试"))
-	}
-	plan.ID = rand.Text()
-	d.toolPreviews[plan.ID] = toolPreview{plan: plan, session: request.SessionID, directory: directory, tab: request.TabID, expires: now.Add(5 * time.Minute)}
-	return ipc.Result{ToolPlan: &plan}
+	return d.rememberToolPreview(toolPreview{plan: plan, session: request.SessionID, directory: directory, tab: request.TabID, retryPane: retryPane})
 }
 
 func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.Result {
@@ -255,22 +244,19 @@ func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.R
 	if session == nil {
 		return fail(errors.New("会话已关闭"))
 	}
-	if result, busy := d.toolInstallerBusyLocked(plan); busy {
+	if result, busy := d.toolInstallerBusyLocked(plan, preview.retryPane != ""); busy {
 		return result
 	}
 	directory := preview.directory
 	if !path.IsAbs(directory) {
 		directory = ""
 	}
-	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: preview.plan.ID, Installer: plan.InstallerGroup()}
+	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: preview.plan.ID, Installer: plan.InstallerGroup(), ToolRequest: plan.Request}
 	pane := model.Pane{ID: rand.Text(), Command: command, CurrentDir: directory, CurrentDirRemote: true, Status: model.Running, LastCommand: plan.Title}
-	tab := model.Tab{ID: rand.Text(), Name: plan.Title, Kind: model.SSHTab, HostID: host, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
-	session.Tabs = append(session.Tabs, tab)
-	session.SelectTab(tab.ID)
-	if err := d.save(next); err != nil {
+	tabID, err := d.saveToolStart(next, session, preview, pane, model.SSHTab)
+	if err != nil {
 		return fail(err)
 	}
-	delete(d.toolPreviews, preview.plan.ID)
 	_, process, err := d.launchSSH(next, session.ID, host, directory, pane.ID, false, nil, append([]string{plan.Executable}, plan.Args...)...)
 	if err != nil {
 		failed := d.state.Clone()
@@ -278,5 +264,5 @@ func (d *Daemon) startRemoteTool(request ipc.Control, preview toolPreview) ipc.R
 		return fail(errors.Join(err, d.save(failed)))
 	}
 	d.trackTerminal(process)
-	return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}
+	return ipc.Result{SessionID: session.ID, TabID: tabID, PaneID: pane.ID, State: new(d.state.Clone())}
 }

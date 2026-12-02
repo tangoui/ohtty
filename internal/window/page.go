@@ -14,6 +14,14 @@ import (
 )
 
 func (w *Window) page(c *ui.Context) {
+	defer func() {
+		if w.pendingProblem != "" {
+			ui.Notification(c, "error", "操作错误").Description(w.pendingProblem).
+				NoPause().Key("operation-error")
+			w.pendingProblem = ""
+		}
+	}()
+	defer contextMenuBackdrop(c)
 	w.syncTerminalPalettes(c.Theme.Dark)
 	if w.settingsOpen {
 		w.setMinimumWindowSize(minWindowWidth, minWindowHeight)
@@ -55,15 +63,13 @@ func (w *Window) page(c *ui.Context) {
 				} else {
 					w.workspaceEmpty(c)
 				}
-				if w.problem != "" {
-					ui.Text(c, w.problem).Secondary().Ellipsis().Layout(layout.PadVH(4, 12))
-				}
 			}, layout.Fill(), layout.MinW(0), layout.MinH(0), layout.Margin(geom.Insets{Right: 8, Bottom: 8, Left: 2})).
 				Bg(workspaceCard(c.Theme)).Radius(10).Border(1, c.Theme.BorderSecondary).Clip()
 		}, layout.Fill(), layout.MinW(0), layout.MinH(0))
 	})
 	w.closeSessionModal(c)
 	w.renderAgentPicker(c)
+	w.renderAgentToolDialogs(c)
 	w.closeTabsDialog(c)
 	w.closePaneDialog(c)
 	w.daemonQuitDialog(c)
@@ -300,7 +306,11 @@ func (w *Window) pane(c *ui.Context, pane model.Pane, title string) {
 				w.terminalWithoutStream(c, pane)
 			}
 			if !moved && pane.Status != model.Running {
-				w.terminalRestartBar(c, pane)
+				if pane.Command.Kind == model.ToolOperation && tab != nil {
+					w.toolOperationFooter(c, session, tab, pane, bounds.W)
+				} else {
+					w.terminalRestartBar(c, pane)
+				}
 			}
 			if cornerHovered && !multi && w.renamePaneID != pane.ID {
 				w.terminalPaneTools(c, pane.ID, multiple, layout.Abs(layout.Unset, 4, 6, layout.Unset), layout.Gap(1), layout.Middle())

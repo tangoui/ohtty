@@ -297,7 +297,7 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 		if r.Op == "remoteAgentTerminal" {
 			return d.remoteAgentTerminal(r)
 		}
-		return d.previewRemoteTool(r)
+		return d.previewRemoteTool(r, "")
 	case "codexHookPreview", "codexHookTrust":
 		if caps&ipc.AgentToolsV1 == 0 {
 			return fail(ipc.ErrProtocol)
@@ -357,12 +357,15 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return fail(ipc.ErrProtocol)
 		}
 		return d.chatOperation(r)
-	case "toolPreview", "toolStart", "toolPath":
+	case "toolPreview", "toolRetryPreview", "toolStart", "toolPath":
 		if caps&ipc.AgentToolsV1 == 0 {
 			return fail(ipc.ErrProtocol)
 		}
 		if r.Op == "toolPreview" {
 			return d.previewTool(r)
+		}
+		if r.Op == "toolRetryPreview" {
+			return d.previewToolRetry(r, caps&ipc.RemoteToolsV1 != 0)
 		}
 		if r.Op == "toolPath" {
 			return d.selectToolPath(r.ToolRequest)

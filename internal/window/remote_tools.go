@@ -35,7 +35,7 @@ func (w *Window) openRemoteTabFrom(kind model.TabKind, relative []byte, tabID st
 	}
 	w.requestInspection("tabs:remote", ipc.Control{Op: "openRemoteTab", TabKind: kind, TabID: tabID, PaneID: w.view.pane, Inspect: ipc.InspectionRequest{Path: relative}}, func(reply inspectionReply) {
 		if reply.err != nil {
-			w.problem = reply.err.Error()
+			w.reportProblem(reply.err.Error())
 			return
 		}
 		if reply.state != nil {
@@ -91,7 +91,7 @@ func (w *Window) forwardPanel(c *ui.Context) {
 				}
 			}, layout.Gap(8))
 		}
-		if pick := ui.Dropdown(c, []ui.MenuItem{{Key: "L", Label: "本地"}, {Key: "R", Label: "远程"}, {Key: "D", Label: "动态 SOCKS5"}}).Trigger(ui.TriggerClick).Body(func() { ui.Button(c, f.rule.Kind).Small() }).Clicked(); pick != "" {
+		if pick := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{{Key: "L", Label: "本地"}, {Key: "R", Label: "远程"}, {Key: "D", Label: "动态 SOCKS5"}}).Trigger(ui.TriggerClick), func() { ui.Button(c, f.rule.Kind).Small() }).Clicked(); pick != "" {
 			f.rule.Kind = pick
 		}
 		ui.Row(c, func() {

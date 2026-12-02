@@ -127,7 +127,7 @@ func (w *Window) confirmFileTrash(c *ui.Context) {
 	if dialog.Ok() {
 		f.trashOpen = false
 		c.Invalidate()
-		w.writeFile("trashFile", f.trash, "", "", func(message string) { w.problem = message })
+		w.writeFile("trashFile", f.trash, "", "", w.reportProblem)
 	}
 }
 

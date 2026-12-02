@@ -68,9 +68,9 @@ func (w *Window) sendTerminalSplitResize() {
 				}
 				switch {
 				case err != nil:
-					w.problem = err.Error()
+					w.reportProblem(err.Error())
 				case result.Error != "":
-					w.problem = result.Error
+					w.reportProblem(result.Error)
 				case result.State != nil:
 					w.update(*result.State)
 				}

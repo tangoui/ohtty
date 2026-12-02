@@ -16,6 +16,7 @@ import (
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/theme"
 )
@@ -128,16 +129,47 @@ func TestChatComposerAppearance(t *testing.T) {
 			if _, ok := driver.A11yFind(a11y.RoleButton, "Opus 5.5"); ok {
 				t.Fatal("non-matching model remained")
 			}
-			driver.Click(geom.Pt(15, 40))
+			permissions, ok := driver.A11yFind(a11y.RoleButton, "权限模式")
+			if !ok {
+				t.Fatal("missing permission button")
+			}
+			p := permissions.Bounds
+			driver.Click(geom.Pt(p.X+p.W/2, p.Y+p.H/2))
 			driver.Settle()
+			if view.composer.modelsOpen {
+				t.Fatal("outside click did not close the model panel")
+			}
+			const fullAccess = "完全访问 · 无审批"
+			if _, ok := driver.A11yFind(a11y.RoleMenuItem, fullAccess); ok {
+				t.Fatal("dismissing the model panel opened the permission menu")
+			}
 			click(a11y.RoleButton, "权限模式")
 			capture("permissions")
-			click(a11y.RoleMenuItem, "完全访问 · 无审批")
+			driver.Click(geom.Pt(15, 40))
+			if _, ok := driver.A11yFind(a11y.RoleMenuItem, fullAccess); ok {
+				t.Fatal("outside click did not close the permission menu")
+			}
+			click(a11y.RoleButton, "权限模式")
+			driver.Key(input.KeyEscape, 0)
+			if _, ok := driver.A11yFind(a11y.RoleMenuItem, fullAccess); ok {
+				t.Fatal("Escape did not close the permission menu")
+			}
+			click(a11y.RoleButton, "权限模式")
+			click(a11y.RoleMenuItem, fullAccess)
 			if _, ok := driver.A11yFind(a11y.RoleDialog, "确认更改对话权限"); !ok {
 				t.Fatal("missing permission confirmation")
 			}
 			capture("confirmation")
-			click(a11y.RoleButton, "取消")
+			driver.Click(geom.Pt(15, 40))
+			if view.composer.confirmOpen {
+				t.Fatal("outside click did not cancel the permission confirmation")
+			}
+			click(a11y.RoleButton, "权限模式")
+			click(a11y.RoleMenuItem, fullAccess)
+			driver.Key(input.KeyEscape, 0)
+			if view.composer.confirmOpen {
+				t.Fatal("Escape did not cancel the permission confirmation")
+			}
 			view.host.Working = true
 			driver.Frame()
 			driver.Settle()

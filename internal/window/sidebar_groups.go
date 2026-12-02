@@ -143,7 +143,7 @@ func (w *Window) sidebarGroup(c *ui.Context, group model.Group, total, unread in
 		}
 		if id != model.Ungrouped && w.client != nil {
 			if at, ok := c.ContextMenuFor(header.ID()); ok {
-				ui.ContextMenuAt(c, header.ID(), at, w.groupMenu(group), func(key string) { w.groupAction(group, key) })
+				contextMenuAt(c, header.ID(), at, w.groupMenu(group), func(key string) { w.groupAction(group, key) })
 			}
 		}
 	})
@@ -215,9 +215,18 @@ func (w *Window) finishSidebarDrag(c *ui.Context) {
 }
 
 func (w *Window) groupDialogs(c *ui.Context) {
-	create := adaptiveModal(c, &w.groupCreateOpen, "新建分组", confirmWidth).OkText("创建").CancelText("取消")
-	scrollModalBody(c, create, true, func() { ui.Input(c, &w.groupCreateName).A11yLabel("新分组名称") })
-	if create.Ok() && strings.TrimSpace(w.groupCreateName) != "" {
+	open := w.groupCreateOpen
+	create := adaptiveModal(c, &w.groupCreateOpen, "新建分组", confirmWidth).
+		OkText("创建").CancelText("取消").
+		MaskClosable(!w.busy).Keyboard(!w.busy).Closable(!w.busy).ConfirmLoading(w.busy)
+	scrollModalBody(c, create, true, func() {
+		ui.Input(c, &w.groupCreateName).A11yLabel("新分组名称").Disabled(w.busy)
+	})
+	w.groupCreateDismiss.finish(c, &w.groupCreateOpen, create.Cancelled(), w.groupCreateName != "")
+	if open && !w.groupCreateOpen {
+		w.groupCreateFor, w.groupCreateName = "", ""
+	}
+	if create.Ok() && !create.Cancelled() && strings.TrimSpace(w.groupCreateName) != "" {
 		w.call(ipc.Control{Op: "createGroup", SessionID: w.groupCreateFor, Name: w.groupCreateName}, func(ipc.Result) {
 			w.groupCreateOpen, w.groupCreateFor, w.groupCreateName = false, "", ""
 		})

@@ -384,10 +384,10 @@ func (w *Window) sftpToolbar(c *ui.Context, selected []string) {
 		if len(selected) > 1 && ui.Button(c, fmt.Sprintf("下载 %d 项", len(selected))).Icon(lucide.Download).Small().Text().Clicked() {
 			w.downloadSFTP(selected, true)
 		}
-		upload := ui.Dropdown(c, []ui.MenuItem{
+		upload := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{
 			{Key: "files", Label: "上传文件", Icon: lucide.File},
 			{Key: "folders", Label: "上传文件夹", Icon: lucide.Folder},
-		}).Trigger(ui.TriggerClick).Body(func() {
+		}).Trigger(ui.TriggerClick), func() {
 			ui.Button(c, "上传").Icon(lucide.Upload).IconRight(lucide.ChevronDown).Small()
 		}).Clicked()
 		if upload != "" {
@@ -591,7 +591,7 @@ func (w *Window) showSFTPMenu(c *ui.Context, row *ui.Box, point geom.Point, entr
 		{Key: "refresh", Label: "刷新", Icon: lucide.RefreshCw},
 	}
 	directory := w.inspection.directory
-	ui.ContextMenuAtWith(c, row.ID(), point, items, func(action string) {
+	contextMenuAtWith(c, row.ID(), point, items, func(action string) {
 		if w.inspection.directory != directory {
 			return
 		}

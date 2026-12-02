@@ -39,13 +39,14 @@ const (
 )
 
 type Command struct {
-	Kind        CommandKind `json:"kind"`
-	Text        string      `json:"text,omitempty"`
-	AgentName   agent.ID    `json:"agentName,omitempty"`
-	Model       string      `json:"model,omitempty"`
-	Effort      string      `json:"effort,omitempty"`
-	OperationID string      `json:"operationId,omitempty"`
-	Installer   string      `json:"installer,omitempty"`
+	Kind        CommandKind       `json:"kind"`
+	Text        string            `json:"text,omitempty"`
+	AgentName   agent.ID          `json:"agentName,omitempty"`
+	Model       string            `json:"model,omitempty"`
+	Effort      string            `json:"effort,omitempty"`
+	OperationID string            `json:"operationId,omitempty"`
+	Installer   string            `json:"installer,omitempty"`
+	ToolRequest agent.ToolRequest `json:"toolRequest,omitzero"`
 }
 
 func (c Command) Valid() bool {

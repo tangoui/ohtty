@@ -153,7 +153,7 @@ func (w *Window) openInspectionTab(kind model.TabKind, relative []byte) {
 	}
 	w.requestInspection("tabs:open", req, func(reply inspectionReply) {
 		if reply.err != nil {
-			w.problem = reply.err.Error()
+			w.reportProblem(reply.err.Error())
 			return
 		}
 		if reply.state != nil {

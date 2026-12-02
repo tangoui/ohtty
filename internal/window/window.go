@@ -252,7 +252,7 @@ type Window struct {
 	closePaneOpen                      bool
 	renamePaneID, renamePaneName       string
 	renamePaneFocus                    bool
-	connection, problem                string
+	connection, pendingProblem         string
 	reconnect                          chan struct{}
 	busy                               bool
 	customOpen, customFocus            bool
@@ -284,6 +284,7 @@ type Window struct {
 	hookDiff                           string
 	settingsError                      string
 	hookPreview                        bool
+	hookPreviewDismiss                 draftDismiss
 	codexHookPreview                   ipc.Result
 	codexHookPreviewOpen               bool
 	agentHookMode                      model.AgentHookMode
@@ -337,6 +338,7 @@ type Window struct {
 	groupName                          string
 	groupNameFocus                     bool
 	groupCreateOpen                    bool
+	groupCreateDismiss                 draftDismiss
 	groupCreateName                    string
 	groupCreateFor                     string
 	groupDeleteOpen                    bool
@@ -426,6 +428,11 @@ func (w *Window) post(fn func()) {
 			w.invalidate()
 		}
 	})
+}
+
+func (w *Window) reportProblem(message string) {
+	w.pendingProblem = message
+	w.invalidate()
 }
 
 func (w *Window) connect() {
@@ -542,10 +549,10 @@ func (w *Window) connect() {
 			} else if autoLaunch && missingDaemon(err) {
 				autoLaunch = false
 				if launchErr := w.manager.launch(); launchErr != nil {
-					w.post(func() { w.connection = "启动失败"; w.problem = launchErr.Error() })
+					w.post(func() { w.connection = "启动失败"; w.reportProblem(launchErr.Error()) })
 				}
 			} else if !missingDaemon(err) && w.ctx.Err() == nil {
-				w.post(func() { w.connection = "连接失败"; w.problem = err.Error() })
+				w.post(func() { w.connection = "连接失败"; w.reportProblem(err.Error()) })
 			}
 		}
 		timer := time.NewTimer(backoff)
@@ -642,7 +649,6 @@ func (w *Window) call(request ipc.Control, done func(ipc.Result)) {
 	revision := w.state.Revision
 	request.Revision = &revision
 	w.busy = true
-	w.problem = ""
 	go func() {
 		timeout := 8 * time.Second
 		if request.Op == "chatCreate" || request.Op == "terminalToChat" || request.Op == "terminalFork" {
@@ -657,7 +663,7 @@ func (w *Window) call(request ipc.Control, done func(ipc.Result)) {
 		w.post(func() {
 			w.busy = false
 			if err != nil {
-				w.problem = err.Error()
+				w.reportProblem(err.Error())
 				return
 			}
 			if w.client != remote {

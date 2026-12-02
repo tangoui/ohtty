@@ -101,7 +101,7 @@ func (w *Window) composerAttachments(c *ui.Context, conversation model.Conversat
 	if images {
 		items = append(items, ui.MenuItem{Key: "image", Label: "添加图片", Icon: lucide.Image})
 	}
-	switch ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).Body(func() {
+	switch dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart), func() {
 		ui.IconButton(c, lucide.Plus, "附件").Size(30, 16)
 	}).Clicked() {
 	case "file":
@@ -152,6 +152,8 @@ func (w *Window) composerModelPicker(c *ui.Context, conversation model.Conversat
 		return
 	}
 	const label = "模型和推理强度"
+	anchor, _ := c.RectOf(view.composer.modelTrigger)
+	popupBackdrop(c, anchor)
 	panel := ui.Overlay(c, ui.OverlayOptions{Anchor: view.composer.modelTrigger, Place: ui.TopEnd, Offset: 6}, func() {
 		ui.Scroll(c, func() {
 			w.composerModelPanel(c, conversation, view, state, conversation.Composer)
@@ -430,8 +432,8 @@ func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversat
 	if option, ok := agent.ComposerOptionByID(state.Permissions, state.Current.Permission); ok {
 		items = []ui.MenuItem{{Label: "当前 · " + option.Label, Group: true, Children: items}}
 	}
-	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).
-		MinWidth(permissionWidth.fit(c.Size().W)).MaxHeight(panelBodyHeight(c.Size().H, 0)).Body(func() {
+	choice := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).
+		MinWidth(permissionWidth.fit(c.Size().W)).MaxHeight(panelBodyHeight(c.Size().H, 0)), func() {
 		ui.IconButton(c, lucide.Shield, "权限模式").Size(30, 16)
 	}).Clicked()
 	if choice == "default" {

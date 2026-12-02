@@ -34,6 +34,7 @@ func (w *Window) pickTerminalScheme() {
 					return
 				}
 				w.appearanceView.imported, w.appearanceView.importIndex = schemes, "0"
+				w.appearanceView.importDismiss = draftDismiss{}
 			})
 		}()
 	})
@@ -52,14 +53,17 @@ func (w *Window) drawTerminalSchemeImport(c *ui.Context, dark bool) {
 			options = append(options, ui.Option{Label: scheme.Name, Value: strconv.Itoa(index)})
 		}
 		ui.Column(c, func() {
-			ui.Select(c, &panel.importIndex, options).A11yLabel("文件中的配色").Changed()
+			dismissibleSelect(c, func() *ui.SelectW {
+				return ui.Select(c, &panel.importIndex, options).A11yLabel("文件中的配色")
+			})
 			index, _ := strconv.Atoi(panel.importIndex)
 			if index >= 0 && index < len(panel.imported) {
 				terminalSchemePreview(c, panel.imported[index], 1, "")
 			}
 		}, layout.Gap(8))
 	})
-	if view.Ok() {
+	panel.importDismiss.finish(c, &open, view.Cancelled(), panel.importIndex != "0")
+	if view.Ok() && !view.Cancelled() {
 		index, _ := strconv.Atoi(panel.importIndex)
 		if index >= 0 && index < len(panel.imported) {
 			w.importTerminalScheme(panel.imported[index], dark)

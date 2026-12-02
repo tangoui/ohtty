@@ -102,11 +102,14 @@ func (w *Window) sidebarMenuChoice(key string) bool {
 }
 
 func (w *Window) sidebarCreateMenu(c *ui.Context, size float32) {
-	choice := ui.Dropdown(c, w.sidebarMenuItems()).Trigger(ui.TriggerClick).Body(func() {
-		ui.Tooltip(c, "侧栏更多操作", func() {
+	var tip *ui.TooltipW
+	menu := dismissibleDropdown(c, ui.Dropdown(c, w.sidebarMenuItems()).Trigger(ui.TriggerClick), func() {
+		tip = ui.Tooltip(c, "侧栏更多操作", func() {
 			ui.IconButton(c, lucide.Ellipsis, "侧栏更多操作").Size(size, 14)
 		})
-	}).Clicked()
+	})
+	tip.Disabled(menu.IsOpen())
+	choice := menu.Clicked()
 	if !w.sidebarMenuChoice(choice) {
 		w.handleCreateMenu(choice)
 	}

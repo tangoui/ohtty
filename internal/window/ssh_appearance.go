@@ -64,7 +64,9 @@ func (w *Window) sshAppearanceSettings(c *ui.Context, host *model.SSHHost) {
 				if !found {
 					options = append(options, ui.Option{Label: "方案不可用 · 继承窗口", Value: host.TerminalScheme})
 				}
-				ui.Select(c, &host.TerminalScheme, options).A11yLabel("单独终端配色").Changed()
+				dismissibleSelect(c, func() *ui.SelectW {
+					return ui.Select(c, &host.TerminalScheme, options).A11yLabel("单独终端配色")
+				})
 			})
 		},
 	)
@@ -155,7 +157,7 @@ func (w *Window) sidebarHostContext(c *ui.Context, id ui.ID, host string) {
 		return
 	}
 	if point, ok := c.ContextMenuFor(id); ok {
-		ui.ContextMenuAt(c, id, point, []ui.MenuItem{{Key: "appearance", Label: "主机外观…"}}, func(key string) {
+		contextMenuAt(c, id, point, []ui.MenuItem{{Key: "appearance", Label: "主机外观…"}}, func(key string) {
 			if key == "appearance" {
 				w.openSSHAppearance(host)
 			}

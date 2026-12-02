@@ -24,7 +24,7 @@ import (
 type toolPreview struct {
 	plan               agent.ToolPlan
 	session, directory string
-	tab                string
+	tab, retryPane     string
 	expires            time.Time
 }
 
@@ -60,6 +60,43 @@ func (d *Daemon) setAgentDefault(request ipc.Control) ipc.Result {
 }
 
 func (d *Daemon) previewTool(request ipc.Control) ipc.Result {
+	return d.previewLocalTool(request, "")
+}
+
+func (d *Daemon) previewToolRetry(request ipc.Control, remoteAllowed bool) ipc.Result {
+	d.mu.Lock()
+	session := d.state.Session(request.SessionID)
+	pane, tab := retryToolTarget(session, request.TabID, request.PaneID)
+	if pane == nil {
+		d.mu.Unlock()
+		return fail(errors.New("原工具操作已变化，请重新选择"))
+	}
+	request.ToolRequest = pane.Command.ToolOperationRequest()
+	request.Dir = pane.CurrentDir
+	remote := tab.Kind == model.SSHTab
+	d.mu.Unlock()
+	if remote {
+		if !remoteAllowed {
+			return fail(ipc.ErrProtocol)
+		}
+		return d.previewRemoteTool(request, request.PaneID)
+	}
+	return d.previewLocalTool(request, request.PaneID)
+}
+
+func retryToolTarget(session *model.Session, tabID, paneID string) (*model.Pane, *model.Tab) {
+	tab := session.Tab(tabID)
+	if tab == nil || session.TabForPane(paneID) != tab {
+		return nil, nil
+	}
+	pane := session.Pane(paneID)
+	if pane.Command.Kind != model.ToolOperation || !pane.ToolOperationFailed() {
+		return nil, nil
+	}
+	return pane, tab
+}
+
+func (d *Daemon) previewLocalTool(request ipc.Control, retryPane string) ipc.Result {
 	plan, err := buildToolPlan(request.ToolRequest)
 	if err != nil {
 		return fail(err)
@@ -71,7 +108,9 @@ func (d *Daemon) previewTool(request ipc.Control) ipc.Result {
 		if session.HostID != "local" {
 			return fail(errors.New("此版本仅支持本机工具管理"))
 		}
-		directory = session.Dir
+		if retryPane == "" || directory == "" {
+			directory = session.Dir
+		}
 	} else if request.SessionID != "" {
 		return fail(errors.New("会话已关闭"))
 	}
@@ -80,6 +119,16 @@ func (d *Daemon) previewTool(request ipc.Control) ipc.Result {
 	}
 	if _, err := sessionDirectory(directory); err != nil {
 		return fail(err)
+	}
+	return d.rememberToolPreview(toolPreview{plan: plan, session: request.SessionID, directory: directory, tab: request.TabID, retryPane: retryPane})
+}
+
+// rememberToolPreview runs with d.mu held.
+func (d *Daemon) rememberToolPreview(preview toolPreview) ipc.Result {
+	if preview.retryPane != "" {
+		if pane, _ := retryToolTarget(d.state.Session(preview.session), preview.tab, preview.retryPane); pane == nil {
+			return fail(errors.New("原工具操作已变化，请重新选择"))
+		}
 	}
 	now := time.Now()
 	if d.toolPreviews == nil {
@@ -91,11 +140,12 @@ func (d *Daemon) previewTool(request ipc.Control) ipc.Result {
 		}
 	}
 	if len(d.toolPreviews) >= 128 {
-		return fail(errors.New("请关闭之前的工具确认窗口后重试"))
+		return fail(errors.New("确认请求过多，请稍后再试"))
 	}
-	plan.ID = rand.Text()
-	d.toolPreviews[plan.ID] = toolPreview{plan: plan, session: request.SessionID, directory: directory, expires: now.Add(5 * time.Minute)}
-	return ipc.Result{ToolPlan: &plan}
+	preview.plan.ID = rand.Text()
+	preview.expires = now.Add(5 * time.Minute)
+	d.toolPreviews[preview.plan.ID] = preview
+	return ipc.Result{ToolPlan: &preview.plan}
 }
 
 func buildToolPlan(request agent.ToolRequest) (agent.ToolPlan, error) {
@@ -183,7 +233,7 @@ func (d *Daemon) existingToolLocked(id string) (ipc.Result, bool) {
 	return ipc.Result{}, false
 }
 
-func (d *Daemon) toolInstallerBusyLocked(plan agent.ToolPlan) (ipc.Result, bool) {
+func (d *Daemon) toolInstallerBusyLocked(plan agent.ToolPlan, retry bool) (ipc.Result, bool) {
 	busy := false
 	for _, session := range d.state.Sessions {
 		for _, tab := range session.Tabs {
@@ -195,11 +245,17 @@ func (d *Daemon) toolInstallerBusyLocked(plan agent.ToolPlan) (ipc.Result, bool)
 					continue
 				}
 				if pane.Command.AgentName == plan.Request.AgentID {
+					if retry {
+						return fail(errors.New("此工具已有操作正在运行，请稍后重试")), true
+					}
 					return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}, true
 				}
 				busy = busy || pane.Command.Installer == "" || pane.Command.Installer == plan.InstallerGroup()
 			}
 		}
+	}
+	if busy && retry {
+		return fail(errors.New("包管理器忙，请稍后重试")), true
 	}
 	return ipc.Result{ToolQueued: busy, State: new(d.state.Clone())}, busy
 }
@@ -251,7 +307,7 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 		return fail(errors.New("后台服务正在退出"))
 	default:
 	}
-	if result, busy := d.toolInstallerBusyLocked(plan); busy {
+	if result, busy := d.toolInstallerBusyLocked(plan, preview.retryPane != ""); busy {
 		return result
 	}
 	next := d.state.Clone()
@@ -268,7 +324,7 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 	if err != nil {
 		return fail(err)
 	}
-	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: id, Installer: plan.InstallerGroup()}
+	command := model.Command{Kind: model.ToolOperation, Text: plan.Title, AgentName: plan.Request.AgentID, OperationID: id, Installer: plan.InstallerGroup(), ToolRequest: plan.Request}
 	options := pty.Options{Path: plan.Executable, Args: append([]string{plan.Executable}, plan.Args...), Dir: directory, Cols: 80, Rows: 24}
 	options.Env = append(envscrub.Environ(), "PATH="+plan.SearchPath)
 	if len(request.ToolCleanup) > 0 {
@@ -280,13 +336,10 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 		options.Path = executable
 	}
 	pane := model.Pane{ID: rand.Text(), Command: command, Status: model.Running, CurrentDir: directory, LastCommand: plan.Title}
-	tab := model.Tab{ID: rand.Text(), Name: plan.Title, Kind: model.TerminalTab, Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
-	session.Tabs = append(session.Tabs, tab)
-	session.SelectTab(tab.ID)
-	if err := d.save(next); err != nil {
+	tabID, err := d.saveToolStart(next, session, preview, pane, model.TerminalTab)
+	if err != nil {
 		return fail(err)
 	}
-	delete(d.toolPreviews, id)
 	_, term, err := d.startPreparedPane(session.ID, command, pane.ID, "", session.Name, false, "", options, plan.Title, nil)
 	if err != nil {
 		state := d.state.Clone()
@@ -295,7 +348,43 @@ func (d *Daemon) startTool(request ipc.Control) ipc.Result {
 		return fail(errors.Join(err, d.save(state)))
 	}
 	d.trackTerminal(term)
-	return ipc.Result{SessionID: session.ID, TabID: tab.ID, PaneID: pane.ID, State: new(d.state.Clone())}
+	return ipc.Result{SessionID: session.ID, TabID: tabID, PaneID: pane.ID, State: new(d.state.Clone())}
+}
+
+// saveToolStart runs with d.mu held and consumes the confirmation only after saving.
+func (d *Daemon) saveToolStart(next model.State, session *model.Session, preview toolPreview, pane model.Pane, kind model.TabKind) (string, error) {
+	var tabID string
+	if preview.retryPane == "" {
+		tabID = rand.Text()
+		tab := model.Tab{ID: tabID, Name: pane.Command.Text, Kind: kind, HostID: preview.plan.HostID,
+			Root: &model.Node{PaneID: pane.ID}, Panes: []model.Pane{pane}}
+		session.Tabs = append(session.Tabs, tab)
+	} else {
+		previous, tab := retryToolTarget(session, preview.tab, preview.retryPane)
+		if previous == nil || tab.Kind != kind || tab.HostID != preview.plan.HostID {
+			return "", errors.New("原工具操作已变化，请重新预览")
+		}
+		tabID = tab.ID
+		pane.Name = previous.Name
+		session.ReplacePane(previous.ID, pane)
+		if next.Attention.Forget(preview.retryPane) {
+			next.Attention.Revision++
+		}
+	}
+	session.SelectTab(tabID)
+	if err := d.save(next); err != nil {
+		return "", err
+	}
+	delete(d.toolPreviews, preview.plan.ID)
+	if preview.retryPane != "" {
+		if old := d.terminals[preview.retryPane]; old != nil {
+			d.dropPaneFocus(preview.retryPane)
+			delete(d.terminals, preview.retryPane)
+			old.retire()
+		}
+		d.removeTerminalFiles(preview.retryPane)
+	}
+	return tabID, nil
 }
 
 func (d *Daemon) selectToolPath(request agent.ToolRequest) ipc.Result {

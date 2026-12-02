@@ -97,7 +97,7 @@ func (w *Window) sidebar(c *ui.Context) {
 		if w.client != nil {
 			if point, ok := c.ContextMenuFor(scroll.ID()); ok {
 				if !slices.ContainsFunc(w.sidebarTargets, func(row sidebarDropTarget) bool { return row.rect.Contains(point) }) {
-					ui.ContextMenuAt(c, scroll.ID(), point, []ui.MenuItem{{Key: "create", Label: "新建分组", Icon: lucide.FolderPlus}},
+					contextMenuAt(c, scroll.ID(), point, []ui.MenuItem{{Key: "create", Label: "新建分组", Icon: lucide.FolderPlus}},
 						func(string) { w.groupCreateOpen, w.groupCreateFor = true, "" })
 				}
 			}
@@ -341,7 +341,7 @@ func (w *Window) compactSession(c *ui.Context, session model.Session) {
 				}
 				if w.client != nil {
 					if point, ok := c.ContextMenuFor(box.ID()); ok {
-						ui.ContextMenuAt(c, box.ID(), point, w.sessionActions(session), func(key string) {
+						contextMenuAt(c, box.ID(), point, w.sessionActions(session), func(key string) {
 							w.sessionAction(session, key)
 						})
 					}
@@ -414,7 +414,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 			})
 			if w.client != nil {
 				if point, ok := c.ContextMenuFor(row.ID()); ok {
-					ui.ContextMenuAt(c, row.ID(), point, w.sessionActions(s), func(key string) { w.sessionAction(s, key) })
+					contextMenuAt(c, row.ID(), point, w.sessionActions(s), func(key string) { w.sessionAction(s, key) })
 				}
 			}
 			if selected {
@@ -545,7 +545,7 @@ func (w *Window) sidebarTabRow(c *ui.Context, session model.Session, entry conve
 		}
 		if tab.Kind == model.SSHTab && w.remoteToolsAvailable() {
 			if point, ok := c.ContextMenuFor(row.ID()); ok {
-				ui.ContextMenuAt(c, row.ID(), point, []ui.MenuItem{remoteFilesEntry, {Key: "appearance", Label: "主机外观…"}}, func(key string) {
+				contextMenuAt(c, row.ID(), point, []ui.MenuItem{remoteFilesEntry, {Key: "appearance", Label: "主机外观…"}}, func(key string) {
 					if key == remoteFilesEntry.Key {
 						w.openSSHTabFiles(session, tab, "")
 					} else if key == "appearance" {

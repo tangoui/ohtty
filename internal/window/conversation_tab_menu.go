@@ -57,7 +57,7 @@ func (w *Window) sidebarConversationMenu(c *ui.Context, session model.Session, e
 	}
 	chosen := false
 	ui.Row(c, func() {
-		choice := ui.Dropdown(c, w.conversationMenuItems(session, entry)[:2]).Trigger(ui.TriggerClick).Body(func() {
+		choice := dismissibleDropdown(c, ui.Dropdown(c, w.conversationMenuItems(session, entry)[:2]).Trigger(ui.TriggerClick), func() {
 			if w.sidebarPixels() < 224 {
 				ui.IconButton(c, glyph, label).Size(22, 13)
 			} else {

@@ -25,11 +25,11 @@ func sshSessionTab(session model.Session) *model.Tab {
 func (w *Window) fileTransferEnabled(id string) bool {
 	host := w.state.SSHHost(id)
 	if host == nil {
-		w.problem = "主机不存在"
+		w.reportProblem("主机不存在")
 		return false
 	}
 	if !host.TransferConfig().Enabled {
-		w.problem = "文件传输未启用，请先编辑主机连接配置"
+		w.reportProblem("文件传输未启用，请先编辑主机连接配置")
 		return false
 	}
 	return true
@@ -40,7 +40,7 @@ func (w *Window) openHostFileTab(session, tab, pane, host string) {
 		Op: "openRemoteTab", TabKind: model.SFTPTab, SessionID: session, TabID: tab, PaneID: pane, SSHHost: model.SSHHost{ID: host},
 	}, func(reply inspectionReply) {
 		if reply.err != nil {
-			w.problem = reply.err.Error()
+			w.reportProblem(reply.err.Error())
 			return
 		}
 		if reply.state != nil {
@@ -64,7 +64,7 @@ func (w *Window) openSSHTabFiles(session model.Session, tab model.Tab, pane stri
 }
 
 func (w *Window) sshFileMenu(c *ui.Context, s model.Session, tab model.Tab, title string, shape bool) bool {
-	action := ui.Dropdown(c, []ui.MenuItem{remoteFilesEntry}).Trigger(ui.TriggerClick).Body(func() {
+	action := dismissibleDropdown(c, ui.Dropdown(c, []ui.MenuItem{remoteFilesEntry}).Trigger(ui.TriggerClick), func() {
 		if shape {
 			ui.Button(c, "终端").Small().Icon(lucide.ChevronDown).
 				A11yLabel(title+" · 终端形态菜单").Layout(layout.H(20), layout.Shrink(0))

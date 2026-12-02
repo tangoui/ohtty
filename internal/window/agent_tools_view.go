@@ -117,7 +117,7 @@ func (w *Window) agentToolHostMenu(c *ui.Context, view *agentToolsView) {
 			label += " · " + host.Name
 		}
 	}
-	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Disabled(view.pending).Body(func() {
+	choice := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Disabled(view.pending), func() {
 		ui.Row(c, func() {
 			ui.Icon(c, icon).Size(13).Color(c.Theme.TextSecondary)
 			ui.Text(c, label).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MaxW(120))
@@ -129,7 +129,12 @@ func (w *Window) agentToolHostMenu(c *ui.Context, view *agentToolsView) {
 		return
 	}
 	selected := targets[index]
-	view.remoteHost, view.remoteSession, view.remoteTab = selected.host, selected.session, selected.tab
+	w.selectAgentToolHost(selected.host, selected.session, selected.tab)
+}
+
+func (w *Window) selectAgentToolHost(host, session, tab string) {
+	view := &w.agentTools
+	view.remoteHost, view.remoteSession, view.remoteTab = host, session, tab
 	cached := w.agentPickerInventory[view.inventoryHost()]
 	view.rows, view.refreshing = cached.Agents, cached.Refreshing
 	view.requestedAt, view.lastUpdateCheck = time.Time{}, time.Time{}
@@ -336,7 +341,7 @@ func (w *Window) agentToolRowMenu(c *ui.Context, item agent.Inventory, installed
 	} else if !teams {
 		items = append(items, ui.MenuItem{Key: "copy", Label: "复制安装命令", Icon: lucide.Copy})
 	}
-	switch ui.Dropdown(c, items).Trigger(ui.TriggerClick).Disabled(view.pending).Body(func() {
+	switch dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Disabled(view.pending), func() {
 		ui.IconButton(c, lucide.Ellipsis, item.Tool.Name+" 操作").Size(26, 15)
 	}).Clicked() {
 	case "manage":

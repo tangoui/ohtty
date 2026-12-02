@@ -241,7 +241,7 @@ exec /bin/zsh -f "$@"
 	if err := os.WriteFile(filepath.Join(bin, "jcode-exit"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	win.Find(a11y.RoleText, "安装失败（退出码 7）").Wait()
+	win.Find(a11y.RoleText, "失败 · 退出码 7").Wait()
 	viewTools.Click()
 	win.Find(a11y.RoleButton, "设置 AI 工具").WaitState(a11y.Selected)
 	win.Find(a11y.RoleButton, "返回新建选择").WaitGone()

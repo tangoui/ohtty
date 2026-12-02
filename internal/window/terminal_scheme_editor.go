@@ -139,7 +139,9 @@ func drawSchemeColor(c *ui.Context, name string, value *string, background theme
 	}
 	box.Body(func() {
 		ui.Text(c, name).Size(11)
-		if ui.ColorPicker(c, &color).NoAlpha().Format("hex").ShowText().Size(ui.Small).A11yLabel(name + "颜色").Changed() {
+		if dismissibleColorPicker(c, func() *ui.ColorPickerW {
+			return ui.ColorPicker(c, &color).NoAlpha().Format("hex").ShowText().Size(ui.Small).A11yLabel(name + "颜色")
+		}) {
 			*value = theme.HexString(color)
 			c.Invalidate()
 		}

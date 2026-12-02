@@ -181,7 +181,7 @@ func (w *Window) discoveredRepositoryRow(c *ui.Context, item ipc.GitRepositoryEn
 		w.openInspectionTab(model.GitTab, item.Path)
 	}
 	if point, ok := itemContextPoint(c, row, c.KeysFor(row.ID())); ok {
-		ui.ContextMenuAt(c, row.ID(), point, []ui.MenuItem{
+		contextMenuAt(c, row.ID(), point, []ui.MenuItem{
 			{Key: "terminal", Label: "在新终端标签页中打开", Icon: lucide.Terminal},
 			{Key: "files", Label: "在文件标签页中打开", Icon: lucide.Folder},
 			{Key: "copy", Label: "复制路径", Icon: lucide.Copy},
@@ -243,13 +243,13 @@ func (w *Window) worktreeMenu(c *ui.Context) {
 	if len(items) == 0 {
 		return
 	}
-	choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
+	choice := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick), func() {
 		ui.Button(c, "其他工作树").Small()
 	}).Clicked()
 	if choice != "" {
 		w.requestInspection("tabs:worktree", ipc.Control{Op: "openGitWorktree", TabKind: model.GitTab, Inspect: ipc.InspectionRequest{Path: []byte(choice)}}, func(reply inspectionReply) {
 			if reply.err != nil {
-				w.problem = reply.err.Error()
+				w.reportProblem(reply.err.Error())
 				return
 			}
 			if reply.state != nil {

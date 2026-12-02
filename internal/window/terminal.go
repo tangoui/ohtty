@@ -52,13 +52,13 @@ func (w *Window) syncPanes() {
 			Conn: &terminalConn{paneSource: source},
 			OnExit: func(err error) {
 				if err != nil && !errors.Is(err, io.EOF) {
-					w.post(func() { w.problem = err.Error() })
+					w.post(func() { w.reportProblem(err.Error()) })
 				}
 			},
 		}, terminal.RemoteOptions{OnReplayError: func(error) { source.retryLive() }})
 		if err != nil {
 			source.Close()
-			w.problem = err.Error()
+			w.reportProblem(err.Error())
 			continue
 		}
 		w.terms[pane.ID] = &paneView{term: term, source: source}

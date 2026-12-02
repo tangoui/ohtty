@@ -20,6 +20,7 @@ type agentToolsView struct {
 	rows                                 []agent.Inventory
 	query, status, filter                string
 	pending, confirm, diagnose           bool
+	retryPreview                         bool
 	plan                                 agent.ToolPlan
 	finding                              agent.Inventory
 	operations                           map[string]trackedAgentTool
@@ -67,9 +68,10 @@ func (w *Window) runAgentToolsCall(request ipc.Control, done func(ipc.Result), f
 			defer w.checkToolOperation()
 			if err != nil {
 				view.pending = false
-				view.status = err.Error()
 				if failed != nil {
 					failed(err)
+				} else {
+					view.status = err.Error()
 				}
 				return
 			}
@@ -146,13 +148,29 @@ func (w *Window) previewAgentTool(item agent.Inventory, action string) {
 		return
 	}
 	w.requestAgentToolPlan(item, action, func(plan agent.ToolPlan) {
-		w.agentTools.plan, w.agentTools.confirm = plan, true
-		w.agentTools.cleanup = make(map[string]*bool)
-		w.agentTools.cleanupConfirmed = false
-		for _, item := range plan.Data {
-			w.agentTools.cleanup[item.Key] = new(bool)
-		}
+		w.confirmAgentTool(plan, false)
 	})
+}
+
+func (w *Window) confirmAgentTool(plan agent.ToolPlan, retry bool) {
+	view := &w.agentTools
+	view.plan, view.confirm, view.retryPreview = plan, true, retry
+	view.cleanup = make(map[string]*bool)
+	view.cleanupConfirmed = false
+	for _, item := range plan.Data {
+		view.cleanup[item.Key] = new(bool)
+	}
+}
+
+func (w *Window) previewAgentToolRetry(session, tab, pane string) {
+	request := ipc.Control{Op: "toolRetryPreview", SessionID: session, TabID: tab, PaneID: pane}
+	w.runAgentToolsCall(request, func(result ipc.Result) {
+		if result.ToolPlan == nil {
+			w.reportProblem("未能生成工具预览，请重试")
+			return
+		}
+		w.confirmAgentTool(*result.ToolPlan, true)
+	}, func(err error) { w.reportProblem(err.Error()) })
 }
 
 func (w *Window) requestAgentToolPlan(item agent.Inventory, action string, done func(agent.ToolPlan)) {
@@ -174,7 +192,11 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 	if view.confirm {
 		plan := view.plan
 		var cleanup []string
-		modal := adaptiveModal(c, &view.confirm, plan.Title, detailWidth).OkText("确认并打开终端").CancelText("取消")
+		confirmText := "确认并打开终端"
+		if view.retryPreview {
+			confirmText = "确认并在此标签重试"
+		}
+		modal := adaptiveModal(c, &view.confirm, plan.Title, detailWidth).OkText(confirmText).CancelText("取消")
 		scrollModalBody(c, modal, true, func() {
 			ui.Column(c, func() {
 				target := "本机"
@@ -212,7 +234,11 @@ func (w *Window) renderAgentToolDialogs(c *ui.Context) {
 				return
 			}
 			view.confirm = false
-			w.startAgentTool(plan, cleanup, false, nil)
+			var failed func(error)
+			if view.retryPreview {
+				failed = func(err error) { w.reportProblem(err.Error()) }
+			}
+			w.startAgentTool(plan, cleanup, false, failed)
 		}
 	}
 	if view.diagnose {

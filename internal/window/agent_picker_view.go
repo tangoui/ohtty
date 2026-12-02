@@ -175,7 +175,7 @@ func (w *Window) renderAgentPicker(c *ui.Context) {
 	c.Theme = &localTheme
 	defer func() { c.Theme = base }()
 	top := max(panelMargin, min(70, c.Size().H*0.13))
-	adaptiveModal(c, &p.open, title, chooserWidth).Top(top).NoFooter().Closable(false).MaskClosable(true).Header(func() {}).Body(func() {
+	adaptiveModal(c, &p.open, title, chooserWidth).Top(top).NoFooter().Closable(false).Header(func() {}).Body(func() {
 		ui.Column(c, func() { w.agentPickerBody(c, p) }).Radius(12).Clip()
 	})
 }
@@ -465,7 +465,7 @@ func (w *Window) pickerLocation(c *ui.Context, p *agentPicker) {
 			}
 		}
 	}
-	selection := ui.Dropdown(c, options).Trigger(ui.TriggerClick).Body(func() {
+	selection := dismissibleDropdown(c, ui.Dropdown(c, options).Trigger(ui.TriggerClick), func() {
 		ui.Row(c, func() {
 			ui.Icon(c, locationIcon).Size(13).Color(c.Theme.TextSecondary)
 			ui.Text(c, label).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MinW(0))

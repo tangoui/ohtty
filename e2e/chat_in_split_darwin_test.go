@@ -19,7 +19,9 @@ import (
 
 func TestE2EChatInSplit(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
-		t.Run(theme, func(t *testing.T) { testAIChatRoundTrip(t, "claude", true, theme) })
+		t.Run(theme, func(t *testing.T) {
+			testAIChatRoundTrip(t, "claude", aiChatTestOptions{handoffOnly: true, splitTheme: theme})
+		})
 	}
 }
 

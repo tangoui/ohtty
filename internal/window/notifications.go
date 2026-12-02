@@ -65,6 +65,7 @@ func (w *Window) previewHooks(undo bool) {
 				return
 			}
 			w.hookChanges, w.hookDiff, w.hookPreview = changes, diff.String(), true
+			w.hookPreviewDismiss = draftDismiss{}
 			w.hookRisk = hookconfig.HasNotifyChain(changes)
 		})
 	}()
@@ -72,7 +73,8 @@ func (w *Window) previewHooks(undo bool) {
 
 func (w *Window) hookPreviewDialog(c *ui.Context) {
 	preview := adaptiveModal(c, &w.hookPreview, "预览钩子配置变更", detailWidth).OkText("完成").CancelText("取消")
-	if w.manager.profile.Scope != "" {
+	canApply := w.manager != nil && w.manager.profile.Scope != ""
+	if canApply {
 		preview.OkText("确认写入")
 	}
 	scrollModalBody(c, preview, true, func() {
@@ -83,9 +85,10 @@ func (w *Window) hookPreviewDialog(c *ui.Context) {
 			ui.Text(c, w.hookDiff)
 		}, layout.Gap(8))
 	})
-	if preview.Ok() {
+	w.hookPreviewDismiss.finish(c, &w.hookPreview, preview.Cancelled(), canApply && len(w.hookChanges) > 0)
+	if preview.Ok() && !preview.Cancelled() {
 		w.hookPreview = false
-		if w.manager.profile.Scope == "" {
+		if !canApply {
 			return
 		}
 		config, err := w.hookConfig()

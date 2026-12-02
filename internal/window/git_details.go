@@ -202,7 +202,7 @@ func (w *Window) startFileGitHistory(relative []byte, git bool) {
 		Path: relative, Root: w.inspection.files.root.Path,
 	}}, func(reply inspectionReply) {
 		if reply.err != nil {
-			w.problem = reply.err.Error()
+			w.reportProblem(reply.err.Error())
 			return
 		}
 		if reply.state != nil {

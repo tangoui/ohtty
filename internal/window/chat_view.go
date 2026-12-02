@@ -105,7 +105,7 @@ func (w *Window) chatHeader(c *ui.Context, tab model.Tab, conversation model.Con
 			{Divider: true},
 			{Key: "close", Label: "关闭聊天标签", Icon: lucide.X},
 		}
-		switch ui.Dropdown(c, options).Trigger(ui.TriggerClick).Body(func() {
+		switch dismissibleDropdown(c, ui.Dropdown(c, options).Trigger(ui.TriggerClick), func() {
 			ui.IconButton(c, lucide.Ellipsis, "聊天操作").Size(22, 16).NoHoverBg()
 		}).Clicked() {
 		case "fork":
@@ -412,7 +412,7 @@ func chatContextPreview(c *ui.Context, quoted string, open bool, height float32,
 }
 
 func chatDropdown(c *ui.Context, label string, options []ui.MenuItem) string {
-	return ui.Dropdown(c, options).Trigger(ui.TriggerClick).Body(func() {
+	return dismissibleDropdown(c, ui.Dropdown(c, options).Trigger(ui.TriggerClick), func() {
 		ui.Row(c, func() {
 			ui.Text(c, label).Size(12).Secondary().NoWrap().Ellipsis().Layout(layout.MaxW(112))
 			ui.Icon(c, lucide.ChevronDown).Size(11).Color(c.Theme.TextSecondary)

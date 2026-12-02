@@ -203,7 +203,7 @@ func (w *Window) sshRequest(pane string, request ipc.Control, done func(ipc.Resu
 		err := remote.Call(ctx, request, &result)
 		w.post(func() {
 			if err != nil && request.Op != "sshStatus" {
-				w.problem = err.Error()
+				w.reportProblem(err.Error())
 			}
 			if done != nil {
 				done(result)

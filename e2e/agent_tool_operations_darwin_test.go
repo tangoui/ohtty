@@ -40,7 +40,7 @@ func TestE2EAIToolManagement(t *testing.T) {
 	field := win.Find(a11y.RoleTextbox, "筛选 AI 工具")
 	field.Click()
 	win.Type("openclaude")
-	win.Find(a11y.RoleButton, "安装…").Click()
+	win.Find(a11y.RoleButton, "安装 OpenClaude").Click()
 	confirm := win.Find(a11y.RoleButton, "确认并打开终端")
 	confirm.Wait()
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

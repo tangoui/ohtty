@@ -105,7 +105,7 @@ func (w *Window) fileContextMenu(c *ui.Context, id ui.ID, point geom.Point, path
 		}
 	}
 	source, root := w.inspection.files.source, w.inspection.files.root
-	ui.ContextMenuAtWith(c, id, point, items, func(action string) {
+	contextMenuAtWith(c, id, point, items, func(action string) {
 		if w.inspection.files.source != source || w.inspection.files.root != root {
 			return
 		}
@@ -194,7 +194,7 @@ func (w *Window) fileTreeMenuAction(action, key string, directory bool) {
 			}
 			source = w.manager.copiedFile.relative
 		}
-		w.writeFile("copyFile", parent, "", source, func(message string) { w.problem = message })
+		w.writeFile("copyFile", parent, "", source, w.reportProblem)
 	case "collapse":
 		f.expanded = slices.DeleteFunc(f.expanded, func(dir string) bool { return dir == key || strings.HasPrefix(dir, key+"/") })
 		f.fileRows = nil
@@ -229,7 +229,7 @@ func (w *Window) gitContextMenu(c *ui.Context, row *ui.Box, selected gitSelectio
 			items[i].Disabled = items[i].Key != "diff"
 		}
 	}
-	ui.ContextMenuAtWith(c, row.ID(), point, items, func(action string) {
+	contextMenuAtWith(c, row.ID(), point, items, func(action string) {
 		if action == "file-git-history" {
 			w.startFileGitHistory(selected.Path, true)
 			return
@@ -289,7 +289,7 @@ func (w *Window) fileContextAction(action, path string, git *gitSelection) {
 	targetPane := w.recentTerminalPane()
 	w.requestInspection(key, ipc.Control{Op: op, PaneID: sourcePane, NodeID: targetPane, Inspect: request}, func(reply inspectionReply) {
 		if reply.err != nil {
-			w.problem = reply.err.Error()
+			w.reportProblem(reply.err.Error())
 			return
 		}
 		if reply.data == nil || reply.data.Path == nil {
@@ -350,7 +350,7 @@ func (w *Window) fileContextAction(action, path string, git *gitSelection) {
 
 func (w *Window) fileActionError(err error) {
 	if err != nil {
-		w.problem = err.Error()
+		w.reportProblem(err.Error())
 	}
 }
 

@@ -14,11 +14,12 @@ import (
 )
 
 type appearancePanel struct {
-	slot, filter string
-	draft        *terminalScheme
-	imported     []terminalScheme
-	importIndex  string
-	importError  string
+	slot, filter  string
+	draft         *terminalScheme
+	imported      []terminalScheme
+	importIndex   string
+	importDismiss draftDismiss
+	importError   string
 }
 
 func (w *Window) appearanceDarkSlot(effectiveDark bool) bool {
@@ -80,8 +81,10 @@ func (w *Window) windowAppearanceControls(c *ui.Context) {
 		func() {
 			mode := w.appearanceSetting
 			settingsRow(c, "外观", "跟随系统时可分别指定浅色和深色终端配色", func() {
-				if ui.Select(c, &mode, []ui.Option{{Label: "跟随系统"}, {Label: "浅色", Value: "light"}, {Label: "深色", Value: "dark"}}).
-					A11yLabel("颜色主题").Changed() {
+				if dismissibleSelect(c, func() *ui.SelectW {
+					return ui.Select(c, &mode, []ui.Option{{Label: "跟随系统"}, {Label: "浅色", Value: "light"}, {Label: "深色", Value: "dark"}}).
+						A11yLabel("颜色主题")
+				}) {
 					w.setAppearance(mode)
 				}
 			})
@@ -176,7 +179,9 @@ func (w *Window) schemeSlots(c *ui.Context, schemes []terminalScheme, prefs term
 					c.Invalidate()
 				}
 				id := prefs.scheme(isDark).ID
-				if ui.Select(c, &id, options).A11yLabel(label).Changed() {
+				if dismissibleSelect(c, func() *ui.SelectW {
+					return ui.Select(c, &id, options).A11yLabel(label)
+				}) {
 					w.appearanceView.slot = slot
 					w.selectTerminalScheme(isDark, id)
 				}
@@ -223,7 +228,7 @@ func (w *Window) terminalSchemeCard(c *ui.Context, scheme terminalScheme, select
 				break
 			}
 		}
-		ui.ContextMenuAt(c, box.ID(), point, items, func(key string) {
+		contextMenuAt(c, box.ID(), point, items, func(key string) {
 			w.openSchemeEditor(scheme, key == "copy")
 		})
 	}
@@ -275,7 +280,9 @@ func (w *Window) terminalAppearanceControls(c *ui.Context) {
 		ui.Text(c, "字体").Weight(text.Medium)
 		fonts := []ui.Option{{Label: "系统等宽"}, {Label: "SF Mono", Value: "SF Mono"}, {Label: "Menlo", Value: "Menlo"},
 			{Label: "Consolas", Value: "Consolas"}, {Label: "DejaVu Sans Mono", Value: "DejaVu Sans Mono"}}
-		if ui.Select(c, &family, fonts).A11yLabel("终端字体").Changed() {
+		if dismissibleSelect(c, func() *ui.SelectW {
+			return ui.Select(c, &family, fonts).A11yLabel("终端字体")
+		}) {
 			prefs.FontFamily = family
 			w.setTerminalAppearance(prefs, false)
 		}
@@ -284,7 +291,9 @@ func (w *Window) terminalAppearanceControls(c *ui.Context) {
 			value := strconv.Itoa(n)
 			sizes = append(sizes, ui.Option{Label: value + " px", Value: value})
 		}
-		if ui.Select(c, &size, sizes).A11yLabel("终端字号").Changed() && w.manager != nil {
+		if dismissibleSelect(c, func() *ui.SelectW {
+			return ui.Select(c, &size, sizes).A11yLabel("终端字号")
+		}) && w.manager != nil {
 			w.manager.sidebar.TerminalFontSize, _ = strconv.Atoi(size)
 			w.manager.scheduleSidebarWrite()
 			w.manager.refreshAppearance(false)
@@ -296,8 +305,10 @@ func (w *Window) terminalAppearanceControls(c *ui.Context) {
 			w.setTerminalAppearance(prefs, false)
 		}
 		ui.Text(c, "最低对比度").Weight(text.Medium)
-		if ui.Select(c, &contrast, []ui.Option{{Label: "关", Value: "1"}, {Label: "3", Value: "3"}, {Label: "4.5", Value: "4.5"}, {Label: "7", Value: "7"}}).
-			A11yLabel("最低对比度").Changed() {
+		if dismissibleSelect(c, func() *ui.SelectW {
+			return ui.Select(c, &contrast, []ui.Option{{Label: "关", Value: "1"}, {Label: "3", Value: "3"}, {Label: "4.5", Value: "4.5"}, {Label: "7", Value: "7"}}).
+				A11yLabel("最低对比度")
+		}) {
 			prefs.MinimumContrast, _ = strconv.ParseFloat(contrast, 64)
 			w.setTerminalAppearance(prefs, false)
 		}
@@ -314,7 +325,9 @@ func (w *Window) appearanceSidebarSettings(c *ui.Context) {
 		func() {
 			settingsRow(c, "显示方式", "切换侧栏的紧凑列表或任务卡", func() {
 				options := []ui.Option{{Label: "紧凑列表", Value: string(sidebarList)}, {Label: "卡片", Value: string(sidebarCards)}}
-				if ui.Select(c, &mode, options).A11yLabel("侧栏显示方式").Changed() {
+				if dismissibleSelect(c, func() *ui.SelectW {
+					return ui.Select(c, &mode, options).A11yLabel("侧栏显示方式")
+				}) {
 					w.setSidebarMode(sidebarMode(mode))
 				}
 			})
@@ -322,7 +335,9 @@ func (w *Window) appearanceSidebarSettings(c *ui.Context) {
 		func() {
 			settingsRow(c, "会话密度", "调整会话与标签行高", func() {
 				options := []ui.Option{{Label: "标准", Value: "standard"}, {Label: "紧凑", Value: "compact"}}
-				if ui.Select(c, &density, options).A11yLabel("侧栏会话密度").Changed() {
+				if dismissibleSelect(c, func() *ui.SelectW {
+					return ui.Select(c, &density, options).A11yLabel("侧栏会话密度")
+				}) {
 					w.setSidebarDensity(density == "compact")
 				}
 			})

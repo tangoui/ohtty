@@ -335,7 +335,7 @@ func (w *Window) settingsContent(c *ui.Context) {
 					{Key: string(model.NewTabPicker), Label: "打开选择器"},
 					{Key: string(model.NewTabRepeat), Label: "沿用上次选择"},
 				}
-				if selected := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
+				if selected := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick), func() {
 					for _, item := range items {
 						if item.Key == string(w.newTabAction) {
 							ui.Button(c, item.Label).Small().A11yLabel(label)
@@ -369,7 +369,7 @@ func (w *Window) terminalRecoverySettings(c *ui.Context) {
 			settingsRow(c, "恢复前台命令", "选择自动运行的命令。询问模式下，Agent 的续接命令也会留在提示符。", func() {
 				labels := map[string]string{"": "只恢复 Shell 和 Agent", "all": "全部自动", "ask": "询问"}
 				items := []ui.MenuItem{{Key: "agents", Label: labels[""]}, {Key: "all", Label: labels["all"]}, {Key: "ask", Label: labels["ask"]}}
-				choice := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Body(func() {
+				choice := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick), func() {
 					ui.Button(c, labels[w.restoreCommands]).Small().A11yLabel("恢复前台命令")
 				}).Clicked()
 				if choice == "agents" {
@@ -564,7 +564,7 @@ func (w *Window) openProjectPage(suffix string) {
 	if w.manager != nil {
 		w.manager.app.Post(func() {
 			if err := shell.OpenURL(w.manager.app, "https://github.com/tangoui/ohtty"+suffix); err != nil {
-				w.problem = fmt.Sprint(err)
+				w.reportProblem(fmt.Sprint(err))
 				w.invalidate()
 			}
 		})
@@ -584,11 +584,13 @@ func (w *Window) settingsMenu(c *ui.Context) {
 		{Divider: true},
 		{Key: "quit", Label: "退出后台服务", Icon: lucide.Power, Danger: true, Disabled: w.client == nil},
 	}
-	menu := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).Body(func() {
-		ui.Tooltip(c, "设置菜单", func() {
+	var tip *ui.TooltipW
+	menu := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart), func() {
+		tip = ui.Tooltip(c, "设置菜单", func() {
 			ui.IconButton(c, lucide.Settings, "设置菜单").Size(28, 16)
 		}).Placement("right").Arrow(true)
 	})
+	tip.Disabled(menu.IsOpen())
 	switch menu.Clicked() {
 	case "settings":
 		w.openSettingsSection("通用")
@@ -621,7 +623,7 @@ func (w *Window) daemonQuitDialog(c *ui.Context) {
 		ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
 		defer cancel()
 		if err := remote.Call(ctx, ipc.Control{Op: "shutdown"}, nil); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-			w.post(func() { w.problem = err.Error() })
+			w.post(func() { w.reportProblem(err.Error()) })
 		}
 	}()
 }

@@ -335,10 +335,10 @@ func (w *Window) sshImportDrawer(c *ui.Context) {
 	if !view.importOpen {
 		return
 	}
-	adaptiveDrawer(c, &view.importOpen, "导入 SSH 配置").MaskClosable(false).Footer(func() {
+	adaptiveDrawer(c, &view.importOpen, "导入 SSH 配置").MaskClosable(!view.importLoading).Keyboard(!view.importLoading).Closable(!view.importLoading).Footer(func() {
 		ui.Row(c, func() {
 			ui.Div(c, layout.Grow(1))
-			if ui.Button(c, "取消导入").Small().Clicked() {
+			if ui.Button(c, "取消导入").Small().Disabled(view.importLoading).Clicked() {
 				view.importOpen = false
 			}
 			if ui.Button(c, "导入主机").Small().Primary().Disabled(view.importLoading || len(view.imported) == 0).Clicked() {

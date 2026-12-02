@@ -140,7 +140,7 @@ func (w *Window) renameInput(c *ui.Context, session model.Session) {
 }
 
 func (w *Window) sessionMenuButton(c *ui.Context, s model.Session) {
-	choice := ui.Dropdown(c, w.sessionActions(s)).Trigger(ui.TriggerClick).Body(func() {
+	choice := dismissibleDropdown(c, ui.Dropdown(c, w.sessionActions(s)).Trigger(ui.TriggerClick), func() {
 		ui.IconButton(c, icon.More, "会话操作").Size(20, 14)
 	}).Clicked()
 	if choice != "" {

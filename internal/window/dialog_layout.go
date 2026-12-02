@@ -31,11 +31,11 @@ func panelBodyHeight(viewport, chrome float32) float32 {
 }
 
 func adaptiveModal(c *ui.Context, open *bool, title string, width panelWidth) *ui.ModalW {
-	return ui.Modal(c, open, title).Width(width.fit(c.Size().W))
+	return ui.Modal(c, open, title).Width(width.fit(c.Size().W)).MaskClosable(true).Keyboard(true)
 }
 
 func adaptiveDrawer(c *ui.Context, open *bool, title string) *ui.DrawerW {
-	return ui.Drawer(c, open, title).Size(drawerWidth.fit(c.Size().W))
+	return ui.Drawer(c, open, title).Size(drawerWidth.fit(c.Size().W)).MaskClosable(true).Keyboard(true)
 }
 
 func modalChrome(c *ui.Context, footer bool) float32 {
