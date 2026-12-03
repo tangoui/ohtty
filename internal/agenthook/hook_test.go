@@ -30,6 +30,18 @@ func TestAgentPayloads(t *testing.T) {
 		{"kimi", `{"hook_event_name":"Stop","session_id":"eight"}`, model.Done, "eight"},
 		{"opencode", `{"hook_event_name":"PermissionRequest","session_id":"ses_fixture","tool_name":"edit"}`, model.Approval, "ses_fixture"},
 		{"gemini", `{"hook_event_name":"AfterAgent","session_id":"six"}`, model.Done, "six"},
+		{"gemini", `{"hook_event_name":"Notification","session_id":"six","notification_type":"ToolPermission","message":"Tool requires confirmation","details":{"type":"exec","title":"Run ls"}}`, model.Approval, "six"},
+		{"gemini", `{"hook_event_name":"Notification","session_id":"six","notification_type":"ToolPermission","details":{"type":"ask_user"}}`, model.Answer, "six"},
+		{"qwen-code", `{"hook_event_name":"Notification","session_id":"five","notification_type":"permission_prompt","message":"Qwen Code needs your permission"}`, model.Approval, "five"},
+		{"qwen-code", `{"hook_event_name":"Notification","session_id":"five","notification_type":"idle_prompt"}`, "", "five"},
+		{"qwen-code", `{"hook_event_name":"StopFailure","session_id":"five","error":"loop_detected"}`, model.Failure, "five"},
+		{"kimi", `{"hook_event_name":"PreToolUse","session_id":"eight","tool_name":"AskUserQuestion","tool_call_id":"c1"}`, model.Answer, "eight"},
+		{"kimi", `{"hook_event_name":"PreToolUse","session_id":"eight","tool_name":"Shell","tool_call_id":"c2"}`, "", "eight"},
+		{"kimi", `{"hook_event_name":"StopFailure","session_id":"eight","error_type":"api","error_message":"rate limited"}`, model.Failure, "eight"},
+		{"copilot", `{"hook_event_name":"ErrorOccurred","session_id":"seven","error_context":{"message":"model call failed"}}`, model.Failure, "seven"},
+		{"cursor", `{"hook_event_name":"stop","session_id":"nine","status":"completed"}`, model.Done, "nine"},
+		{"cursor", `{"hook_event_name":"stop","session_id":"nine","status":"error"}`, model.Failure, "nine"},
+		{"cursor", `{"hook_event_name":"stop","session_id":"nine","status":"aborted"}`, "", "nine"},
 	} {
 		e, err := Decode(tc.agent, []byte(tc.input))
 		if err != nil || e.Reason != tc.reason || e.AgentID != tc.id {
@@ -80,7 +92,7 @@ func TestMissingOrUnavailableDaemonIsSilent(t *testing.T) {
 }
 
 func TestTestNotificationPayloads(t *testing.T) {
-	for _, id := range []string{"claude", "codex", "qwen-code", "opencode", "opencode2", "kimi", "copilot", "goose"} {
+	for _, id := range []string{"claude", "codex", "qwen-code", "opencode", "opencode2", "kimi", "copilot", "goose", "gemini", "cursor"} {
 		report, err := Decode(id, []byte(TestPayload(id)))
 		if err != nil || report.Reason != model.Done || report.AgentID != "" {
 			t.Fatalf("%s: report = %+v, %v", id, report, err)
@@ -88,5 +100,34 @@ func TestTestNotificationPayloads(t *testing.T) {
 	}
 	if TestPayload("aider") != "" {
 		t.Fatal("screen-only agent has a test hook payload")
+	}
+}
+
+func TestToolCompletionClearsPendingAlerts(t *testing.T) {
+	for _, tc := range []struct{ agent, input string }{
+		{"gemini", `{"hook_event_name":"AfterTool","session_id":"six","tool_name":"run_shell_command"}`},
+		{"kimi", `{"hook_event_name":"PostToolUse","session_id":"eight","tool_name":"AskUserQuestion","tool_call_id":"c1"}`},
+		{"qwen-code", `{"hook_event_name":"PermissionDenied","session_id":"five","tool_use_id":"t"}`},
+		{"copilot", `{"hook_event_name":"PostToolUse","session_id":"seven","tool_name":"bash","tool_use_id":"t"}`},
+	} {
+		report, err := Decode(tc.agent, []byte(tc.input))
+		if err != nil || !report.ClearApproval || report.Reason != "" {
+			t.Errorf("%s: %+v %v", tc.agent, report, err)
+		}
+	}
+	report, err := Decode("gemini", []byte(`{"hook_event_name":"AfterAgent","prompt_response":"All done"}`))
+	if err != nil || report.Summary != "All done" {
+		t.Fatalf("Gemini summary: %+v %v", report, err)
+	}
+	report, err = Decode("kimi", []byte(`{"hook_event_name":"PostToolUse","tool_name":"Shell"}`))
+	if err != nil || report.ClearApproval {
+		t.Fatalf("Kimi cleared on an ordinary tool: %+v %v", report, err)
+	}
+}
+
+func TestCursorRunningClaudeHooksIsReportedAsCursor(t *testing.T) {
+	report, err := Decode("claude", []byte(`{"hook_event_name":"stop","session_id":"c","status":"completed","cursor_version":"2026.12.02"}`))
+	if err != nil || report.Agent != "cursor" || report.Reason != model.Done {
+		t.Fatalf("%+v %v", report, err)
 	}
 }

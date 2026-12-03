@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/store"
 )
 
 func TestHookDuplicateAcrossClaudeSources(t *testing.T) {
@@ -54,5 +56,44 @@ func TestExternalHookDeliveryDoesNotInventAPane(t *testing.T) {
 	}
 	if len(d.externalNotices) != 1 || d.externalNotices[0].PaneID != "" || len(d.state.Attention.Latest) != 0 {
 		t.Fatalf("external event was duplicated or attributed to a pane: %+v", d.externalNotices)
+	}
+}
+
+func TestHookQuestionsAndFailuresFromOtherAgents(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := model.NewState()
+	state.Sessions = []model.Session{{ID: "s", Name: "Fixture", HostID: "local", Dir: dir,
+		Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running, Command: model.Command{Kind: model.Shell}}}}}
+	if err := db.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.state.Sessions[0].Panes[0].Status = model.Running
+	d.terminals["p"] = &terminal{sessionID: "s", paneID: "p", instance: "fixture"}
+	send := func(report ipc.HookReport) {
+		t.Helper()
+		report.Instance = "fixture"
+		if err := d.receiveHook("s", "p", report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(ipc.HookReport{Agent: "kimi", Event: "PreToolUse", Reason: model.Answer, ToolUseID: "c1"})
+	if got := d.state.Attention.Latest["p"]; got.Reason != model.Answer || got.Source != "kimi" {
+		t.Fatalf("question alert %+v", got)
+	}
+	send(ipc.HookReport{Agent: "kimi", Event: "PostToolUse", ClearApproval: true, ToolUseID: "c1"})
+	if got, ok := d.state.Attention.Latest["p"]; ok {
+		t.Fatalf("answered question still pending: %+v", got)
+	}
+	send(ipc.HookReport{Agent: "qwen-code", Event: "StopFailure", Reason: model.Failure, Summary: "loop_detected"})
+	if got := d.state.Attention.Latest["p"]; got.Reason != model.Failure || got.Summary != "loop_detected" {
+		t.Fatalf("failure alert %+v", got)
 	}
 }

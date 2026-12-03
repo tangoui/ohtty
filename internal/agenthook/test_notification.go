@@ -16,6 +16,10 @@ func TestPayload(agent string) string {
 	switch agent {
 	case "codex":
 		return "{\"type\":\"agent-turn-complete\",\"last-assistant-message\":\"Test\"}"
+	case "cursor":
+		return "{\"hook_event_name\":\"stop\",\"status\":\"completed\"}"
+	case "gemini":
+		return "{\"hook_event_name\":\"AfterAgent\",\"prompt_response\":\"Test\"}"
 	case "goose":
 		return "{\"event\":\"Stop\",\"last_assistant_message\":\"Test\"}"
 	case "claude", "qwen-code", "opencode", "opencode2", "kimi", "copilot":

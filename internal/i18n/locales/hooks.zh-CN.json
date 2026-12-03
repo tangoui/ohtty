@@ -11,6 +11,7 @@
   "hooks.checking": "正在检查…",
   "hooks.codexApproval": "需要在 Codex 信任审批钩子。",
   "hooks.doneBadge": "完成",
+  "hooks.cursorApproval": "Cursor Agent 没有等待审批的钩子。",
   "hooks.gooseApproval": "Goose 1.61 没有等待审批的钩子。",
   "hooks.kimiApproval": "Kimi 1.50 没有等待审批的钩子。",
   "hooks.noAgents": "未检测到本机 Agent",

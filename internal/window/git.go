@@ -822,28 +822,29 @@ func gitHistoryNeedsMore(more, loading bool, end, rows int) bool {
 	return more && !loading && end >= rows-gitHistoryPrefetch
 }
 
-func gitListHeaderRow(c *ui.Context, label string, glyph *icon.Icon, labelColor theme.Color, detail string) *ui.Box {
-	// The right margin matches the commit rows' end padding so counts and hashes line up.
-	b := ui.Div(c, layout.Dir(layout.Row), layout.Middle(), layout.Gap(6), layout.PadVH(0, 6), layout.H(30), layout.Shrink(0), layout.MinW(0),
-		layout.Margin(geom.Insets{Right: 8})).Radius(c.Theme.RadiusSM).Semantics(a11y.RoleButton, label)
-	b.Body(func() {
-		ui.Icon(c, glyph).Size(16).Color(c.Theme.TextSecondary)
-		ui.Text(c, label).Color(labelColor).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-		if detail != "" {
-			ui.Text(c, detail).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Layout(layout.Shrink(0))
-		}
-	})
-	return b
-}
-
-// gitAllChangesRow draws the change count and reports a click.
+// gitAllChangesRow draws "all changes" as a list row matching the commit rows
+// and reports a click.
 func (w *Window) gitAllChangesRow(c *ui.Context, count int) bool {
 	label := i18n.Text("git.allChanges")
+	// The right margin matches the commit rows' end padding so counts and hashes line up.
+	b := ui.Div(c, layout.Dir(layout.Row), layout.Middle(), layout.Gap(6), layout.PadVH(0, 6), layout.H(30), layout.Shrink(0), layout.MinW(0),
+		layout.Margin(geom.Insets{Right: 8})).Radius(c.Theme.RadiusSM)
+	b.Semantics(a11y.RoleButton, label)
 	if count == 0 {
-		gitListHeaderRow(c, label, lucide.Files, c.Theme.TextSecondary, "").A11yState(a11y.Disabled)
+		b.A11yState(a11y.Disabled)
+	}
+	b.Body(func() {
+		ui.Icon(c, lucide.Files).Size(16).Color(c.Theme.TextSecondary)
+		name := ui.Text(c, label).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		if count == 0 {
+			name.Secondary()
+		} else {
+			ui.Text(c, strconv.Itoa(count)).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Layout(layout.Shrink(0))
+		}
+	})
+	if count == 0 {
 		return false
 	}
-	b := gitListHeaderRow(c, label, lucide.Files, c.Theme.Text, strconv.Itoa(count))
 	action := b.Focusable(input.CursorPointer)
 	if action.Hovered {
 		b.Bg(c.Theme.ItemHoverBg)
@@ -854,16 +855,22 @@ func (w *Window) gitAllChangesRow(c *ui.Context, count int) bool {
 	return action.Clicked
 }
 
-// gitSectionHeader draws a collapsible section label and reports a click.
+// gitSectionHeader draws a small collapsible section label and reports a click.
 func gitSectionHeader(c *ui.Context, title string, collapsed bool) bool {
 	glyph := lucide.ChevronDown
 	if collapsed {
 		glyph = lucide.ChevronRight
 	}
-	b := gitListHeaderRow(c, title, glyph, c.Theme.TextSecondary, "")
+	b := ui.Div(c, layout.Dir(layout.Row), layout.Middle(), layout.Gap(4), layout.PadVH(0, 6), layout.H(28), layout.MinW(0)).
+		Radius(c.Theme.RadiusSM)
+	b.Semantics(a11y.RoleButton, title)
 	if !collapsed {
 		b.A11yState(a11y.Expanded)
 	}
+	b.Body(func() {
+		ui.Icon(c, glyph).Size(14).Color(c.Theme.TextTertiary)
+		ui.Text(c, title).Size(c.Theme.FontSizeSM).Weight(text.Medium).Secondary().NoWrap()
+	})
 	action := b.Focusable(input.CursorPointer)
 	if action.FocusVisible {
 		b.Border(1, c.Theme.FocusRing)

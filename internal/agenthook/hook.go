@@ -37,9 +37,40 @@ type payload struct {
 	StructuredTurnID string `json:"turn_id"`
 	Source           string `json:"source"`
 	AgentType        string `json:"agent_type"`
+	PromptResponse   string `json:"prompt_response"`
+	Status           string `json:"status"`
+	CursorVersion    string `json:"cursor_version"`
+	ErrorContext     any    `json:"error_context"`
+	ErrorMessage     string `json:"error_message"`
+	Error            any    `json:"error"`
 	ToolInput        struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
+	Details struct {
+		Type  string `json:"type"`
+		Title string `json:"title"`
+	} `json:"details"`
+}
+
+// errorText reads the error fields agents attach to failure events. Qwen
+// sends a string or an object, Kimi a separate error_message.
+func (p payload) errorText() string {
+	if p.ErrorMessage != "" {
+		return p.ErrorMessage
+	}
+	for _, field := range []any{p.Error, p.ErrorContext} {
+		switch value := field.(type) {
+		case string:
+			if value != "" {
+				return value
+			}
+		case map[string]any:
+			if message, ok := value["message"].(string); ok && message != "" {
+				return message
+			}
+		}
+	}
+	return ""
 }
 
 func Decode(agent string, b []byte) (ipc.HookReport, error) {
@@ -53,7 +84,27 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 	if report.TurnID == "" {
 		report.TurnID = model.SafeSummary(p.StructuredTurnID)
 	}
+	// Cursor Agent also runs the hooks in ~/.claude/settings.json; its payload
+	// carries cursor_version, so report those as Cursor rather than Claude.
+	if agent == "claude" && p.CursorVersion != "" {
+		agent = "cursor"
+		report.Agent = "cursor"
+	}
 	switch agent {
+	case "cursor":
+		switch p.Event {
+		case "stop", "Stop":
+			// An aborted turn was stopped by the user, who is already there.
+			switch p.Status {
+			case "error":
+				report.Reason = model.Failure
+			case "aborted":
+			default:
+				report.Reason = model.Done
+			}
+		case "sessionStart", "SessionStart":
+			report.Identity = true
+		}
 	case "claude":
 		if p.AgentType != "" && strings.HasPrefix(p.AgentType, "teammate") {
 			return ipc.HookReport{}, nil
@@ -111,6 +162,7 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 		if report.AgentID == "" {
 			report.AgentID = model.SafeSummary(p.CopilotSessionID)
 		}
+		report.ToolUseID = model.SafeSummary(p.ToolUseID)
 		switch p.Event {
 		case "Stop":
 			report.Reason, report.Summary = model.Done, p.Assistant
@@ -122,6 +174,14 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 				report.Reason = model.Answer
 			}
 			report.Summary = p.Message
+		case "PostToolUse", "PostToolUseFailure":
+			report.ClearApproval = true
+		case "ErrorOccurred":
+			report.Reason, report.Summary = model.Failure, p.errorText()
+		case "SessionStart":
+			report.Identity = true
+		case "UserPromptSubmit":
+			report.Prompt = true
 		}
 	case "goose":
 		report.Event = p.GooseEvent
@@ -136,10 +196,64 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 		switch p.Event {
 		case "Stop", "AfterAgent":
 			report.Reason, report.Summary = model.Done, p.Assistant
+		case "StopFailure":
+			report.Reason, report.Summary = model.Failure, p.errorText()
 		case "PermissionRequest":
 			report.Reason, report.Summary = model.Approval, p.Tool
+			if p.ToolInput.Command != "" {
+				report.Summary = p.ToolInput.Command
+			}
+		case "Notification":
+			// idle_prompt follows Stop, which already reported completion.
+			if p.NotificationType == "permission_prompt" {
+				report.Reason, report.Summary = model.Approval, p.Message
+			}
 		case "PostToolUse", "PostToolUseFailure", "PermissionDenied":
 			report.ClearApproval = true
+		case "SessionStart":
+			report.Identity = true
+		case "UserPromptSubmit":
+			report.Prompt = true
+		}
+	case "gemini":
+		switch p.Event {
+		case "AfterAgent":
+			report.Reason, report.Summary = model.Done, p.PromptResponse
+		case "Notification":
+			if p.NotificationType == "ToolPermission" {
+				report.Reason, report.Summary = model.Approval, p.Message
+				if p.Details.Type == "ask_user" {
+					report.Reason = model.Answer
+				}
+				if p.Details.Title != "" {
+					report.Summary = p.Details.Title
+				}
+			}
+		case "AfterTool":
+			// Gemini sends no tool call id; the pane's pending alert is cleared.
+			report.ClearApproval = true
+		case "SessionStart":
+			report.Identity = true
+		case "BeforeAgent":
+			report.Prompt = true
+		}
+	case "kimi":
+		report.ToolUseID = model.SafeSummary(p.ToolCallID)
+		switch p.Event {
+		case "Stop":
+			report.Reason = model.Done
+		case "StopFailure":
+			report.Reason, report.Summary = model.Failure, p.errorText()
+		case "PreToolUse":
+			if p.Tool == "AskUserQuestion" {
+				report.Reason, report.Summary = model.Answer, p.Tool
+			}
+		case "PostToolUse", "PostToolUseFailure":
+			report.ClearApproval = p.Tool == "AskUserQuestion"
+		case "SessionStart":
+			report.Identity = true
+		case "UserPromptSubmit":
+			report.Prompt = true
 		}
 	default:
 		item, known := agentcatalog.Lookup(agentcatalog.ID(agent))

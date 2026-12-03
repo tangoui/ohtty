@@ -99,14 +99,17 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		terminal.lastApproval = string(model.Answer)
 	} else if report.ClearApproval {
 		current := next.Attention.Latest[paneID]
-		if current.Source == string(report.Agent) && (current.Reason == model.Approval || current.Reason == model.Inferred) &&
+		// Claude clears questions with ClearAnswer; other agents report the
+		// question tool finishing like any other tool.
+		answer := current.Reason == model.Answer && report.Agent != model.Claude
+		if current.Source == string(report.Agent) && (current.Reason == model.Approval || current.Reason == model.Inferred || answer) &&
 			(current.ToolUseID == "" || report.ToolUseID == "" || current.ToolUseID == report.ToolUseID) {
 			next.Attention.Forget(paneID)
 		} else {
 			return nil
 		}
 	} else {
-		if report.Reason != model.Approval && report.Reason != model.Answer && report.Reason != model.Done {
+		if report.Reason != model.Approval && report.Reason != model.Answer && report.Reason != model.Done && report.Reason != model.Failure {
 			return ipc.ErrProtocol
 		}
 		current := next.Attention.Latest[paneID]

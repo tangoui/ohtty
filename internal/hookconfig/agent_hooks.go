@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tailscale/hujson"
@@ -52,20 +53,41 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 	case "qwen", "qwen-code":
 		path := filepath.Join(c.agentConfigDir("QWEN_HOME", filepath.Join(c.Home, ".qwen")), "settings.json")
 		return change(path, func(before []byte) ([]byte, error) {
-			return editQwenHooks(before, c.notifyCommand("qwen-code"), undo)
+			return editSettingsHooks(before, c.notifyCommand("qwen-code"), qwenHookEvents, undo)
+		})
+	case "gemini":
+		home := filepath.Join(c.Home, ".gemini")
+		if dir := c.agentConfigDir("GEMINI_CLI_HOME", ""); dir != "" {
+			home = filepath.Join(dir, ".gemini")
+		}
+		return change(filepath.Join(home, "settings.json"), func(before []byte) ([]byte, error) {
+			return editSettingsHooks(before, command, geminiHookEvents, undo)
 		})
 	case "copilot":
 		path := filepath.Join(c.agentConfigDir("COPILOT_HOME", filepath.Join(c.Home, ".copilot")), "hooks", "ohtty-attention.json")
 		entry := map[string]any{"type": "command", "exec": c.Executable, "args": []string{"notify", "copilot"}, "timeoutSec": 2}
+		// Copilot 1.0.118: Notification covers approval prompts and questions,
+		// PostToolUse clears them, ErrorOccurred reports failed model calls.
 		content := hookJSON(map[string]any{"version": 1, "hooks": map[string]any{
-			"Stop":         []any{entry},
-			"Notification": []any{entry},
+			"Stop":               []any{entry},
+			"Notification":       []any{entry},
+			"PostToolUse":        []any{entry},
+			"PostToolUseFailure": []any{entry},
+			"ErrorOccurred":      []any{entry},
+			"UserPromptSubmit":   []any{entry},
+			"SessionStart":       []any{entry},
 		}})
 		return managed(path, content)
+	case "cursor":
+		// Cursor Agent has no approval or question event; stop reports the
+		// end of a turn with status completed, aborted or error.
+		return change(filepath.Join(c.Home, ".cursor", "hooks.json"), func(before []byte) ([]byte, error) {
+			return editCursorHooks(before, command, undo)
+		})
 	case "kimi":
 		path := filepath.Join(c.agentConfigDir("KIMI_SHARE_DIR", filepath.Join(c.Home, ".kimi")), "config.toml")
 		return change(path, func(before []byte) ([]byte, error) {
-			return editKimiStop(before, command, undo)
+			return editKimiHooks(before, command, undo)
 		})
 	case "goose":
 		dir := filepath.Join(c.Home, ".agents", "plugins", "ohtty-attention")
@@ -114,20 +136,96 @@ func hookJSON(value any) []byte {
 	return append(data, '\n')
 }
 
-func editKimiStop(data []byte, command string, undo bool) ([]byte, error) {
-	block := fmt.Appendf(nil, "\n# ohtty-attention\n[[hooks]]\nevent = \"Stop\"\ncommand = %s\ntimeout = 2\n", jsonString(command))
-	if undo {
-		return bytes.Replace(data, block, nil, 1), nil
+// kimiHooks lists Kimi CLI 1.50 events. Kimi has no approval event, so
+// approvals stay with screen detection; questions run AskUserQuestion.
+var kimiHooks = []struct{ event, matcher string }{
+	{"Stop", ""}, {"StopFailure", ""}, {"UserPromptSubmit", ""}, {"SessionStart", ""},
+	{"PreToolUse", "AskUserQuestion"}, {"PostToolUse", "AskUserQuestion"}, {"PostToolUseFailure", "AskUserQuestion"},
+}
+
+func editKimiHooks(data []byte, command string, undo bool) ([]byte, error) {
+	// Releases before the question and error alerts wrote a single Stop block.
+	legacy := fmt.Appendf(nil, "\n# ohtty-attention\n[[hooks]]\nevent = \"Stop\"\ncommand = %s\ntimeout = 2\n", jsonString(command))
+	block := []byte("\n# ohtty-attention\n")
+	for _, hook := range kimiHooks {
+		block = fmt.Appendf(block, "[[hooks]]\nevent = %q\n", hook.event)
+		if hook.matcher != "" {
+			block = fmt.Appendf(block, "matcher = %q\n", hook.matcher)
+		}
+		block = fmt.Appendf(block, "command = %s\ntimeout = 2\n", jsonString(command))
 	}
-	if bytes.Contains(data, block) {
+	if !undo && bytes.Contains(data, block) {
 		return data, nil
 	}
-	next := append(bytes.Clone(data), block...)
+	// The legacy block is a prefix of the current one, so remove the current
+	// block first.
+	next := bytes.Replace(bytes.Replace(data, block, nil, 1), legacy, nil, 1)
+	if undo {
+		return next, nil
+	}
+	next = append(bytes.Clone(next), block...)
 	var config map[string]any
 	if err := toml.Unmarshal(next, &config); err != nil {
 		return nil, err
 	}
 	return next, nil
+}
+
+var cursorHookEvents = []string{"stop", "sessionStart"}
+
+func editCursorHooks(data []byte, command string, undo bool) ([]byte, error) {
+	if len(data) == 0 {
+		if undo {
+			return data, nil
+		}
+		data = []byte("{}\n")
+	}
+	value, err := hujson.Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	standard := value.Clone()
+	standard.Standardize()
+	var config struct {
+		Version *int
+		Hooks   map[string][]struct{ Command string }
+	}
+	if err := json.Unmarshal(standard.Pack(), &config); err != nil {
+		return nil, err
+	}
+	type operation struct {
+		Op    string `json:"op"`
+		Path  string `json:"path"`
+		Value any    `json:"value,omitempty"`
+	}
+	var patch []operation
+	if !undo && config.Version == nil {
+		patch = append(patch, operation{"add", "/version", 1})
+	}
+	if !undo && config.Hooks == nil {
+		patch = append(patch, operation{"add", "/hooks", map[string]any{}})
+	}
+	entry := map[string]any{"command": command, "timeout": 5}
+	for _, event := range cursorHookEvents {
+		path := "/hooks/" + event
+		index := slices.IndexFunc(config.Hooks[event], func(hook struct{ Command string }) bool { return hook.Command == command })
+		switch {
+		case undo && index >= 0:
+			patch = append(patch, operation{"remove", fmt.Sprintf("%s/%d", path, index), nil})
+		case !undo && config.Hooks[event] == nil:
+			patch = append(patch, operation{"add", path, []any{entry}})
+		case !undo && index < 0:
+			patch = append(patch, operation{"add", path + "/-", entry})
+		}
+	}
+	if len(patch) == 0 {
+		return data, nil
+	}
+	if err := value.Patch(hookJSON(patch)); err != nil {
+		return nil, err
+	}
+	value.Format()
+	return value.Pack(), nil
 }
 
 func editOpenCodePlugins(data []byte, plugin string, undo bool) ([]byte, error) {
@@ -183,7 +281,17 @@ func editOpenCodePlugins(data []byte, plugin string, undo bool) ([]byte, error) 
 	return parsed.Pack(), nil
 }
 
-func editQwenHooks(data []byte, command string, undo bool) ([]byte, error) {
+// Qwen Code 0.29 reports approvals through PermissionRequest and, once the
+// call awaits the user, Notification permission_prompt; StopFailure carries
+// API and loop errors.
+var qwenHookEvents = []string{"Stop", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "PermissionDenied",
+	"Notification", "StopFailure", "UserPromptSubmit", "SessionStart"}
+
+// Gemini CLI 0.71 has no PermissionRequest; every confirmation, ask_user
+// included, raises Notification ToolPermission.
+var geminiHookEvents = []string{"AfterAgent", "Notification", "AfterTool", "BeforeAgent", "SessionStart"}
+
+func editSettingsHooks(data []byte, command string, events []string, undo bool) ([]byte, error) {
 	if len(data) == 0 {
 		if undo {
 			return data, nil
@@ -215,7 +323,7 @@ func editQwenHooks(data []byte, command string, undo bool) ([]byte, error) {
 	if config.Hooks == nil && !undo {
 		patch = append(patch, operation{"add", "/hooks", map[string]any{}})
 	}
-	for _, event := range []string{"Stop", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "PermissionDenied"} {
+	for _, event := range events {
 		path := "/hooks/" + event
 		index := -1
 		for i, rule := range config.Hooks[event] {
