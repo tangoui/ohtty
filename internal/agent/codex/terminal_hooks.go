@@ -128,8 +128,25 @@ func TrustedTerminalArgs(hooks []TerminalHook, executable, consent string) []str
 	return append(terminalHookArgs(want), "-c", "hooks.state={"+strings.Join(states, ",")+"}")
 }
 
+// tomlString encodes value as a TOML basic string for Codex's -c flags.
+// Codex reads a -c value that uses the \\ escape as a plain string
+// ("C:\\Users\\..." breaks notify on Windows), so backslashes are written
+// \u005C, like control characters.
 func tomlString(value string) string {
-	return fmt.Sprintf("%q", value)
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch {
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\\' || r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func TerminalHookPreview(ctx context.Context, request agent.StartRequest, executable string) ([]TerminalHook, error) {

@@ -130,7 +130,7 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 		}
 	}
 	if start == nil {
-		start = func(o pty.Options) (Process, error) { return pty.Start(o) }
+		start = func(o pty.Options) (Process, error) { return startPTY(o) }
 	}
 	d := &Daemon{
 		gitUndo:   newGitUndoStore(db.Directory(), time.Now),

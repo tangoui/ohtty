@@ -81,6 +81,10 @@ func findInstance(host Host, item Descriptor, path string) Instance {
 	}
 	extensions := []string{""}
 	if host.GOOS == "windows" {
+		// Like exec.LookPath: Windows starts only files with an executable
+		// extension. npm puts an extensionless shell script for Git Bash
+		// next to the .cmd launcher, and CreateProcess cannot run it.
+		extensions = nil
 		ext := host.PathExt
 		if ext == "" {
 			ext = ".COM;.EXE;.BAT;.CMD"

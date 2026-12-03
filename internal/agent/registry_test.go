@@ -53,6 +53,18 @@ func TestProbeGUIAndLoginPATH(t *testing.T) {
 	if err != nil || found.GUI.Path != filepath.Join(win, "codex.EXE") {
 		t.Fatalf("PATHEXT result %+v %v", found, err)
 	}
+	// npm installs a shell script for Git Bash next to its Windows
+	// launcher; Windows cannot start the extensionless script.
+	npm := t.TempDir()
+	for _, name := range []string{"codex", "codex.cmd"} {
+		if err := os.WriteFile(filepath.Join(npm, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err = Probe(context.Background(), Host{GOOS: "windows", GUIPath: npm, PathExt: ".EXE;.CMD"}, "codex")
+	if err != nil || !strings.EqualFold(found.GUI.Path, filepath.Join(npm, "codex.cmd")) {
+		t.Fatalf("npm launcher result %+v %v", found, err)
+	}
 }
 
 func TestTerminalLaunchArgv(t *testing.T) {

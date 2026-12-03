@@ -120,7 +120,7 @@ func RunPTYHost(args []string, stdin io.Reader) error {
 		}
 		stopEvents := attachQwenEvents(profile, args[1], &config)
 		defer stopEvents()
-		local, err := pty.Start(config.Options)
+		local, err := startPTY(config.Options)
 		if err != nil {
 			return errors.New("PTY host could not start the child process")
 		}
