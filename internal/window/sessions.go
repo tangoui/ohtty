@@ -13,6 +13,7 @@ import (
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/theme"
 )
 
 func (w *Window) sessionActions(s model.Session) []ui.MenuItem {
@@ -164,8 +165,22 @@ func (w *Window) readSidebarAttention(panes []model.Pane) {
 	}
 }
 
+// sidebarRowInput edits text in place on a sidebar row. The row is shorter
+// than a default field and its focus ring, so the field is small and flat.
+func sidebarRowInput(c *ui.Context, value *string, label string) *ui.InputW {
+	var field *ui.InputW
+	ui.ConfigProvider(c).Components(theme.Components{Input: theme.InputToken{
+		ActiveShadowWidth: theme.ZeroPx,
+		Shadow:            theme.NoShadow,
+	}}).Body(func() {
+		field = ui.Input(c, value).Size(ui.Small).A11yLabel(label).
+			Layout(layout.Fill(), layout.MinW(0), layout.Self(layout.AlignCenter))
+	})
+	return field
+}
+
 func (w *Window) sessionDirectoryInput(c *ui.Context, session model.Session) {
-	field := ui.Input(c, &w.dirEditValue).A11yLabel(i18n.Text("remote.sessionDirectory")).Layout(layout.Fill(), layout.MinW(0))
+	field := sidebarRowInput(c, &w.dirEditValue, i18n.Text("remote.sessionDirectory"))
 	if w.dirEditFocus {
 		field.Focus()
 		w.dirEditFocus = false
@@ -187,7 +202,7 @@ func (w *Window) sessionDirectoryInput(c *ui.Context, session model.Session) {
 }
 
 func (w *Window) renameInput(c *ui.Context, session model.Session) {
-	field := ui.Input(c, &w.renameName).A11yLabel(i18n.Text("remote.sessionName")).Layout(layout.Fill(), layout.MinW(0))
+	field := sidebarRowInput(c, &w.renameName, i18n.Text("remote.sessionName"))
 	if w.renameFocus {
 		field.Focus()
 		w.renameFocus = false
