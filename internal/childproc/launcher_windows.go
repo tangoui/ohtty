@@ -1,4 +1,4 @@
-package daemon
+package childproc
 
 import (
 	"io"
@@ -7,66 +7,51 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/tangoui/ohtty/internal/i18n"
-	"github.com/tangoui/tango/sys/pty"
 )
 
-// launchable makes o a command Windows can start. A path stored without
-// its extension (npm's shell script for Git Bash, which CreateProcess
-// cannot run) gets the PATHEXT extension of the launcher next to it. An
-// npm launcher (.cmd) would run through cmd.exe, which cuts quoted
-// arguments such as say="a & b" at the ampersand, so the program it starts
-// runs directly instead: its Node.js script, or the native executable some
-// packages (Claude Code) ship. Other commands are left alone.
-func launchable(o pty.Options) pty.Options {
-	o, pathExt := withExtension(o)
-	if target, ok := npmTarget(o.Path, o.Env, pathExt); ok && target.missing == "" {
-		args := slices.Clone(target.argv)
-		if len(o.Args) > 1 {
-			args = append(args, o.Args[1:]...)
-		}
-		o.Path, o.Args = target.argv[0], args
+// Launcher returns the program and arguments that start path with args on
+// Windows. A path stored without its extension (npm's shell script for Git
+// Bash, which CreateProcess cannot run) gets the PATHEXT extension of the
+// launcher next to it. An npm launcher (.cmd) would run through cmd.exe,
+// which cuts quoted arguments such as say="a & b" at the ampersand, so the
+// program it starts runs directly instead: its Node.js script, or the
+// native executable some packages (Claude Code) ship. Other commands are
+// left alone. env is the child's environment, nil for this process's.
+func Launcher(path string, args, env []string) (string, []string) {
+	path, pathExt := withExtension(path, env)
+	if target, ok := npmTarget(path, env, pathExt); ok && target.missing == "" {
+		return target.argv[0], append(slices.Clone(target.argv[1:]), args...)
 	}
-	return o
+	return path, args
 }
 
-// launchProblem reports a launcher that cannot start because the program it
-// runs is gone, as after an interrupted update of an npm package, before a
-// terminal shows cmd.exe's message about it.
-func launchProblem(o pty.Options) error {
-	o, pathExt := withExtension(o)
-	if target, ok := npmTarget(o.Path, o.Env, pathExt); ok && target.missing != "" {
-		program := strings.TrimSuffix(filepath.Base(o.Path), filepath.Ext(o.Path))
-		return i18n.NewError("backend.launcherTargetMissing", "program", program, "path", target.missing)
-	}
-	return nil
+// MissingProgram returns the program the npm launcher at path runs when it
+// is not on disk, as after an interrupted update of the package.
+func MissingProgram(path string, env []string) string {
+	path, pathExt := withExtension(path, env)
+	target, _ := npmTarget(path, env, pathExt)
+	return target.missing
 }
 
 // withExtension completes an absolute path stored without an executable
 // extension, and returns the PATHEXT list it used.
-func withExtension(o pty.Options) (pty.Options, string) {
-	pathExt := envValue(o.Env, "PATHEXT")
-	if o.Env == nil {
+func withExtension(path string, env []string) (string, string) {
+	pathExt := envValue(env, "PATHEXT")
+	if env == nil {
 		pathExt = os.Getenv("PATHEXT")
 	}
 	if pathExt == "" {
 		pathExt = ".COM;.EXE;.BAT;.CMD"
 	}
-	if !filepath.IsAbs(o.Path) || hasExtension(o.Path, pathExt) {
-		return o, pathExt
+	if !filepath.IsAbs(path) || hasExtension(path, pathExt) {
+		return path, pathExt
 	}
 	for _, ext := range strings.Split(pathExt, ";") {
-		if ext == "" || !isFile(o.Path+ext) {
-			continue
+		if ext != "" && isFile(path+ext) {
+			return path + ext, pathExt
 		}
-		if len(o.Args) > 0 && o.Args[0] == o.Path {
-			o.Args = append([]string{o.Path + ext}, o.Args[1:]...)
-		}
-		o.Path += ext
-		break
 	}
-	return o, pathExt
+	return path, pathExt
 }
 
 // npmProgram finds the paths an npm (cmd-shim) or pnpm launcher names

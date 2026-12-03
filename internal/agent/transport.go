@@ -29,16 +29,15 @@ func StartJSONProcess(ctx context.Context, request StartRequest, args []string) 
 	if !filepath.IsAbs(request.Instance.Path) || !filepath.IsAbs(request.Directory) {
 		return nil, errors.New("absolute agent executable and directory required")
 	}
-	cmd := childproc.Background(exec.CommandContext(ctx, request.Instance.Path, args...))
-	cmd.Dir = request.Directory
+	env := envscrub.Filter(request.Env)
 	if request.Env == nil {
-		cmd.Env = envscrub.Environ()
-	} else {
-		cmd.Env = envscrub.Filter(request.Env)
+		env = envscrub.Environ()
 	}
 	if request.Instance.SearchPath != "" {
-		cmd.Env = append(cmd.Env, "PATH="+request.Instance.SearchPath)
+		env = append(env, "PATH="+request.Instance.SearchPath)
 	}
+	cmd := childproc.CommandContext(ctx, env, request.Instance.Path, args...)
+	cmd.Dir = request.Directory
 	cmd.WaitDelay = time.Second
 	input, err := cmd.StdinPipe()
 	if err != nil {

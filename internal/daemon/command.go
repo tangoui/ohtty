@@ -203,8 +203,7 @@ func codexNoDaemonSupported(options pty.Options) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := childproc.Background(exec.CommandContext(ctx, options.Path, "--help"))
-	cmd.Env = options.Env
+	cmd := childproc.CommandContext(ctx, options.Env, options.Path, "--help")
 	cmd.WaitDelay = time.Second
 	output, err := cmd.Output()
 	supported := err == nil && strings.Contains(string(output), "--no-daemon")

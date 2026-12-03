@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -155,9 +154,8 @@ func (d *Daemon) openCodeTerminalCandidates(cwd string) []terminalChatCandidate 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	cmd := childproc.Background(exec.CommandContext(ctx, request.Instance.Path, "session", "list", "--format", "json", "--max-count", "50"))
+	cmd := childproc.CommandContext(ctx, envscrub.Environ(), request.Instance.Path, "session", "list", "--format", "json", "--max-count", "50")
 	cmd.Dir = request.Directory
-	cmd.Env = envscrub.Environ()
 	data, err := cmd.Output()
 	var rows []struct {
 		ID, Title, Directory string
@@ -192,9 +190,8 @@ func (d *Daemon) gooseTerminalCandidates(cwd string) []terminalChatCandidate {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	cmd := childproc.Background(exec.CommandContext(ctx, request.Instance.Path, "session", "list", "--format", "json", "--working_dir", request.Directory, "--limit", "50"))
+	cmd := childproc.CommandContext(ctx, envscrub.Environ(), request.Instance.Path, "session", "list", "--format", "json", "--working_dir", request.Directory, "--limit", "50")
 	cmd.Dir = request.Directory
-	cmd.Env = envscrub.Environ()
 	data, err := cmd.Output()
 	if err != nil {
 		return nil

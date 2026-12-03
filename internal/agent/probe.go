@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -148,8 +147,7 @@ func ReadVersion(ctx context.Context, instance Instance) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := childproc.Background(exec.CommandContext(ctx, instance.Path, "--version"))
-	cmd.Env = append(envscrub.Environ(), "PATH="+instance.SearchPath)
+	cmd := childproc.CommandContext(ctx, append(envscrub.Environ(), "PATH="+instance.SearchPath), instance.Path, "--version")
 	cmd.WaitDelay = 250 * time.Millisecond
 	var output versionOutput
 	cmd.Stdout, cmd.Stderr = &output, &output
