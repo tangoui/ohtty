@@ -1,6 +1,7 @@
 package window
 
 import (
+	"image"
 	"reflect"
 	"testing"
 
@@ -101,9 +102,11 @@ func TestGitDiscoveryRescanSitsAtEndOfHeader(t *testing.T) {
 		w.inspection.git = gitInspection{directory: "/home/demo", status: &ipc.GitStatus{}, discoveryLoading: loading, discovery: &ipc.GitDiscovery{
 			Entries: []ipc.GitRepositoryEntry{{Path: []byte("projects/alpha"), Kind: "repository", Branch: "main"}},
 		}}
+		th := theme.Shadcn()
+		tuneWindowTheme(th)
 		d := ui.NewDriver(func(c *ui.Context) {
 			ui.Column(c, func() { w.gitPage(c) }, layout.Fill())
-		}, ui.DriverOptions{Width: 960, Height: 400, Accessibility: true})
+		}, ui.DriverOptions{Width: 960, Height: 400, Theme: th, Accessibility: true})
 		d.Settle()
 		title, ok := d.FindText("发现的仓库")
 		if !ok {
@@ -121,5 +124,38 @@ func TestGitDiscoveryRescanSitsAtEndOfHeader(t *testing.T) {
 		if b.X+b.W < 960-40 {
 			t.Fatalf("loading=%v: rescan %+v is not at the right end", loading, b)
 		}
+		// The filter is as tall as the rescan button so the header is one compact
+		// row. Accessibility bounds only cover the text, so measure the border.
+		field := d.A11yFindAll(a11y.RoleTextbox, "过滤仓库")
+		if len(field) != 1 || field[0].Bounds.W < 200 {
+			t.Fatalf("loading=%v: want one wide discovery filter, got %+v", loading, field)
+		}
+		if h := paintedFieldHeight(d.Frame(), field[0].Bounds); h > int(b.H) {
+			t.Fatalf("loading=%v: discovery filter is %d px tall, taller than the %v px rescan button", loading, h, b.H)
+		}
 	}
+}
+
+// paintedFieldHeight scans up and down from the empty right part of a text
+// field until it meets the border, returning the outer height in pixels.
+func paintedFieldHeight(frame *image.RGBA, text a11y.Rect) int {
+	x, mid := int(text.X+text.W)-6, int(text.Y+text.H/2)
+	fill := frame.RGBAAt(x, mid)
+	edge := func(step int) int {
+		for y := mid; y >= 0 && y < frame.Bounds().Dy(); y += step {
+			p := frame.RGBAAt(x, y)
+			if absDiff(p.R, fill.R)+absDiff(p.G, fill.G)+absDiff(p.B, fill.B) > 24 {
+				return y
+			}
+		}
+		return mid
+	}
+	return edge(1) - edge(-1) + 1
+}
+
+func absDiff(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
 }

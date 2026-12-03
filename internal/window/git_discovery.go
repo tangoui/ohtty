@@ -75,10 +75,11 @@ func groupGitRepositories(entries []ipc.GitRepositoryEntry) []discoveredReposito
 }
 
 const (
-	gitDiscoveryPad         = 5
-	gitDiscoveryGap         = 8
-	gitDiscoveryToggleWidth = 24
-	gitDiscoveryChildInset  = 18
+	gitDiscoveryPad          = 5
+	gitDiscoveryGap          = 8
+	gitDiscoveryToggleWidth  = 24
+	gitDiscoveryChildInset   = 18
+	gitDiscoveryFilterHeight = 28
 )
 
 func (w *Window) gitDiscoveryPanel(c *ui.Context) {
@@ -86,7 +87,14 @@ func (w *Window) gitDiscoveryPanel(c *ui.Context) {
 	ui.Column(c, func() {
 		ui.Row(c, func() {
 			ui.Text(c, i18n.Text("git.discovered")).Weight(text.Medium)
-			ui.Input(c, &g.discoveryFilter).Placeholder(i18n.Text("git.search")).A11yLabel(i18n.Text("git.filter")).Layout(layout.Grow(1), layout.MaxW(280))
+			// The filter matches the 28 pt rescan button and tab pills, so the
+			// header stays one compact row.
+			th := *c.Theme
+			th.ControlHeightSM = gitDiscoveryFilterHeight
+			ui.ConfigProvider(c).Theme(&th).Body(func() {
+				ui.Input(c, &g.discoveryFilter).Prefix(lucide.Search).Size(ui.Small).Placeholder(i18n.Text("git.search")).
+					A11yLabel(i18n.Text("git.filter")).Layout(layout.Grow(1), layout.MaxW(280))
+			})
 			ui.Div(c, layout.Grow(1))
 			w.gitRescanButton(c)
 		}, layout.Middle(), layout.Gap(12), layout.PadVH(4, 12))
