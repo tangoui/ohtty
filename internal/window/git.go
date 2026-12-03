@@ -240,6 +240,10 @@ func (w *Window) loadGitHistory(appendPage bool) {
 				g.commits = page.Commits
 			}
 			g.historyHead, g.historyMore = page.Head, page.More
+			if appendPage && len(page.Commits) == 0 {
+				// An empty page cannot advance the scroll-triggered loading.
+				g.historyMore = false
+			}
 		} else {
 			g.commits, g.historyMore = reply.data.Commits, false
 		}
@@ -407,10 +411,7 @@ func (g *gitInspection) rows(selected gitSelection) []gitListRow {
 	if len(g.historyPath) == 0 && g.workbench.activeView() != gitWorkbenchHistory {
 		rows = g.changeRows()
 	}
-	group := "git.commitHistory"
-	if len(g.historyPath) != 0 {
-		group = "git.fileHistory"
-	}
+	group := gitHistoryGroup(g)
 	rows = append(rows, gitListRow{title: i18n.Text(group), group: group})
 	if g.groups[group] {
 		return rows
@@ -481,7 +482,7 @@ func (w *Window) gitList(c *ui.Context) {
 				w.selectGit(gitSelection{})
 				w.loadGitHistory(false)
 			}
-		} else if ui.Button(c, i18n.Text("git.allChanges")).Icon(lucide.Files).Small().Text().Layout(layout.Shrink(0)).Disabled(g.count == 0).Clicked() {
+		} else if w.gitAllChangesRow(c, g.count) {
 			g.allChanges = true
 		}
 		var scrollTo = -1
@@ -489,11 +490,7 @@ func (w *Window) gitList(c *ui.Context) {
 			row := rows[i]
 			if row.selection.Kind == "" {
 				if row.group != "" {
-					icon := lucide.ChevronDown
-					if g.groups[row.group] {
-						icon = lucide.ChevronRight
-					}
-					if ui.Button(c, row.title).Icon(icon).Small().Text().Clicked() {
+					if gitSectionHeader(c, row.title, g.groups[row.group]) {
 						if g.groups == nil {
 							g.groups = make(map[string]bool)
 						}
@@ -582,8 +579,16 @@ func (w *Window) gitList(c *ui.Context) {
 		if scrollTo >= 0 {
 			vlist.ScrollToIndex(scrollTo)
 		}
-		if g.historyMore && ui.Button(c, i18n.Text("git.moreCommits")).Small().Text().Layout(layout.Shrink(0)).Disabled(w.inspection.requests["git:log"] != nil).Clicked() {
+		// Older commits load as the list nears its end instead of behind a button.
+		loading := w.inspection.requests["git:log"] != nil
+		if _, end := vlist.Range(); gitHistoryNeedsMore(g.historyMore && len(g.commits) > 0 && g.logError == "" && !g.groups[gitHistoryGroup(g)], loading, end, len(rows)) {
 			w.loadGitHistory(true)
+		}
+		if loading && g.historyMore && len(g.commits) > 0 {
+			ui.Row(c, func() {
+				ui.Icon(c, lucide.LoaderCircle).Size(14).Spin().Color(c.Theme.TextTertiary)
+				ui.Text(c, i18n.Text("git.loadingCommits")).Size(c.Theme.FontSizeSM).Secondary()
+			}, layout.H(28), layout.Shrink(0), layout.Middle(), layout.Gap(6), layout.PadVH(0, 6))
 		}
 	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(8)).Bg(c.Theme.BgContainer)
 }
@@ -797,4 +802,78 @@ func (g *gitInspection) moveHunk(delta int) {
 	} else if g.inline != nil {
 		g.inline.Modified.RevealLine(max(0, hunk.newLine-1), editor.RevealTop)
 	}
+}
+
+// gitHistoryGroup is the collapsible section that holds the loaded commits.
+func gitHistoryGroup(g *gitInspection) string {
+	if len(g.historyPath) != 0 {
+		return "git.fileHistory"
+	}
+	return "git.commitHistory"
+}
+
+// gitHistoryPrefetch is how many rows before the end of the list the next page
+// of commits is requested, so scrolling rarely reaches an empty end.
+const gitHistoryPrefetch = 5
+
+// gitHistoryNeedsMore reports whether the rendered range reaches close enough
+// to the end of the list to request the next page of commits.
+func gitHistoryNeedsMore(more, loading bool, end, rows int) bool {
+	return more && !loading && end >= rows-gitHistoryPrefetch
+}
+
+// gitAllChangesRow draws "all changes" as a list row matching the commit rows
+// and reports a click.
+func (w *Window) gitAllChangesRow(c *ui.Context, count int) bool {
+	label := i18n.Text("git.allChanges")
+	// The right margin matches the commit rows' end padding so counts and hashes line up.
+	b := ui.Div(c, layout.Dir(layout.Row), layout.Middle(), layout.Gap(6), layout.PadVH(0, 6), layout.H(30), layout.Shrink(0), layout.MinW(0),
+		layout.Margin(geom.Insets{Right: 8})).Radius(c.Theme.RadiusSM)
+	b.Semantics(a11y.RoleButton, label)
+	if count == 0 {
+		b.A11yState(a11y.Disabled)
+	}
+	b.Body(func() {
+		ui.Icon(c, lucide.Files).Size(16).Color(c.Theme.TextSecondary)
+		name := ui.Text(c, label).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		if count == 0 {
+			name.Secondary()
+		} else {
+			ui.Text(c, strconv.Itoa(count)).Size(c.Theme.FontSizeSM).Secondary().NoWrap().Layout(layout.Shrink(0))
+		}
+	})
+	if count == 0 {
+		return false
+	}
+	action := b.Focusable(input.CursorPointer)
+	if action.Hovered {
+		b.Bg(c.Theme.ItemHoverBg)
+	}
+	if action.FocusVisible {
+		b.Border(1, c.Theme.FocusRing)
+	}
+	return action.Clicked
+}
+
+// gitSectionHeader draws a small collapsible section label and reports a click.
+func gitSectionHeader(c *ui.Context, title string, collapsed bool) bool {
+	glyph := lucide.ChevronDown
+	if collapsed {
+		glyph = lucide.ChevronRight
+	}
+	b := ui.Div(c, layout.Dir(layout.Row), layout.Middle(), layout.Gap(4), layout.PadVH(0, 6), layout.H(28), layout.MinW(0)).
+		Radius(c.Theme.RadiusSM)
+	b.Semantics(a11y.RoleButton, title)
+	if !collapsed {
+		b.A11yState(a11y.Expanded)
+	}
+	b.Body(func() {
+		ui.Icon(c, glyph).Size(14).Color(c.Theme.TextTertiary)
+		ui.Text(c, title).Size(c.Theme.FontSizeSM).Weight(text.Medium).Secondary().NoWrap()
+	})
+	action := b.Focusable(input.CursorPointer)
+	if action.FocusVisible {
+		b.Border(1, c.Theme.FocusRing)
+	}
+	return action.Clicked
 }

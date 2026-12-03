@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -159,6 +161,13 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	if len(args) == 0 {
 		return
 	}
+	// OHTTY_HOOK_DEBUG=1 reports why a hook was dropped; agents ignore the
+	// hook's output, so it stays quiet otherwise.
+	debug := func(format string, a ...any) {
+		if appenv.Value(env, "HOOK_DEBUG") == "1" {
+			fmt.Fprintf(os.Stderr, "ohtty notify: "+format+"\n", a...)
+		}
+	}
 	endpoint := appenv.Value(env, "IPC_ENDPOINT")
 	pane := appenv.Value(env, "PANE_ID")
 	session := appenv.Value(env, "SESSION_ID")
@@ -166,6 +175,7 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	external := endpoint == "" && pane == "" && session == "" && instance == "" &&
 		appenv.Value(env, "HOOK_SOURCE") == ""
 	if !external && (endpoint == "" || pane == "" || session == "" || instance == "") {
+		debug("incomplete terminal environment")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Millisecond)
@@ -185,11 +195,13 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 		select {
 		case b = <-result:
 		case <-ctx.Done():
+			debug("reading the payload timed out")
 			return
 		}
 	}
 	report, err := Decode(args[0], b)
 	if err != nil || (report.Reason == "" && !report.ClearApproval && !report.ClearAnswer && !report.Identity && !report.Prompt) {
+		debug("payload carries no event (%v)", err)
 		return
 	}
 	if report.Agent == "qwen-code" && report.Reason == model.Done && appenv.Value(env, "QWEN_MANAGED_RESULT") == "1" {
@@ -205,6 +217,7 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	}
 	profile, err := ipc.OpenHookProfile(endpoint)
 	if err != nil {
+		debug("open profile: %v", err)
 		return
 	}
 	remote, err := client.Dial(ctx, profile)
@@ -219,11 +232,16 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 		return
 	}
 	if err != nil {
+		debug("dial: %v (queued)", err)
 		queuePending(profile, request)
 		return
 	}
 	defer remote.Close()
-	if err := remote.Call(ctx, request, nil); errors.Is(err, io.ErrClosedPipe) {
+	err = remote.Call(ctx, request, nil)
+	if errors.Is(err, io.ErrClosedPipe) {
 		queuePending(profile, request)
+	}
+	if err != nil {
+		debug("%s %s: %v", report.Agent, request.Op, err)
 	}
 }

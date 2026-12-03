@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"time"
 
 	agentcatalog "github.com/tangoui/ohtty/internal/agent"
@@ -13,22 +14,32 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	terminal := d.terminals[paneID]
-	if terminal == nil || terminal.sessionID != sessionID || terminal.instance != report.Instance {
-		return ipc.ErrProtocol
+	// Each refusal names its check: the hook CLI shows it under
+	// OHTTY_HOOK_DEBUG=1, and the error still matches ipc.ErrProtocol.
+	switch {
+	case terminal == nil:
+		return fmt.Errorf("%w: no terminal for the pane", ipc.ErrProtocol)
+	case terminal.sessionID != sessionID:
+		return fmt.Errorf("%w: the pane belongs to another session", ipc.ErrProtocol)
+	case terminal.instance != report.Instance:
+		return fmt.Errorf("%w: stale pane instance", ipc.ErrProtocol)
 	}
 	item, known := agentcatalog.Lookup(agentcatalog.ID(report.Agent))
-	if !known || !item.HasHooks || (terminal.agentKind != "" && terminal.agentKind != model.Shell && terminal.agentKind != report.Agent) {
-		return ipc.ErrProtocol
+	if !known || !item.HasHooks {
+		return fmt.Errorf("%w: %s has no hooks", ipc.ErrProtocol, report.Agent)
+	}
+	if terminal.agentKind != "" && terminal.agentKind != model.Shell && terminal.agentKind != report.Agent {
+		return fmt.Errorf("%w: the pane runs %s, not %s", ipc.ErrProtocol, terminal.agentKind, report.Agent)
 	}
 	next := d.state.Clone()
 	session := sessionOwningPane(&next, sessionID, paneID)
 	if session == nil {
-		return ipc.ErrProtocol
+		return fmt.Errorf("%w: no session owns the pane", ipc.ErrProtocol)
 	}
 	sessionID = session.ID
 	pane := session.Pane(paneID)
 	if pane == nil || pane.Status != model.Running {
-		return ipc.ErrProtocol
+		return fmt.Errorf("%w: the pane is not running", ipc.ErrProtocol)
 	}
 	provider := agentcatalog.ID(report.Agent)
 	if pane.ForkedFrom != "" && pane.ForkedFrom == report.AgentID {
