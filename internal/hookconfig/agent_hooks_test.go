@@ -25,9 +25,32 @@ func TestAgentHookInstallAndRemove(t *testing.T) {
 		{"goose", ".agents/plugins/ohtty-attention/hooks/hooks.json", "", []string{"\"Stop\"", "notify goose"}},
 		{"opencode", ".config/opencode/cli.json", "{\n // preserve this comment\n \"plugins\": [\"existing\",],\n}\n",
 			[]string{"ohtty-attention", "existing", "preserve this comment"}},
+		{"droid", ".factory/hooks.json", "{\n // preserve this comment\n \"Stop\": [{\"hooks\": [{\"type\":\"command\", \"command\":\"existing\"}]}],\n}\n",
+			[]string{"\"Notification\"", "\"SessionStart\"", "notify droid", "existing", "preserve this comment"}},
+		{"antigravity", ".gemini/config/hooks.json", "{\n // preserve this comment\n \"mine\": {\"Stop\": [{\"type\":\"command\", \"command\":\"existing\"}]},\n}\n",
+			[]string{"\"ohtty-attention\"", "notify antigravity", "\"mine\"", "existing", "preserve this comment"}},
+		{"autohand", ".autohand/config.json", "{\n // preserve this comment\n \"hooks\": {\"enabled\": false, \"hooks\": [{\"event\":\"stop\", \"command\":\"existing\"}]},\n}\n",
+			[]string{"\"permission-request\"", "notify autohand", "\"enabled\": false", "existing", "preserve this comment"}},
+		{"zcode", ".zcode/cli/config.json", "{\n // preserve this comment\n \"model\": \"existing\",\n}\n",
+			[]string{"\"enabled\": true", "\"PermissionRequest\"", "notify zcode", "existing", "preserve this comment"}},
+		{"devin", ".config/devin/config.json", "{\n // preserve this comment\n \"model\": \"existing\",\n}\n",
+			[]string{"\"PermissionRequest\"", "notify devin", "existing", "preserve this comment"}},
+		{"mistral-vibe", ".vibe/hooks.toml", "# preserve this comment\n[[hooks]]\nname = \"mine\"\ntype = \"notification\"\ncommand = \"existing\"\n",
+			[]string{"type = \"pre_agent\"", "notify mistral-vibe", "existing", "preserve this comment"}},
+		{"jcode", ".jcode/config.toml", "# preserve this comment\nmodel = \"x\"\n\n[hooks]\nturn_error = \"existing\"\n",
+			[]string{"turn_end = ", "notify jcode", "existing", "preserve this comment"}},
+		{"hermes", ".hermes/config.yaml", "# preserve this comment\nmodel: existing\n",
+			[]string{"pre_approval_request:", "notify hermes", "existing", "preserve this comment"}},
+		{"aider", ".aider.conf.yml", "# preserve this comment\nmodel: existing\n",
+			[]string{"notifications: true", "notify aider", "</dev/null", "existing", "preserve this comment"}},
+		{"kiro", ".kiro/hooks/ohtty-attention.json", "", []string{"\"trigger\": \"PermissionRequest\"", "notify kiro"}},
+		{"grok", ".grok/hooks/ohtty-attention.json", "", []string{"\"StopFailure\"", "notify grok"}},
+		{"pi", ".pi/agent/extensions/ohtty-attention.ts", "", []string{"agent_settled", "\"pi\""}},
+		{"kilo", ".config/kilo/plugin/ohtty-attention.js", "", []string{"session.idle", "\"kilo\""}},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
-			for _, key := range []string{"QWEN_HOME", "COPILOT_HOME", "KIMI_SHARE_DIR", "XDG_CONFIG_HOME", "GEMINI_CLI_HOME"} {
+			for _, key := range []string{"QWEN_HOME", "COPILOT_HOME", "KIMI_SHARE_DIR", "XDG_CONFIG_HOME", "GEMINI_CLI_HOME",
+				"VIBE_HOME", "HERMES_HOME", "AUTOHAND_HOME", "CLINE_DIR", "PI_CODING_AGENT_DIR"} {
 				t.Setenv(key, "")
 			}
 			home := t.TempDir()

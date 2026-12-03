@@ -209,9 +209,8 @@ func (w *Window) hookCard(c *ui.Context, rows []agent.Descriptor, installed bool
 
 func (w *Window) hookBadges(c *ui.Context, id agent.ID, compact bool) {
 	managed := agenthook.TestPayload(string(id)) != ""
-	noApprovalHook := id == "kimi" || id == "goose" || id == "cursor"
-	approval := managed && !noApprovalHook
-	answer := id == "claude" || id == "copilot" || id == "gemini" || id == "kimi"
+	alerts, _ := agenthook.HookAlerts(string(id))
+	approval, answer := managed && alerts.Approval, alerts.Answer
 	ui.Row(c, func() {
 		for _, badge := range []struct {
 			key, detail string
@@ -225,8 +224,8 @@ func (w *Window) hookBadges(c *ui.Context, id agent.ID, compact bool) {
 			label := i18n.Text(badge.key)
 			tip := label
 			if !badge.supported {
-				if badge.key == "hooks.approvalBadge" && noApprovalHook {
-					badge.detail = "hooks." + string(id) + "Approval"
+				if badge.key == "hooks.approvalBadge" && managed {
+					badge.detail = "hooks.noApprovalHook"
 				}
 				tip += " · " + i18n.Text(badge.detail)
 			} else if id == "codex" && badge.key == "hooks.approvalBadge" {

@@ -17,6 +17,12 @@ import (
 //go:embed opencode_attention.js
 var openCodeAttention []byte
 
+// openCodeAttentionV1 is the plugin the previous release installed, which
+// reported no session errors; an installed copy is offered an update.
+//
+//go:embed opencode_attention_v1.js
+var openCodeAttentionV1 []byte
+
 // PreviewAgent prepares an explicit change to one CLI's user configuration.
 func (c Config) PreviewAgent(agent string, undo bool) ([]Change, error) {
 	return c.previewAgent(agent, undo, read)
@@ -121,9 +127,11 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 		if err != nil {
 			return nil, err
 		}
-		script := bytes.ReplaceAll(openCodeAttention, []byte("OHTTY_EXECUTABLE"), jsonString(c.Executable))
-		script = bytes.ReplaceAll(script, []byte("OHTTY_AGENT"), jsonString(agent))
-		module, err := managed(filepath.Join(plugin, "tui.js"), script)
+		script, previous := template(openCodeAttention, c.Executable, agent), template(openCodeAttentionV1, c.Executable, agent)
+		if c.earlier {
+			script = previous
+		}
+		module, err := managed(filepath.Join(plugin, "tui.js"), script, previous)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +140,7 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 		})
 		return append(append(manifest, module...), settings...), err
 	}
-	return nil, fmt.Errorf("unsupported agent %q", agent)
+	return c.previewMoreAgents(agent, undo, change, managed)
 }
 
 func (c Config) agentConfigDir(env, fallback string) string {
@@ -307,6 +315,12 @@ var qwenHookEvents = []string{"Stop", "PermissionRequest", "PostToolUse", "PostT
 var geminiHookEvents = []string{"AfterAgent", "Notification", "AfterTool", "BeforeAgent", "SessionStart"}
 
 func editSettingsHooks(data []byte, command string, events []string, undo bool) ([]byte, error) {
+	return editHookTable(data, "/hooks", command, events, undo)
+}
+
+// editHookTable edits a Claude Code style event table at root, which is
+// "/hooks" in a settings file and "" in a file holding only the table.
+func editHookTable(data []byte, root, command string, events []string, undo bool) ([]byte, error) {
 	if len(data) == 0 {
 		if undo {
 			return data, nil
@@ -326,22 +340,23 @@ func editSettingsHooks(data []byte, command string, events []string, undo bool) 
 		Value any    `json:"value,omitempty"`
 	}
 	var patch []operation
-	var config struct {
-		Hooks map[string][]struct {
-			Matcher string
-			Hooks   []struct{ Type, Command string }
+	type rules map[string][]struct {
+		Matcher string
+		Hooks   []struct{ Type, Command string }
+	}
+	var table rules
+	if found := standard.Find(root); found != nil {
+		if err := json.Unmarshal(found.Pack(), &table); err != nil {
+			return nil, err
 		}
 	}
-	if err := json.Unmarshal(standard.Pack(), &config); err != nil {
-		return nil, err
-	}
-	if config.Hooks == nil && !undo {
-		patch = append(patch, operation{"add", "/hooks", map[string]any{}})
+	if root != "" && table == nil && !undo {
+		patch = append(patch, operation{"add", root, map[string]any{}})
 	}
 	for _, event := range events {
-		path := "/hooks/" + event
+		path := root + "/" + event
 		index := -1
-		for i, rule := range config.Hooks[event] {
+		for i, rule := range table[event] {
 			if rule.Matcher == "" && len(rule.Hooks) == 1 && rule.Hooks[0].Type == "command" && rule.Hooks[0].Command == command {
 				index = i
 				break
@@ -350,7 +365,7 @@ func editSettingsHooks(data []byte, command string, events []string, undo bool) 
 		switch {
 		case undo && index >= 0:
 			patch = append(patch, operation{"remove", fmt.Sprintf("%s/%d", path, index), nil})
-		case !undo && config.Hooks[event] == nil:
+		case !undo && table[event] == nil:
 			patch = append(patch, operation{"add", path, []any{group}})
 		case !undo && index < 0:
 			patch = append(patch, operation{"add", path + "/-", group})

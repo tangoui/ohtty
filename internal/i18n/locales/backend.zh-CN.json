@@ -325,5 +325,6 @@
   "backend.vendorChatIDUnconfirmed": "没有可确认的厂商对话 ID",
   "backend.vendorForkIDMissing": "厂商没有返回可验证的分叉 ID",
   "backend.worktreeMissing": "找不到该工作树",
-  "backend.worktreePathChanged": "工作树路径已变化"
+  "backend.worktreePathChanged": "工作树路径已变化",
+  "backend.agentBell": "agent 响铃了，可能在等你"
 }

@@ -9,6 +9,7 @@ import (
 
 	agentcatalog "github.com/tangoui/ohtty/internal/agent"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui/terminal/vt"
@@ -41,6 +42,9 @@ func (d *Daemon) handleTerminalEvents(t *terminal, events []vt.Event) {
 				_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: sessionID, PaneID: t.paneID,
 					Reason: model.TerminalNotice, Source: "osc", Summary: summary, At: now})
 			}
+		}
+		if e.Kind == vt.EventBell {
+			d.agentBellLocked(t, sessionID, now)
 		}
 		if e.Kind == vt.EventDirectory {
 			d.updateDirectoryLocked(t, e.Directory)
@@ -294,4 +298,25 @@ func (d *Daemon) watchApproval(t *terminal) {
 			d.scanApproval(t)
 		}
 	}
+}
+
+// agentBellLocked turns a bell from a running agent into an alert. Agents
+// without hooks (Aider, Amp, Ante and others) ring when a turn ends or a
+// confirmation waits. Bells in a plain shell, such as failed completion, and
+// bells that a hook already explained stay silent.
+func (d *Daemon) agentBellLocked(t *terminal, sessionID string, now time.Time) {
+	agent := t.agentKind
+	if agent == "" || agent == model.Shell {
+		agent = t.command.agent
+	}
+	if agent == "" || agent == model.Shell || t.ssh {
+		return
+	}
+	current := d.state.Attention.Latest[t.paneID]
+	if now.Sub(current.At) < 3*time.Second || current.Reason == model.Approval || current.Reason == model.Answer {
+		return
+	}
+	_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: sessionID, PaneID: t.paneID,
+		Reason: model.TerminalNotice, Source: string(agent),
+		Summary: i18n.T(d.state.Settings.Language, "backend.agentBell"), At: now})
 }

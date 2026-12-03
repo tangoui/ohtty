@@ -325,5 +325,6 @@
   "backend.vendorChatIDUnconfirmed": "No provider conversation ID could be verified.",
   "backend.vendorForkIDMissing": "The provider did not return a verifiable ID for the fork.",
   "backend.worktreeMissing": "Could not find that worktree.",
-  "backend.worktreePathChanged": "The worktree path changed."
+  "backend.worktreePathChanged": "The worktree path changed.",
+  "backend.agentBell": "The agent rang the bell; it may be waiting for you"
 }

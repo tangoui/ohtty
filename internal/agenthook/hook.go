@@ -73,9 +73,40 @@ func (p payload) errorText() string {
 	return ""
 }
 
+// dedicatedDecoders lists agents with their own decoding below; every other
+// hook-capable agent uses decodeGeneric.
+var dedicatedDecoders = map[string]bool{
+	"claude": true, "codex": true, "copilot": true, "goose": true, "qwen-code": true,
+	"opencode": true, "opencode2": true, "gemini": true, "kimi": true, "cursor": true,
+}
+
 func Decode(agent string, b []byte) (ipc.HookReport, error) {
+	if len(b) > limit {
+		return ipc.HookReport{}, errors.New("invalid hook input")
+	}
+	var f fields
+	if json.Unmarshal(b, &f) != nil {
+		return ipc.HookReport{}, errors.New("invalid hook input")
+	}
+	// Grok runs the hooks in ~/.claude/settings.json too; only its payloads
+	// carry the camelCase hookEventName and workspaceRoot.
+	if agent == "claude" && (f["hookEventName"] != nil || f["workspaceRoot"] != nil) {
+		agent = "grok"
+	}
+	// Devin reads ~/.claude/settings.json by default; unlike Claude Code it
+	// sends prompt_id and no transcript_path.
+	if agent == "claude" && f["prompt_id"] != nil && f["transcript_path"] == nil {
+		agent = "devin"
+	}
+	if !dedicatedDecoders[agent] {
+		item, known := agentcatalog.Lookup(agentcatalog.ID(agent))
+		if !known || !item.HasHooks {
+			return ipc.HookReport{}, errors.New("unknown agent")
+		}
+		return decodeGeneric(agent, f)
+	}
 	var p payload
-	if len(b) > limit || json.Unmarshal(b, &p) != nil {
+	if json.Unmarshal(b, &p) != nil {
 		return ipc.HookReport{}, errors.New("invalid hook input")
 	}
 	report := ipc.HookReport{Agent: model.CommandKind(agent), AgentID: model.SafeSummary(p.SessionID), TurnID: model.SafeSummary(p.TurnID)}
@@ -282,6 +313,12 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 			fmt.Fprintf(os.Stderr, "ohtty notify: "+format+"\n", a...)
 		}
 	}
+	// Antigravity requires a JSON reply on stdout; an empty decision lets the
+	// agent go on, and "stop" lets a finished turn end.
+	reply := "{}"
+	if args[0] == "antigravity" {
+		defer func() { fmt.Fprintln(os.Stdout, reply) }()
+	}
 	endpoint := appenv.Value(env, "IPC_ENDPOINT")
 	pane := appenv.Value(env, "PANE_ID")
 	session := appenv.Value(env, "SESSION_ID")
@@ -295,7 +332,14 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Millisecond)
 	defer cancel()
 	var b []byte
-	if len(args) > 1 {
+	if jcode, ok := env("JCODE_HOOK_PAYLOAD"); ok && args[0] == "jcode" {
+		// jcode passes observer hook data in the environment, not on stdin.
+		b = []byte(jcode)
+	} else if args[0] == "aider" {
+		// Aider's notifications command carries no data; it runs whenever
+		// Aider waits for the user after a reply.
+		b = []byte(`{"hook_event_name":"Stop"}`)
+	} else if len(args) > 1 {
 		b = []byte(args[len(args)-1])
 	} else {
 		result := make(chan []byte, 1)
@@ -313,7 +357,15 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 			return
 		}
 	}
+	event := appenv.Value(env, "HOOK_EVENT")
+	if jcodeEvent, ok := env("JCODE_HOOK_EVENT"); ok && event == "" && args[0] == "jcode" {
+		event = jcodeEvent
+	}
+	b = withEventName(b, event)
 	report, err := Decode(args[0], b)
+	if report.Reason == model.Done && args[0] == "antigravity" {
+		reply = `{"decision":"stop"}`
+	}
 	if err != nil || (report.Reason == "" && !report.ClearApproval && !report.ClearAnswer && !report.Identity && !report.Prompt) {
 		debug("payload carries no event (%v)", err)
 		return
@@ -358,4 +410,21 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	if err != nil {
 		debug("%s %s: %v", report.Agent, request.Op, err)
 	}
+}
+
+// withEventName names the event of payloads that do not carry one: Cline
+// runs a script per event (OHTTY_HOOK_EVENT), jcode sets JCODE_HOOK_EVENT.
+func withEventName(b []byte, event string) []byte {
+	if event == "" {
+		return b
+	}
+	var f map[string]any
+	if json.Unmarshal(b, &f) != nil || f == nil {
+		f = map[string]any{}
+	}
+	f["hook_event_name"] = event
+	if out, err := json.Marshal(f); err == nil {
+		return out
+	}
+	return b
 }

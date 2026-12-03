@@ -22,10 +22,11 @@ func TestPayload(agent string) string {
 		return "{\"hook_event_name\":\"AfterAgent\",\"prompt_response\":\"Test\"}"
 	case "goose":
 		return "{\"event\":\"Stop\",\"last_assistant_message\":\"Test\"}"
-	case "claude", "qwen-code", "opencode", "opencode2", "kimi", "copilot":
-		return "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Test\"}"
 	default:
-		return ""
+		if _, ok := hookAlerts[agent]; !ok {
+			return ""
+		}
+		return "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Test\"}"
 	}
 }
 

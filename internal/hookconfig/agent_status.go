@@ -10,6 +10,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tailscale/hujson"
+	"go.yaml.in/yaml/v3"
 )
 
 type AgentHookState string
@@ -190,7 +191,19 @@ func (c Config) previousTarget(agent string, files hookSnapshot) (string, []Chan
 					add(argv[0])
 				}
 			}
-		case ".js":
+		case ".yaml", ".yml":
+			var document any
+			if yaml.Unmarshal(file.Before, &document) == nil {
+				value = document
+			}
+		case "":
+			// Cline's hook scripts end in `exec <command>`.
+			for _, line := range strings.Split(string(file.Before), "\n") {
+				if _, command, ok := strings.Cut(line, " exec "); ok {
+					hookTargets(command, agent, add)
+				}
+			}
+		case ".js", ".ts":
 			if _, body, ok := bytes.Cut(file.Before, []byte("spawn(")); ok {
 				var program string
 				if json.NewDecoder(bytes.NewReader(body)).Decode(&program) == nil {
@@ -229,6 +242,8 @@ func hookTargets(value any, agent string, add func(string)) {
 			hookTargets(child, agent, add)
 		}
 	case string:
+		// Aider's notifications command closes its stdin.
+		value = strings.TrimSuffix(value, " </dev/null")
 		end := "' notify " + agent
 		if strings.HasPrefix(value, "'") && strings.HasSuffix(value, end) {
 			add(strings.ReplaceAll(strings.TrimSuffix(value[1:], end), "'\\''", "'"))

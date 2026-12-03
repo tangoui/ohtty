@@ -98,7 +98,7 @@ func TestTestNotificationPayloads(t *testing.T) {
 			t.Fatalf("%s: report = %+v, %v", id, report, err)
 		}
 	}
-	if TestPayload("aider") != "" {
+	if TestPayload("openclaw") != "" {
 		t.Fatal("screen-only agent has a test hook payload")
 	}
 }
@@ -129,5 +129,54 @@ func TestCursorRunningClaudeHooksIsReportedAsCursor(t *testing.T) {
 	report, err := Decode("claude", []byte(`{"hook_event_name":"stop","session_id":"c","status":"completed","cursor_version":"2026.12.02"}`))
 	if err != nil || report.Agent != "cursor" || report.Reason != model.Done {
 		t.Fatalf("%+v %v", report, err)
+	}
+}
+
+func TestGenericAgentPayloads(t *testing.T) {
+	for _, tc := range []struct {
+		agent, input string
+		reason       model.Reason
+		clear        bool
+		summary      string
+	}{
+		{"openclaude", `{"hook_event_name":"Elicitation","session_id":"s","message":"Pick one"}`, model.Answer, false, "Pick one"},
+		{"codebuddy", `{"hook_event_name":"PermissionRequest","session_id":"s","tool_name":"Bash","tool_input":{"command":"ls"}}`, model.Approval, false, "ls"},
+		{"droid", `{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt","message":"Allow Edit?"}`, model.Approval, false, "Allow Edit?"},
+		{"hermes", `{"hook_event_name":"on_human_input_request","extra":{"kind":"clarify"},"message":"Which file?"}`, model.Answer, false, "Which file?"},
+		{"hermes", `{"hook_event_name":"api_request_error","error":{"message":"rate limited"}}`, model.Failure, false, "rate limited"},
+		{"autohand", `{"hook_event_name":"stop","status":"error","error":"boom"}`, model.Failure, false, "boom"},
+		{"cline", `{"hook_event_name":"TaskComplete","taskId":"t"}`, model.Done, false, ""},
+		{"omp", `{"hook_event_name":"PostToolUse","session_id":"s"}`, "", true, ""},
+		{"pi", `{"hook_event_name":"Stop","aborted":true}`, "", false, ""},
+		{"kilo", `{"hook_event_name":"Stop","session_id":"s","parent_session_id":"p"}`, "", false, ""},
+	} {
+		report, err := Decode(tc.agent, []byte(tc.input))
+		if err != nil || report.Reason != tc.reason || report.ClearApproval != tc.clear || report.Summary != tc.summary {
+			t.Errorf("%s %s = %+v, %v", tc.agent, tc.input, report, err)
+		}
+	}
+}
+
+func TestClaudeHooksRunByOtherAgentsAreReattributed(t *testing.T) {
+	for input, want := range map[string]model.CommandKind{
+		`{"hookEventName":"Stop","workspaceRoot":"/w"}`:                     "grok",
+		`{"hook_event_name":"Stop","prompt_id":"p"}`:                        "devin",
+		`{"hook_event_name":"Stop","prompt_id":"p","transcript_path":"/t"}`: model.Claude,
+	} {
+		report, err := Decode("claude", []byte(input))
+		if err != nil || report.Agent != want || report.Reason != model.Done {
+			t.Errorf("%s = %+v, %v; want %s", input, report, err, want)
+		}
+	}
+}
+
+func TestEventNameOverride(t *testing.T) {
+	report, err := Decode("cline", withEventName([]byte(`{"taskId":"t"}`), "TaskError"))
+	if err != nil || report.Reason != model.Failure {
+		t.Fatalf("report = %+v, %v", report, err)
+	}
+	report, err = Decode("jcode", withEventName([]byte(`{"session_id":"s"}`), "turn_end"))
+	if err != nil || report.Reason != model.Done {
+		t.Fatalf("report = %+v, %v", report, err)
 	}
 }

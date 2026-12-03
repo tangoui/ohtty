@@ -108,3 +108,48 @@ func TestClaudeScreenGuessClearsOnInputAndDoesNotReturnUntilMenuDisappears(t *te
 		t.Fatalf("disappeared screen remained published: %+v", got)
 	}
 }
+
+func TestAgentBellAlertsOnlyForAgentsWithoutFreshAttention(t *testing.T) {
+	root := t.TempDir()
+	db, err := store.Open(filepath.Join(root, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.inventory.close)
+	d.state.Sessions = []model.Session{{ID: "s", Name: "Fixture", HostID: "local", Dir: root,
+		Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running, Command: model.Command{Kind: model.Shell}}}}}
+	term := &terminal{sessionID: "s", paneID: "p", agentKind: model.Shell}
+	d.terminals["p"] = term
+	now := time.Now()
+	ring := func(at time.Time) model.AttentionEvent {
+		t.Helper()
+		d.mu.Lock()
+		d.agentBellLocked(term, "s", at)
+		d.mu.Unlock()
+		return d.Attention().Latest["p"]
+	}
+	if got := ring(now); got.Reason != "" {
+		t.Fatalf("a shell bell raised an alert: %+v", got)
+	}
+	term.agentKind = "aider"
+	if got := ring(now); got.Reason != model.TerminalNotice || got.Source != "aider" || got.Summary == "" {
+		t.Fatalf("agent bell = %+v", got)
+	}
+	d.mu.Lock()
+	_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: "s", PaneID: "p", Reason: model.Approval, Summary: "Bash", At: now})
+	d.mu.Unlock()
+	if got := ring(now.Add(time.Minute)); got.Reason != model.Approval {
+		t.Fatalf("bell replaced a pending approval: %+v", got)
+	}
+	term.ssh = true
+	d.mu.Lock()
+	_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: "s", PaneID: "p", Reason: model.Done, At: now})
+	d.mu.Unlock()
+	if got := ring(now.Add(time.Hour)); got.Reason != model.Done {
+		t.Fatalf("a bell over ssh raised an alert: %+v", got)
+	}
+}
