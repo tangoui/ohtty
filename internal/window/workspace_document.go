@@ -305,6 +305,8 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 		f.doc().text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
 		d.savedVersion = f.doc().text.Model.Buffer().AltVersion()
 	}
+	// Other documents opened in tabs keep their own state; follow the setting here.
+	applyFileMinimap(d.text, !w.inspectionPreference().NoFileMinimap)
 	if d.deleted {
 		ui.Row(c, func() {
 			ui.Text(c, i18n.Text("fileWorkspace.deleted"))

@@ -28,6 +28,7 @@ type inspectionPreference struct {
 	RespectIgnore          bool                `json:",omitempty"`
 	ShowHidden             bool                `json:",omitempty"`
 	NoFileWrap             bool                `json:",omitempty"`
+	NoFileMinimap          bool                `json:",omitempty"`
 	FilesWidth             float32             `json:",omitempty"`
 	GitWidth               float32             `json:",omitempty"`
 	FileTabs               *fileTabsPreference `json:",omitempty"`

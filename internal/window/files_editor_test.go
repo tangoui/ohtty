@@ -11,6 +11,7 @@ import (
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/editor"
+	"github.com/tangoui/tango/ui/geom"
 	"github.com/tangoui/tango/ui/layout"
 )
 
@@ -132,5 +133,58 @@ func TestFileEditorWrapAndCursor(t *testing.T) {
 	}
 	if !state.Undo() || state.Snapshot().TextWithEOL() != original {
 		t.Fatal("soft wrap discarded undo history or changed on-disk line endings")
+	}
+}
+
+func TestFileEditorMinimapPreference(t *testing.T) {
+	var w Window
+	f := &w.inspection.files
+	f.doc().text = editor.NewState("package p\n", "main.go", nil)
+	t.Cleanup(f.closePreview)
+	state := f.doc().text
+	if !state.Options.Minimap.Enabled || w.inspectionPreference().NoFileMinimap {
+		t.Fatal("the minimap should be on by default")
+	}
+	w.setFileMinimap(false)
+	if state.Options.Minimap.Enabled || !w.inspectionPreference().NoFileMinimap {
+		t.Fatal("turning the minimap off did not reach the open editor and the saved preference")
+	}
+
+	// A document opened later follows the saved preference.
+	f.closePreview()
+	f.doc().name = "later.go"
+	f.doc().preview = &ipc.FilePreview{Data: []byte("package later\n")}
+	d := ui.NewDriver(func(c *ui.Context) { w.workspaceDocumentView(c) }, ui.DriverOptions{Width: 600, Height: 400})
+	d.Frame()
+	if f.doc().text == nil || f.doc().text.Options.Minimap.Enabled {
+		t.Fatal("a newly opened document ignored the minimap preference")
+	}
+	w.setFileMinimap(true)
+	if !f.doc().text.Options.Minimap.Enabled {
+		t.Fatal("turning the minimap back on did not reach the editor")
+	}
+}
+
+func TestFileViewMenuTogglesMinimap(t *testing.T) {
+	var w Window
+	d := ui.NewDriver(func(c *ui.Context) { w.fileViewMenu(c, nil) }, ui.DriverOptions{Width: 400, Height: 300, Accessibility: true})
+	click := func(role a11y.Role, name string) {
+		t.Helper()
+		d.Frame()
+		node, ok := d.A11yFind(role, name)
+		if !ok {
+			t.Fatalf("missing %q", name)
+		}
+		d.Click(geom.Pt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2))
+		d.Settle()
+	}
+	click(a11y.RoleButton, i18n.Text("fileWorkspace.view"))
+	item, ok := d.A11yFind(a11y.RoleMenuItem, i18n.Text("fileWorkspace.minimap"))
+	if !ok || item.States&a11y.Checked == 0 {
+		t.Fatal("the view menu should list the minimap as on")
+	}
+	click(a11y.RoleMenuItem, i18n.Text("fileWorkspace.minimap"))
+	if !w.inspectionPreference().NoFileMinimap {
+		t.Fatal("unchecking the minimap did not save the preference")
 	}
 }

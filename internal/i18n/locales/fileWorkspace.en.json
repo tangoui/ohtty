@@ -32,6 +32,7 @@
   "fileWorkspace.sessionDirectory": "Session Directory",
   "fileWorkspace.view": "View",
   "fileWorkspace.wordWrap": "Word Wrap",
+  "fileWorkspace.minimap": "Minimap",
   "fileWorkspace.viewChanges": "View Changes",
   "fileWorkspace.openInTerminal": "Open in Terminal",
   "fileWorkspace.plainText": "Plain Text",

@@ -58,6 +58,12 @@ func applyFileWordWrap(state *editor.State, enabled bool) {
 	}
 }
 
+func applyFileMinimap(state *editor.State, enabled bool) {
+	if state != nil {
+		state.Options.Minimap.Enabled = enabled
+	}
+}
+
 func fileEditorPosition(state *editor.State) (line, column int) {
 	snapshot := state.Snapshot()
 	pos := snapshot.PosOf(state.Primary().Head)

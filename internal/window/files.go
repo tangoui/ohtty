@@ -639,7 +639,8 @@ func (w *Window) filePreview(c *ui.Context) {
 				if f.doc().name != "" {
 					w.workspaceDocumentView(c)
 				} else {
-					filePreviewBody(c, f, name, !w.inspectionPreference().NoFileWrap)
+					pref := w.inspectionPreference()
+					filePreviewBody(c, f, name, !pref.NoFileWrap, !pref.NoFileMinimap)
 				}
 			}, layout.Fill(), layout.MinW(0), layout.MinH(0))
 			w.fileEditorStatus(c, name)
@@ -649,10 +650,10 @@ func (w *Window) filePreview(c *ui.Context) {
 
 func filePreviewContent(c *ui.Context, f *fileInspection, name string) {
 	ui.Text(c, inspectLabel(name)).Weight(text.Medium).Ellipsis()
-	filePreviewBody(c, f, name, false)
+	filePreviewBody(c, f, name, false, true)
 }
 
-func filePreviewBody(c *ui.Context, f *fileInspection, name string, wrap bool) {
+func filePreviewBody(c *ui.Context, f *fileInspection, name string, wrap, minimap bool) {
 	file := f.doc().preview
 	if file.Truncated {
 		ui.Text(c, i18n.Text("remote.previewTruncated")).Secondary()
@@ -673,6 +674,7 @@ func filePreviewBody(c *ui.Context, f *fileInspection, name string, wrap bool) {
 		if f.doc().text == nil {
 			f.doc().text = editor.NewState(string(file.Data), name, th)
 			applyFileWordWrap(f.doc().text, wrap)
+			applyFileMinimap(f.doc().text, minimap)
 			f.doc().text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
 			if f.doc().previewLine > 0 {
 				f.doc().text.RevealLine(f.doc().previewLine-1, editor.RevealCenter)

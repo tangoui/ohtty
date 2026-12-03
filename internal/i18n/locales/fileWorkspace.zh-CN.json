@@ -32,6 +32,7 @@
   "fileWorkspace.sessionDirectory": "会话目录",
   "fileWorkspace.view": "视图",
   "fileWorkspace.wordWrap": "长行换行",
+  "fileWorkspace.minimap": "小地图",
   "fileWorkspace.viewChanges": "看改动",
   "fileWorkspace.openInTerminal": "在终端打开",
   "fileWorkspace.plainText": "纯文本",

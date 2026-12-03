@@ -154,19 +154,25 @@ func (w *Window) fileViewMenu(c *ui.Context, session *model.Session) {
 		wrap = state.WordWrap() != editor.WrapOff
 	}
 	initialWrap := wrap
+	minimap := !pref.NoFileMinimap
+	initialMinimap := minimap
 	items := []ui.MenuItem{
 		{Key: "ignore", Label: i18n.Text("remote.respectGitignore")},
 		{Key: "hidden", Label: i18n.Text("remote.showHiddenFiles")},
 		{Key: "wrap", Label: i18n.Text("fileWorkspace.wordWrap")},
+		{Key: "minimap", Label: i18n.Text("fileWorkspace.minimap")},
 	}
 	initial := pref
 	menu := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Size(ui.Small).
-		Check("ignore", &pref.RespectIgnore).Check("hidden", &pref.ShowHidden).Check("wrap", &wrap)
+		Check("ignore", &pref.RespectIgnore).Check("hidden", &pref.ShowHidden).Check("wrap", &wrap).Check("minimap", &minimap)
 	dismissibleDropdown(c, menu, func() {
 		ui.Button(c, i18n.Text("fileWorkspace.view")).Small().Icon(lucide.ChevronDown).Layout(layout.Shrink(0))
 	})
 	if wrap != initialWrap {
 		w.setFileWrap(wrap)
+	}
+	if minimap != initialMinimap {
+		w.setFileMinimap(minimap)
 	}
 	if pref.RespectIgnore != initial.RespectIgnore || pref.ShowHidden != initial.ShowHidden {
 		update := func() {
@@ -181,6 +187,14 @@ func (w *Window) fileViewMenu(c *ui.Context, session *model.Session) {
 		}
 		w.confirmFileReload(update)
 	}
+}
+
+func (w *Window) setFileMinimap(enabled bool) {
+	pref := w.inspectionPreference()
+	pref.NoFileMinimap = !enabled
+	w.saveInspectionPreference(pref)
+	applyFileMinimap(w.inspection.files.doc().text, enabled)
+	w.invalidate()
 }
 
 func (w *Window) setFileWrap(enabled bool) {
