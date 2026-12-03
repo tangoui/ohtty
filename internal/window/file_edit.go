@@ -38,7 +38,7 @@ func (w *Window) beginFileEdit(op, target string) {
 		f.edit.name = path.Base(target)
 	} else {
 		f.treeFocus = fileEditPlaceholder
-		if target != "." && !slices.Contains(f.expanded, target) {
+		if !f.showingOnlyChanges() && target != "." && !slices.Contains(f.expanded, target) {
 			f.expanded = append(f.expanded, target)
 			w.loadDirectory(target)
 		}
@@ -86,6 +86,14 @@ func (w *Window) fileNameEditor(c *ui.Context, depth int) {
 }
 
 func (w *Window) fileTreeShortcut(event input.KeyEvent, key string, directory bool) bool {
+	f := &w.inspection.files
+	if !directory && f.showingOnlyChanges() && f.git.index.files[key].code == "D" {
+		if event.Key == input.KeyEnter && event.Mods == 0 {
+			w.openFileTreeItem(key)
+			return true
+		}
+		return false
+	}
 	primary := event.Mods.Shortcut()
 	alt, shift := event.Mods.Has(input.ModAlt), event.Mods.Has(input.ModShift)
 	switch {
@@ -138,6 +146,10 @@ func (w *Window) writeFile(op, target, name, from string, onError func(string)) 
 		onError(i18n.Text("remote.anotherFileOperation"))
 		return
 	}
+	if group := w.activeFileGroup(); group != nil {
+		w.writeFileForGroup(group, op, target, name, from, onError)
+		return
+	}
 	apply := func() { w.writeFileNow(op, target, name, from, onError) }
 	if !w.confirmWorkspaceLeave(apply) {
 		apply()
@@ -166,13 +178,8 @@ func (w *Window) writeFileNow(op, target, name, from string, onError func(string
 }
 
 func (w *Window) refreshEditedFiles(op, target string, result ipc.ResolvedFilePath) {
-	v := &w.inspection
-	f := &v.files
-	v.cancelCalls("files:dir:")
-	v.cancelCalls("files:preview")
-	f.edit, f.tree, f.fileRows = fileInlineEdit{}, nil, nil
-	f.directories = make(map[string]*ipc.Directory)
-	f.directoryErrors = make(map[string]string)
+	f := &w.inspection.files
+	w.reloadFileDirectories()
 	pathNow := string(result.Relative)
 	for i, dir := range f.expanded {
 		if op == "renameFile" && (dir == target || strings.HasPrefix(dir, target+"/")) {
@@ -192,9 +199,114 @@ func (w *Window) refreshEditedFiles(op, target string, result ipc.ResolvedFilePa
 	}
 	w.saveInspectionPreference(pref)
 	f.closePreview()
-	w.loadDirectory(".")
-	for _, dir := range f.expanded {
-		w.loadDirectory(dir)
+	if f.showingOnlyChanges() {
+		if len(pref.File) != 0 {
+			w.loadFile(pathNow)
+		}
+	} else {
+		w.loadFileTreeDirectories()
 	}
 	w.invalidate()
+}
+
+func (w *Window) reloadFileDirectories() {
+	v := &w.inspection
+	f := &v.files
+	w.queueFileGitRefresh()
+	v.cancelCalls("files:dir:")
+	v.cancelCalls("files:preview")
+	f.edit, f.tree, f.fileRows = fileInlineEdit{}, nil, nil
+	f.directories = make(map[string]*ipc.Directory)
+	f.directoryErrors = make(map[string]string)
+}
+
+func fileGroupWriteKey(group *fileTabGroup) string { return "files:write:" + group.owner.tab }
+
+func (w *Window) writeFileForGroup(group *fileTabGroup, op, target, name, from string, onError func(string)) {
+	key := fileGroupWriteKey(group)
+	if group.changingRoot || w.inspection.requests[key] != nil {
+		onError(i18n.Text("remote.anotherFileOperation"))
+		return
+	}
+	if op == "renameFile" || op == "trashFile" {
+		destination := path.Join(path.Dir(target), name)
+		for _, tab := range group.tabs {
+			if tab.document.saving && workspacePathWithin(tab.path, target) {
+				onError(i18n.Text("remote.anotherFileOperation"))
+				return
+			}
+			if op == "renameFile" && destination != target && workspacePathWithin(tab.path, destination) &&
+				!workspacePathWithin(tab.path, target) && tab.document.dirty() {
+				onError(i18n.Text("fileWorkspace.pathAlreadyOpen"))
+				return
+			}
+		}
+	}
+	w.inspection.stopActiveDocumentRead()
+	root := group.root
+	w.inspection.files.edit.busy = w.requestInspectionScoped(key, ipc.Control{Op: op, SessionID: group.owner.session, TabID: group.owner.tab,
+		Inspect: ipc.InspectionRequest{Path: []byte(target), Name: []byte(name), Previous: []byte(from), Root: root,
+			UseSessionDir: true},
+	}, nil, func() bool {
+		return w.inspection.fileGroups[group.owner] == group && group.root == root
+	}, func(reply inspectionReply) {
+		active := w.activeFileGroup() == group
+		report := w.reportProblem
+		if active {
+			report = onError
+			w.inspection.files.edit.busy = false
+		}
+		if reply.err != nil {
+			report(reply.err.Error())
+			return
+		}
+		if reply.data.Path == nil {
+			report(i18n.Text("remote.missingFilePath"))
+			return
+		}
+		result := reply.data.Path
+		resultName := string(result.Relative)
+		if active {
+			w.reloadFileDirectories()
+		}
+		switch op {
+		case "renameFile":
+			w.renameWorkspaceFiles(group, target, resultName)
+			if active {
+				f := &w.inspection.files
+				for i, dir := range f.expanded {
+					if workspacePathWithin(dir, target) {
+						f.expanded[i] = resultName + strings.TrimPrefix(dir, target)
+					}
+				}
+			}
+		case "trashFile":
+			for _, tab := range slices.Clone(group.tabs) {
+				if workspacePathWithin(tab.path, target) {
+					w.markWorkspaceFileMissing(group, tab)
+				}
+			}
+			if active {
+				f := &w.inspection.files
+				f.expanded = slices.DeleteFunc(f.expanded, func(dir string) bool { return workspacePathWithin(dir, target) })
+			}
+		default:
+			if active && !result.Directory {
+				w.openWorkspaceFile(resultName, 0, false, filePreviewTab)
+			}
+		}
+		if active {
+			f := &w.inspection.files
+			selected := resultName
+			if op == "trashFile" {
+				selected = path.Dir(target)
+			}
+			f.selected, f.treeFocus = []string{selected}, selected
+			f.selectedFolder = ""
+			if result.Directory || op == "trashFile" {
+				f.selectedFolder = selected
+			}
+			w.loadFileTreeDirectories()
+		}
+	})
 }

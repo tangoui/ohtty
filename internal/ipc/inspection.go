@@ -28,6 +28,11 @@ type InspectionRequest struct {
 	DocumentData                             []byte `json:",omitempty"`
 	DocumentRevision                         string `json:",omitempty"`
 
+	TrackDocument     bool   `json:",omitempty"`
+	DocumentIdentity  string `json:",omitempty"`
+	DocumentCandidate []byte `json:",omitempty"`
+	DocumentCreate    bool   `json:",omitempty"`
+
 	Path, Previous   []byte   `json:",omitempty"`
 	Name             []byte   `json:",omitempty"`
 	Query            string   `json:",omitempty"`
@@ -128,18 +133,20 @@ type InspectionResult struct {
 	SFTP         *SFTPStatus   `json:",omitempty"`
 	Repositories *GitDiscovery `json:",omitempty"`
 
-	Root         InspectionRoot
-	Directory    *Directory        `json:",omitempty"`
-	File         *FilePreview      `json:",omitempty"`
-	Status       *GitStatus        `json:",omitempty"`
-	Commits      []GitCommit       `json:",omitempty"`
-	History      *GitHistory       `json:",omitempty"`
-	Commit       *GitCommit        `json:",omitempty"`
-	Changes      []GitChange       `json:",omitempty"`
-	Diff         *GitDiff          `json:",omitempty"`
-	Path         *ResolvedFilePath `json:",omitempty"`
-	Search       *FileSearch       `json:",omitempty"`
-	FileConflict bool              `json:",omitempty"`
+	Root             InspectionRoot
+	Directory        *Directory        `json:",omitempty"`
+	File             *FilePreview      `json:",omitempty"`
+	Status           *GitStatus        `json:",omitempty"`
+	Commits          []GitCommit       `json:",omitempty"`
+	History          *GitHistory       `json:",omitempty"`
+	Commit           *GitCommit        `json:",omitempty"`
+	Changes          []GitChange       `json:",omitempty"`
+	Diff             *GitDiff          `json:",omitempty"`
+	Path             *ResolvedFilePath `json:",omitempty"`
+	Search           *FileSearch       `json:",omitempty"`
+	DocumentStatus   string            `json:",omitempty"`
+	DocumentIdentity string            `json:",omitempty"`
+	FileConflict     bool              `json:",omitempty"`
 }
 
 type FileSearch struct {

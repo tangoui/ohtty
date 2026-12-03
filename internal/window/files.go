@@ -44,20 +44,19 @@ type fileInspection struct {
 	treeScrollOffset   float64
 	treeScrollbarUntil time.Time
 	expanded, selected []string
-	preview            *ipc.FilePreview
-	text               *editor.State
-	image              image.Image
-	imageScale         float32
-	imageFitScale      float32
-	error              string
+	selectedFolder     string
+	sessionDir         string
+	sessionDirResolved string
 	edit               fileInlineEdit
 	trash              string
 	trashOpen          bool
-	markdown           bool
 	search             fileSearchView
 	workspaceSearch    workspaceSearchView
 	document           workspaceDocument
-	previewLine        int
+	activeDocument     *workspaceDocument
+	git                fileGitState
+	changesOnly        bool
+	changedRows        fileChangeRows
 }
 
 type fileRootSource struct {
@@ -67,24 +66,26 @@ type fileRootSource struct {
 	showHidden               bool
 }
 
-func (f *fileInspection) closePreview() {
-	f.document.closeDiff()
-	f.document = workspaceDocument{}
-	if f.text != nil {
-		f.text.Close()
-		f.text = nil
+func (f *fileInspection) doc() *workspaceDocument {
+	if f.activeDocument != nil {
+		return f.activeDocument
 	}
-	f.preview, f.image, f.error = nil, nil, ""
-	f.markdown = false
-	f.previewLine = 0
-	f.imageScale, f.imageFitScale = 0, 0
+	return &f.document
+}
+
+func (f *fileInspection) closePreview() {
+	f.document.close()
+	f.activeDocument = nil
 }
 
 func (w *Window) syncFiles(session *model.Session, tab *model.Tab, pref inspectionPreference) {
 	f := &w.inspection.files
 	source := fileRootSource{session: session.ID, directory: tab.Directory, ignore: pref.RespectIgnore, showHidden: pref.ShowHidden}
 	if f.source != source {
-		if f.source.session == source.session && (f.source.directory != source.directory ||
+		if group := w.inspection.fileGroups[filePageKey{session.ID, tab.ID}]; group != nil && group.changingRoot {
+			return
+		}
+		if !w.fileTabsEnabled() && f.source.session == source.session && (f.source.directory != source.directory ||
 			f.source.follow != source.follow || f.source.pinned != source.pinned || f.source.remote != source.remote) {
 			pref.File, pref.FileRoot = nil, ""
 			w.saveInspectionPreference(pref)
@@ -95,41 +96,72 @@ func (w *Window) syncFiles(session *model.Session, tab *model.Tab, pref inspecti
 
 func (w *Window) reloadFiles(source fileRootSource) {
 	v := &w.inspection
-	v.cancelCalls("files:")
+	v.stopActiveDocumentRead()
+	v.cancelCalls("files:dir:")
+	v.cancelCalls("files:preview")
+	v.cancelCalls("files:watch")
+	v.cancelCalls("files:search")
+	v.cancelCalls("files:name-filter")
+	v.cancelCalls("files:quick-open")
+	v.cancelCalls("files:git-status")
+	v.cancelCalls("files:full-search")
 	f := &v.files
+	sameRoot := f.source.session == source.session && f.source.directory == source.directory
+	query := f.workspaceSearch.filter.query
+	keepChanges := sameRoot && f.showingOnlyChanges()
 	f.closePreview()
 	f.source, f.root = source, ipc.InspectionRoot{}
+	if keepChanges {
+		f.git.due = time.Time{}
+	} else {
+		f.git, f.changesOnly = fileGitState{}, false
+	}
+	f.changedRows = fileChangeRows{}
 	f.directories = make(map[string]*ipc.Directory)
 	f.directoryErrors = make(map[string]string)
 	f.tree, f.expanded, f.selected = nil, nil, nil
 	f.fileRows = nil
 	f.treeFocus = ""
+	f.selectedFolder = ""
 	f.edit, f.trash, f.trashOpen = fileInlineEdit{}, "", false
 	f.search = fileSearchView{}
 	f.workspaceSearch = workspaceSearchView{}
+	if keepChanges {
+		f.workspaceSearch.filter.query = query
+	}
 	f.treeVersion++
 	w.loadDirectory(".")
 }
 
 func (w *Window) loadDirectory(relative string) {
-	v := &w.inspection
-	f := &v.files
+	f := &w.inspection.files
 	key := "files:dir:" + relative
-	if f.directories[relative] != nil || f.directoryErrors[relative] != "" || v.requests[key] != nil {
+	if f.directories[relative] != nil || f.directoryErrors[relative] != "" || w.inspection.requests[key] != nil {
 		return
 	}
+	w.requestFileDirectory(relative, false)
+}
+
+func (w *Window) requestFileDirectory(relative string, refresh bool) {
+	f := &w.inspection.files
 	req := ipc.InspectionRequest{Path: []byte(relative), Root: f.root.Path, UseSessionDir: !f.source.follow, UsePinnedRoot: f.source.pinned, RespectIgnore: f.source.ignore, HideDotfiles: !f.source.showHidden}
-	w.requestInspection(key, ipc.Control{Op: "listDir", PaneID: f.source.pane, Inspect: req}, func(reply inspectionReply) {
+	w.requestInspection("files:dir:"+relative, ipc.Control{Op: "listDir", PaneID: f.source.pane, Inspect: req}, func(reply inspectionReply) {
 		if reply.err != nil {
 			f.directoryErrors[relative] = reply.err.Error()
 			return
 		}
+		delete(f.directoryErrors, relative)
 		f.root = reply.data.Root
 		f.directories[relative] = reply.data.Directory
 		f.tree = f.treeNodes(".")
 		f.fileRows = nil
 		f.treeVersion++
-		if relative == "." {
+		if relative == "." && !refresh {
+			w.queueFileGitRefresh()
+			w.attachFileGroup()
+			if w.activeFileGroup() != nil {
+				return
+			}
 			pref := w.inspectionPreference()
 			if len(pref.File) > 0 && pref.FileRoot == f.root.Path {
 				file := string(pref.File)
@@ -138,7 +170,9 @@ func (w *Window) loadDirectory(relative string) {
 					if !slices.Contains(f.expanded, parent) {
 						f.expanded = append(f.expanded, parent)
 					}
-					w.loadDirectory(parent)
+					if !f.showingOnlyChanges() {
+						w.loadDirectory(parent)
+					}
 				}
 				w.loadFile(file)
 			}
@@ -178,14 +212,14 @@ func (w *Window) loadFile(name string) {
 	op := "readFile"
 	if w.client != nil && w.client.Welcome.Capabilities&ipc.FileDocumentV1 != 0 {
 		op = "openDocument"
-		f.document.name = name
+		f.doc().name = name
 	}
 	w.requestInspection("files:preview", w.workspaceDocumentRequest(op, name), func(reply inspectionReply) {
 		if reply.err != nil {
-			f.error = reply.err.Error()
+			f.doc().error = reply.err.Error()
 			return
 		}
-		f.preview, f.image = reply.data.File, reply.image
+		f.doc().preview, f.doc().image = reply.data.File, reply.image
 	})
 }
 
@@ -226,46 +260,21 @@ func inspectLabel(raw string) string {
 
 func (w *Window) filePage(c *ui.Context, session *model.Session) {
 	f := &w.inspection.files
-	pref := w.inspectionPreference()
-	ui.Row(c, func() {
-		root := f.root.Path
-		if root == "" {
-			root = f.source.directory
-		}
-		ui.Text(c, i18n.Text("remote.filesRoot", "path", inspectLabel(homePath(w.home, root)))).Size(c.Theme.FontSizeSM).Secondary().
-			NoWrap().Ellipsis().Layout(layout.Shrink(1), layout.MinW(0))
-		w.workspaceFileFilterInput(c)
-		ui.Div(c, layout.Grow(1))
-		ui.Text(c, i18n.Text("remote.pinnedRoot")).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
-		ignoreChanged := fileToolbarSwitch(c, i18n.Text("remote.respectGitignore"), &pref.RespectIgnore)
-		hiddenChanged := fileToolbarSwitch(c, i18n.Text("remote.showHiddenFiles"), &pref.ShowHidden)
-		if ignoreChanged || hiddenChanged {
-			update := func() {
-				w.saveInspectionPreference(pref)
-				w.syncFiles(session, w.currentTab(session), pref)
-			}
-			if !w.confirmWorkspaceLeave(update) {
-				update()
-			}
-		}
-		if w.hasWorkspaceSearch() {
-			toolButton(c, lucide.FileSearch, i18n.Text("fileWorkspace.quickOpen"), false, w.showWorkspaceQuickOpen)
-			toolButton(c, lucide.Search, i18n.Text("fileWorkspace.fullSearch"), false, func() { w.beginFileSearch(".") })
-		}
-		toolButton(c, lucide.RefreshCw, i18n.Text("remote.refreshFiles"), false, func() {
-			refresh := func() { w.reloadFiles(f.source) }
-			if !w.confirmWorkspaceLeave(refresh) {
-				refresh()
-			}
-		})
-	}, layout.PadVH(4, 10), layout.Gap(8), layout.Middle()).Bg(c.Theme.BgContainer)
+	w.fileWorkbenchToolbar(c, session)
 	switch f.root.Fallback {
 	case "remote":
 		ui.Text(c, i18n.Text("remote.remoteDirectoryFallback")).Secondary().Layout(layout.PadVH(3, 10))
 	case "unavailable":
 		ui.Text(c, i18n.Text("remote.unavailableDirectoryFallback")).Secondary().Layout(layout.PadVH(3, 10))
 	}
-	w.workspaceWatch(c)
+	w.fileGitRefresh(c)
+	if group := w.activeFileGroup(); group != nil {
+		if due := w.checkActiveFileTab(group, c.Now()); !due.IsZero() {
+			c.WakeAt(due)
+		}
+	} else {
+		w.workspaceWatch(c)
+	}
 	w.inspectionSplit(c, func() { w.fileTree(c) }, func() { w.filePreview(c) })
 	w.workspaceQuickOpen(c)
 	w.confirmFileTrash(c)
@@ -306,28 +315,30 @@ func (w *Window) inspectionSplit(c *ui.Context, left, right func()) {
 func (w *Window) fileTree(c *ui.Context) {
 	f := &w.inspection.files
 	tree := ui.Column(c, func() {
-		if w.workspaceFileFilter(c) {
-			return
-		}
-		if message := f.directoryErrors["."]; message != "" {
-			inspectionEmpty(c, message)
-			return
-		}
-		if f.directories["."] == nil {
-			inspectionEmpty(c, i18n.Text("remote.readingDirectory"))
-			return
-		}
-		if f.directories["."].Limited {
-			ui.Text(c, i18n.Text("remote.directoryDisplayLimit")).Secondary()
-		}
-		for _, key := range f.expanded {
-			if message := f.directoryErrors[key]; message != "" {
-				ui.Text(c, inspectLabel(key)+" · "+message).Secondary().Ellipsis()
-				break
+		if !f.showingOnlyChanges() {
+			if w.workspaceFileFilter(c) {
+				return
 			}
-			if dir := f.directories[key]; dir != nil && dir.Limited {
-				ui.Text(c, inspectLabel(key)+" · "+i18n.Text("remote.directoryDisplayLimit")).Secondary().Ellipsis()
-				break
+			if message := f.directoryErrors["."]; message != "" {
+				inspectionEmpty(c, message)
+				return
+			}
+			if f.directories["."] == nil {
+				inspectionEmpty(c, i18n.Text("remote.readingDirectory"))
+				return
+			}
+			if f.directories["."].Limited {
+				ui.Text(c, i18n.Text("remote.directoryDisplayLimit")).Secondary()
+			}
+			for _, key := range f.expanded {
+				if message := f.directoryErrors[key]; message != "" {
+					ui.Text(c, inspectLabel(key)+" · "+message).Secondary().Ellipsis()
+					break
+				}
+				if dir := f.directories[key]; dir != nil && dir.Limited {
+					ui.Text(c, inspectLabel(key)+" · "+i18n.Text("remote.directoryDisplayLimit")).Secondary().Ellipsis()
+					break
+				}
 			}
 		}
 		invalidate := c.Invalidator()
@@ -352,9 +363,20 @@ func (w *Window) fileTree(c *ui.Context) {
 
 func (w *Window) fileTreeRows(c *ui.Context, height float32) {
 	f := &w.inspection.files
-	rows := f.visibleFileRows()
+	var rows []fileTreeRow
+	empty := "remote.emptyDirectory"
+	if f.showingOnlyChanges() {
+		query := f.workspaceSearch.filter.query
+		rows = f.changedFileRows(query)
+		empty = "fileWorkspace.noGitChanges"
+		if len(f.git.index.files) != 0 && strings.TrimSpace(query) != "" {
+			empty = "fileWorkspace.noMatchingGitChanges"
+		}
+	} else {
+		rows = f.visibleFileRows()
+	}
 	if len(rows) == 0 {
-		inspectionEmpty(c, i18n.Text("remote.emptyDirectory"))
+		inspectionEmpty(c, i18n.Text(empty))
 		return
 	}
 	ui.Column(c, func() {
@@ -439,12 +461,15 @@ func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
 		w.fileNameEditor(c, entry.depth)
 		return
 	}
-	expanded := slices.Contains(f.expanded, key)
+	changesOnly := f.showingOnlyChanges()
+	expanded := changesOnly || slices.Contains(f.expanded, key)
+	mark := f.git.index.files[key]
 	ui.Key(c, key, func() {
 		row := ui.Row(c, func() {
 			if entry.node.IsLeaf {
 				ui.Row(c, func() {}, layout.W(12), layout.Shrink(0))
-				ui.Icon(c, lucide.FileText).Size(14).Color(c.Theme.TextSecondary)
+				glyph, color := fileTypeIcon(key, c.Theme)
+				ui.Icon(c, glyph).Size(14).Color(color)
 			} else {
 				chevron := lucide.ChevronRight
 				if expanded {
@@ -453,11 +478,29 @@ func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
 				ui.Icon(c, chevron).Size(12).Color(c.Theme.TextSecondary)
 				ui.Icon(c, lucide.Folder).Size(14).Color(c.Theme.TextSecondary)
 			}
-			ui.Text(c, entry.node.Title).NoWrap().Ellipsis().Layout(layout.MinW(0))
+			if changesOnly && mark.code == "D" {
+				ui.Row(c, func() {
+					ui.RichText(c, ui.Span{Text: entry.node.Title, Strike: true, Color: c.Theme.TextSecondary}).
+						Pre().Layout(layout.Shrink(0))
+				}, layout.Grow(1), layout.MinW(0), layout.H(c.Theme.FontSize+4)).Clip()
+			} else {
+				ui.Text(c, entry.node.Title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+			}
+			if f.git.index.repository {
+				if entry.node.IsLeaf && mark.code != "" {
+					ui.Text(c, mark.code).Size(c.Theme.FontSizeSM).Color(gitStatusColor(c.Theme, mark.code)).
+						Layout(layout.W(16), layout.Shrink(0))
+				} else if _, changed := f.git.index.ancestors[key]; !entry.node.IsLeaf && changed {
+					ui.Text(c, "●").Size(9).Color(c.Theme.Warning.Text).Layout(layout.W(16), layout.Shrink(0))
+				}
+			}
 		}, layout.Fill(), layout.MinW(0), layout.Gap(5), layout.Middle(),
 			layout.Padding(geom.Insets{Left: float32(entry.depth*14 + 4), Right: 4})).
 			Radius(c.Theme.RadiusSM).Semantics(a11y.RoleTreeItem, entry.node.Title).A11yState(a11y.Selectable)
 		selected := slices.Contains(f.selected, key)
+		if changesOnly && key == f.selectedFolder {
+			selected = selected && !entry.node.IsLeaf
+		}
 		if !entry.node.IsLeaf {
 			row.A11yState(a11y.Expandable)
 			if expanded {
@@ -466,7 +509,7 @@ func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
 		}
 		row.A11y(func(node *a11y.Node) {
 			node.Level = entry.depth + 1
-			if !entry.node.IsLeaf {
+			if !entry.node.IsLeaf && !changesOnly {
 				node.Actions |= a11y.Expand | a11y.Collapse
 			}
 		})
@@ -486,6 +529,10 @@ func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
 		keys := c.KeysFor(row.ID())
 		if point, ok := itemContextPoint(c, row, keys); ok {
 			f.selected = []string{key}
+			f.selectedFolder = ""
+			if !entry.node.IsLeaf {
+				f.selectedFolder = key
+			}
 			c.SetFocus(row.ID())
 			w.fileContextMenu(c, row.ID(), point, key, !entry.node.IsLeaf)
 			return
@@ -522,15 +569,16 @@ func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
 				c.Invalidator()()
 			}
 		}
-		if !ia.Clicked || ia.Clicks > 1 && !firstClickInFrame(c, row.Rect()) {
+		if !ia.Clicked || !entry.node.IsLeaf && ia.Clicks > 1 && !firstClickInFrame(c, row.Rect()) {
 			return
 		}
 		if !entry.node.IsLeaf {
 			f.selected = []string{key}
+			f.selectedFolder = key
 			w.setFileExpanded(c, key, !expanded)
 			return
 		}
-		w.previewFileItem(key)
+		w.openFileTreeItemMode(key, fileTreeOpenMode(int(ia.Clicks)))
 		c.Invalidator()()
 	})
 }
@@ -547,6 +595,9 @@ func firstClickInFrame(c *ui.Context, bounds geom.Rect) bool {
 
 func (w *Window) setFileExpanded(c *ui.Context, key string, expand bool) {
 	f := &w.inspection.files
+	if f.showingOnlyChanges() {
+		return
+	}
 	if i := slices.Index(f.expanded, key); expand && i < 0 {
 		f.fileRows = nil
 		f.expanded = append(f.expanded, key)
@@ -561,28 +612,45 @@ func (w *Window) setFileExpanded(c *ui.Context, key string, expand bool) {
 func (w *Window) filePreview(c *ui.Context) {
 	f := &w.inspection.files
 	ui.Column(c, func() {
+		if group := w.activeFileGroup(); group != nil {
+			w.fileEditorTabs(c, group)
+		}
 		switch {
 		case f.workspaceSearch.fullOpen:
 			w.workspaceFullSearch(c)
 		case f.search.open:
 			w.fileSearchPanel(c)
-		case f.error != "":
-			inspectionEmpty(c, f.error)
-		case f.preview == nil && w.inspection.requests["files:preview"] != nil:
+		case f.doc().error != "":
+			inspectionEmpty(c, f.doc().error)
+		case f.doc().preview == nil && (f.doc().loading || w.inspection.requests["files:preview"] != nil):
 			inspectionPlaceholder(c, lucide.LoaderCircle, i18n.Text("remote.readingFile"))
-		case f.preview == nil:
+		case f.doc().preview == nil:
 			inspectionPlaceholder(c, lucide.Eye, i18n.Text("remote.selectFileToPreview"))
-		case f.document.name != "":
-			w.workspaceDocumentView(c)
 		default:
-			filePreviewContent(c, f, string(w.inspectionPreference().File))
+			name := f.doc().name
+			if name == "" {
+				name = string(w.inspectionPreference().File)
+			}
+			w.fileEditorHeader(c, name)
+			ui.Column(c, func() {
+				if f.doc().name != "" {
+					w.workspaceDocumentView(c)
+				} else {
+					filePreviewBody(c, f, name, !w.inspectionPreference().NoFileWrap)
+				}
+			}, layout.Fill(), layout.MinW(0), layout.MinH(0))
+			w.fileEditorStatus(c, name)
 		}
 	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(10), layout.Gap(6)).Bg(c.Theme.BgContainer)
 }
 
 func filePreviewContent(c *ui.Context, f *fileInspection, name string) {
-	file := f.preview
 	ui.Text(c, inspectLabel(name)).Weight(text.Medium).Ellipsis()
+	filePreviewBody(c, f, name, false)
+}
+
+func filePreviewBody(c *ui.Context, f *fileInspection, name string, wrap bool) {
+	file := f.doc().preview
 	if file.Truncated {
 		ui.Text(c, i18n.Text("remote.previewTruncated")).Secondary()
 	}
@@ -591,23 +659,24 @@ func filePreviewContent(c *ui.Context, f *fileInspection, name string) {
 		inspectionEmpty(c, specialFileLabel(file.Special))
 	case file.Size == 0:
 		inspectionEmpty(c, i18n.Text("remote.emptyFile"))
-	case f.image != nil:
+	case f.doc().image != nil:
 		fileImagePreview(c, f, inspectLabel(name))
-	case f.markdown && !file.Binary:
+	case f.doc().markdown && !file.Binary:
 		ui.Markdown(c, string(file.Data), layout.Fill(), layout.MinH(0)).Virtual()
 	case file.Binary:
 		inspectionEmpty(c, i18n.Count("remote.fileMimeSize", int(min(file.Size, 2)), "mime", file.MIME, "size", file.Size))
 	default:
 		th := inspectionEditorTheme(c)
-		if f.text == nil {
-			f.text = editor.NewState(string(file.Data), name, th)
-			f.text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
-			if f.previewLine > 0 {
-				f.text.RevealLine(f.previewLine-1, editor.RevealCenter)
+		if f.doc().text == nil {
+			f.doc().text = editor.NewState(string(file.Data), name, th)
+			applyFileWordWrap(f.doc().text, wrap)
+			f.doc().text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
+			if f.doc().previewLine > 0 {
+				f.doc().text.RevealLine(f.doc().previewLine-1, editor.RevealCenter)
 			}
 		}
-		f.text.Theme = th
-		editor.View(c, f.text).ReadOnly(true).Layout(layout.Fill(), layout.MinH(0)).
+		f.doc().text.Theme = th
+		editor.View(c, f.doc().text).ReadOnly(true).Layout(layout.Fill(), layout.MinH(0)).
 			Box().Semantics(a11y.RoleTextbox, i18n.Text("remote.filePreview"))
 	}
 }
@@ -616,13 +685,13 @@ func fileImagePreview(c *ui.Context, f *fileInspection, name string) {
 	ui.Row(c, func() {
 		ui.Row(c, func() {}, layout.Grow(1))
 		if ui.Button(c, i18n.Text("remote.fitImage")).Small().Text().Clicked() {
-			f.imageScale = 0
+			f.doc().imageScale = 0
 		}
 		if ui.Button(c, i18n.Text("remote.resetZoom")).Small().Text().Clicked() {
-			f.imageScale = 1
+			f.doc().imageScale = 1
 		}
 	}, layout.Middle(), layout.Gap(6))
-	img := f.image
+	img := f.doc().image
 	bounds := img.Bounds()
 	viewport := ui.Column(c, func() {}, layout.Fill(), layout.MinW(0), layout.MinH(0)).
 		Clip().Radius(c.Theme.RadiusSM).Bg(c.Theme.FillQuaternary).Semantics(a11y.RoleImage, name)
@@ -630,10 +699,10 @@ func fileImagePreview(c *ui.Context, f *fileInspection, name string) {
 		if rect.W <= 0 || rect.H <= 0 {
 			return
 		}
-		f.imageFitScale = min(rect.W/float32(bounds.Dx()), rect.H/float32(bounds.Dy()))
-		scale := f.imageScale
+		f.doc().imageFitScale = min(rect.W/float32(bounds.Dx()), rect.H/float32(bounds.Dy()))
+		scale := f.doc().imageScale
 		if scale == 0 {
-			scale = f.imageFitScale
+			scale = f.doc().imageFitScale
 		}
 		width, height := float32(bounds.Dx())*scale, float32(bounds.Dy())*scale
 		dst := geom.Rect{X: rect.X + (rect.W-width)/2, Y: rect.Y + (rect.H-height)/2, W: width, H: height}
@@ -648,17 +717,17 @@ func (w *Window) zoomFileImage(factor float32) {
 	if w.inspection.page == string(model.SFTPTab) {
 		f = &w.inspection.remoteFiles.viewer
 	}
-	if w.settingsOpen || f.image == nil {
+	if w.settingsOpen || f.doc().image == nil {
 		return
 	}
-	scale := f.imageScale
+	scale := f.doc().imageScale
 	if scale == 0 {
-		scale = f.imageFitScale
+		scale = f.doc().imageFitScale
 		if scale == 0 {
 			scale = 1
 		}
 	}
-	f.imageScale = max(.05, min(8, scale*factor))
+	f.doc().imageScale = max(.05, min(8, scale*factor))
 }
 
 func specialFileLabel(kind string) string {

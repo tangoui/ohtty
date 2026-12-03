@@ -137,7 +137,7 @@ func TestE2EFileWorkspace(t *testing.T) {
 			win.Find(a11y.RoleButton, "Cancel").Click()
 			win.Find(a11y.RoleText, "Unsaved changes").Wait()
 			win.Press("CmdOrCtrl+W")
-			win.Find(a11y.RoleButton, "Don't save").Click()
+			win.Find(a11y.RoleButton, "Discard All").Click()
 			edit.WaitGone()
 
 			win.Press("CmdOrCtrl+Shift+E")

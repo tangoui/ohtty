@@ -82,7 +82,7 @@ func (w *Window) loadCurrentTabs() {
 }
 
 func (w *Window) activateTabLocally(id string) {
-	if w.view.tab != id && w.confirmWorkspaceLeave(func() { w.activateTabLocally(id) }) {
+	if w.view.tab != id && w.activeFileGroup() == nil && w.confirmWorkspaceLeave(func() { w.activateTabLocally(id) }) {
 		return
 	}
 	if w.view.tab != id {
@@ -103,7 +103,7 @@ func (w *Window) activateTabLocally(id string) {
 
 func (w *Window) selectTab(id string) {
 	session := w.state.Session(w.view.session)
-	if session.Tab(id) == nil || id != w.view.tab && w.confirmWorkspaceLeave(func() { w.selectTab(id) }) {
+	if session.Tab(id) == nil || id != w.view.tab && w.activeFileGroup() == nil && w.confirmWorkspaceLeave(func() { w.selectTab(id) }) {
 		return
 	}
 	w.activateTabLocally(id)
@@ -146,7 +146,7 @@ func (w *Window) openInspectionTab(kind model.TabKind, relative []byte) {
 }
 
 func (w *Window) openInspectionTabIn(kind model.TabKind, relative []byte, sessionDirectory bool) {
-	if w.confirmWorkspaceLeave(func() { w.openInspectionTabIn(kind, relative, sessionDirectory) }) {
+	if w.activeFileGroup() == nil && w.confirmWorkspaceLeave(func() { w.openInspectionTabIn(kind, relative, sessionDirectory) }) {
 		return
 	}
 	if current := w.currentTab(w.state.Session(w.view.session)); !sessionDirectory && current != nil && current.HostID != "" && w.remoteToolsAvailable() {
@@ -174,6 +174,10 @@ func (w *Window) openInspectionTabIn(kind model.TabKind, relative []byte, sessio
 		}
 		w.activateTabLocally(reply.tabID)
 		if reply.data.Path != nil {
+			if w.fileTabsEnabled() && kind == model.FilesTab {
+				w.openFileInWorkspaceTab(reply.tabID, reply.data.Root.Path, string(reply.data.Path.Relative))
+				return
+			}
 			pref := w.inspectionPreference()
 			pref.File, pref.FileRoot = reply.data.Path.Relative, reply.data.Root.Path
 			w.saveInspectionPreference(pref)
@@ -230,7 +234,7 @@ func (w *Window) closeTabs(ids []string) {
 	if session == nil || len(ids) == 0 {
 		return
 	}
-	if slices.Contains(ids, w.view.tab) && w.confirmWorkspaceLeave(func() { w.closeTabs(ids) }) {
+	if !w.fileTabsEnabled() && slices.Contains(ids, w.view.tab) && w.confirmWorkspaceLeave(func() { w.closeTabs(ids) }) {
 		return
 	}
 	if len(ids) == len(session.Tabs) && slices.ContainsFunc(session.Tabs, func(tab model.Tab) bool { return !w.emptyChatTab(tab) }) {
@@ -314,9 +318,30 @@ func (w *Window) closedTabFallback(session model.Session, closing []string) stri
 }
 
 func (w *Window) submitCloseTabs(session string, ids []string, fallback string) {
-	w.call(ipc.Control{Op: "closeTabs", SessionID: session, IDs: ids, NodeID: fallback}, func(result ipc.Result) {
-		if result.TabID != "" && w.view.session == session {
-			w.activateTabLocally(result.TabID)
+	var owners []filePageKey
+	for _, id := range ids {
+		owners = append(owners, filePageKey{session, id})
+	}
+	next := func(bool) {
+		w.call(ipc.Control{Op: "closeTabs", SessionID: session, IDs: ids, NodeID: fallback}, func(result ipc.Result) {
+			w.inspection.dropFileGroups(owners)
+			if result.TabID != "" && w.view.session == session {
+				w.activateTabLocally(result.TabID)
+			}
+		})
+	}
+	if !w.confirmFileLeave(w.workspaceLeaveTargets(owners), false, next) {
+		next(false)
+	}
+}
+
+func (v *inspectionView) dropFileGroups(owners []filePageKey) {
+	for _, owner := range owners {
+		if group := v.fileGroups[owner]; group != nil {
+			for _, tab := range group.tabs {
+				tab.document.close()
+			}
+			delete(v.fileGroups, owner)
 		}
-	})
+	}
 }

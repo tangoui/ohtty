@@ -61,27 +61,38 @@ func (w *Window) gitWorkbenchChanges(c *ui.Context, footer func()) {
 	b := &g.workbench
 	groups := gitWorkbenchGroups(g.status)
 	var rows []gitWorkbenchRow
+	reveal := -1
 	for _, group := range groups {
 		if len(group.rows) == 0 {
 			continue
 		}
 		rows = append(rows, gitWorkbenchRow{group: group})
-		if !b.tree {
+		if b.revealRow != "" {
 			for _, row := range group.rows {
-				rows = append(rows, gitWorkbenchRow{file: row, group: group})
+				if gitRowKey(row.selection) == b.revealRow {
+					delete(b.collapsed, group.key+"\x00"+row.detail)
+				}
 			}
-			continue
 		}
-		files := slices.Clone(group.rows)
-		slices.SortStableFunc(files, func(a, b gitListRow) int { return strings.Compare(a.detail, b.detail) })
+		files := group.rows
+		if b.tree {
+			files = slices.Clone(files)
+			slices.SortStableFunc(files, func(a, b gitListRow) int { return strings.Compare(a.detail, b.detail) })
+		}
 		previous := ""
 		for _, row := range files {
-			dir := row.detail
+			dir := ""
+			if b.tree {
+				dir = row.detail
+			}
 			if dir != "" && dir != previous {
 				rows = append(rows, gitWorkbenchRow{dir: dir, group: group})
 			}
 			previous = dir
-			if !b.collapsed[group.key+"\x00"+dir] {
+			if !b.tree || !b.collapsed[group.key+"\x00"+dir] {
+				if b.revealRow != "" && gitRowKey(row.selection) == b.revealRow {
+					reveal = len(rows)
+				}
 				rows = append(rows, gitWorkbenchRow{file: row, group: group})
 			}
 		}
@@ -113,6 +124,9 @@ func (w *Window) gitWorkbenchChanges(c *ui.Context, footer func()) {
 			}, layout.Fill(), layout.MinH(0)).A11yLabel(gitText("fileList"))
 			if scrollTo >= 0 {
 				list.ScrollToIndex(scrollTo)
+			} else if reveal >= 0 {
+				list.ScrollIntoView(reveal)
+				b.revealRow = ""
 			}
 		}
 		if footer != nil {

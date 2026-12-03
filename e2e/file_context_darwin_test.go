@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,13 +24,8 @@ func TestE2EFileContextWrites(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(root, "notes"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			var created ipc.Result
-			if err := remote.Call(t.Context(), ipc.Control{Op: "create", Dir: root, Name: "文件操作",
-				Command: model.Command{Kind: model.Shell}}, &created); err != nil {
-				t.Fatal(err)
-			}
-			app := automation.Launch(t, repositoryRoot, "--data-dir", profile, "--appearance", appearance)
-			win := ohttyWindow(app)
+			session, tab := filesWorkbenchTab(t, remote, root, "文件操作")
+			win := launchGitFixtureWindow(t, profile, appearance, session, tab)
 			row := func(name string) *automation.Locator { return win.Find(a11y.RoleTreeItem, name) }
 			menu := func(name string) *automation.Locator { return win.Find(a11y.RoleMenuItem, name) }
 			right := func(name string) {
@@ -42,7 +38,6 @@ func TestE2EFileContextWrites(t *testing.T) {
 					win.SaveScreenshot(filepath.Join(evidence, fmt.Sprintf("%s-%s.png", label, appearance)))
 				}
 			}
-			win.Press("CmdOrCtrl+Shift+E")
 			right("notes")
 			menu("新文件").Wait()
 			snap("folder-menu-write")
@@ -104,11 +99,12 @@ func TestE2EFileContextWrites(t *testing.T) {
 			row("report copy 2.md").Wait()
 			trashName := "ohtty-" + filepath.Base(profile) + ".txt"
 			trashFrom := filepath.Join(root, "notes", trashName)
-			home, err := os.UserHomeDir()
+			account, err := user.Current()
 			if err != nil {
 				t.Fatal(err)
 			}
-			trashDestination := filepath.Join(home, ".Trash", trashName)
+			// NSFileManager trashes against the macOS account, even with a test HOME.
+			trashDestination := filepath.Join(account.HomeDir, ".Trash", trashName)
 			if _, err := os.Stat(trashDestination); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("trash fixture destination was not vacant: %v", err)
 			}
@@ -117,7 +113,9 @@ func TestE2EFileContextWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			win.Find(a11y.RoleButton, "刷新文件").Click()
-			row("notes").Click()
+			if !row("notes").Node().States.Has(a11y.Expanded) {
+				row("notes").Click()
+			}
 			right(trashName)
 			menu("删除").Click()
 			dialog.Wait()
@@ -154,8 +152,12 @@ func TestE2EReadOnlyFileContextMenus(t *testing.T) {
 				Command: model.Command{Kind: model.Shell}}, &created); err != nil {
 				t.Fatal(err)
 			}
-			app := automation.Launch(t, repositoryRoot, "--data-dir", profile, "--appearance", appearance)
-			win := ohttyWindow(app)
+			var files ipc.Result
+			if err := remote.Call(t.Context(), ipc.Control{Op: "openInspectionTab", SessionID: created.SessionID,
+				TabKind: model.FilesTab, Inspect: ipc.InspectionRequest{UseSessionDir: true}}, &files); err != nil {
+				t.Fatal(err)
+			}
+			win := launchGitFixtureWindow(t, profile, appearance, created.SessionID, files.TabID)
 			snap := func(name string) {
 				if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 					win.SaveScreenshot(filepath.Join(evidence, name+"-"+appearance+".png"))
@@ -167,7 +169,6 @@ func TestE2EReadOnlyFileContextMenus(t *testing.T) {
 			}
 			menu := func(name string) *automation.Locator { return win.Find(a11y.RoleMenuItem, name) }
 
-			win.Press("CmdOrCtrl+Shift+E")
 			dirRow := win.Find(a11y.RoleTreeItem, "notes")
 			right(dirRow)
 			menu("在新会话中打开").Wait()
@@ -186,7 +187,7 @@ func TestE2EReadOnlyFileContextMenus(t *testing.T) {
 			menu("用默认应用打开").WaitGone()
 
 			win.Press("CmdOrCtrl+Shift+G")
-			right(win.Find(a11y.RoleButton, "untracked ? notes/draft.txt"))
+			right(win.Find(a11y.RoleButton, "untracked ? draft.txt"))
 			menu("在文件页定位").Wait()
 			snap("git-file-menu")
 			menu("在文件页定位").Click()

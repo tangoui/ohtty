@@ -93,14 +93,16 @@ func (w *Window) fileContextMenu(c *ui.Context, id ui.ID, point geom.Point, path
 	items := fileContextItems(directory, false, remote)
 	if !remote {
 		items = w.fileTreeMenu(path, directory, items)
-		if w.client != nil && w.client.Welcome.Capabilities&ipc.TypedTabsV1 != 0 {
+		f := &w.inspection.files
+		deleted := !directory && f.showingOnlyChanges() && f.git.index.files[path].code == "D"
+		if !deleted && w.client != nil && w.client.Welcome.Capabilities&ipc.TypedTabsV1 != 0 {
 			items = append(items, ui.MenuItem{Key: "terminal-tab", Label: i18n.Text("remote.openTerminalInNewTab"), Icon: lucide.Terminal})
 		}
 	}
 	if w.client == nil || w.client.Welcome.Capabilities&ipc.FileActionsV1 == 0 {
 		for i := range items {
 			switch items[i].Key {
-			case "", "preview", "refresh":
+			case "", "preview", "refresh", "show-in-git":
 			default:
 				items[i].Disabled = true
 			}
@@ -118,6 +120,12 @@ func (w *Window) fileContextMenu(c *ui.Context, id ui.ID, point geom.Point, path
 func (w *Window) fileTreeMenu(key string, directory bool, base []ui.MenuItem) []ui.MenuItem {
 	f := &w.inspection.files
 	var items []ui.MenuItem
+	if !directory && w.canOpenFileGitChange(key) {
+		items = append(items, ui.MenuItem{Key: "show-in-git", Label: i18n.Text("fileWorkspace.showInGit"), Icon: lucide.GitBranch})
+	}
+	if !directory && f.showingOnlyChanges() && f.git.index.files[key].code == "D" {
+		return items
+	}
 	editable := w.writableFileTree()
 	if editable {
 		items = append(items,
@@ -138,7 +146,7 @@ func (w *Window) fileTreeMenu(key string, directory bool, base []ui.MenuItem) []
 		if w.canSearchFiles() {
 			items = append(items, ui.MenuItem{Key: "find", Label: i18n.Text("remote.findInFolder"), Icon: lucide.Search, Shortcut: "⌘⇧F"})
 		}
-		if slices.Contains(f.expanded, key) {
+		if !f.showingOnlyChanges() && slices.Contains(f.expanded, key) {
 			items = append(items, ui.MenuItem{Key: "collapse", Label: i18n.Text("remote.collapseFolder"), Icon: lucide.FolderClosed})
 		}
 	} else {
@@ -180,6 +188,8 @@ func (w *Window) fileTreeMenuAction(action, key string, directory bool) {
 		parent = key
 	}
 	switch action {
+	case "show-in-git":
+		w.openFileGitChange(key)
 	case "new-file":
 		w.beginFileEdit("createFile", parent)
 	case "new-folder":
@@ -243,52 +253,82 @@ func (w *Window) previewFileItem(name string) {
 	w.chooseWorkspaceFile(name, 0)
 }
 
+func (w *Window) openFileTreeItem(key string) {
+	w.openFileTreeItemMode(key, filePreviewTab)
+}
+
+func (w *Window) openFileTreeItemMode(key string, mode fileOpenMode) {
+	f := &w.inspection.files
+	if f.showingOnlyChanges() && f.git.index.files[key].code == "D" {
+		w.openFileGitChange(key)
+		return
+	}
+	w.openWorkspaceFile(key, 0, false, mode)
+}
+
 func (w *Window) chooseWorkspaceFile(name string, line int) {
 	w.chooseWorkspaceFileMode(name, line, false)
 }
 
 func (w *Window) chooseWorkspaceFileMode(name string, line int, markdown bool) {
+	w.openWorkspaceFile(name, line, markdown, filePreviewTab)
+}
+
+func (w *Window) chooseLegacyWorkspaceFile(name string, line int, markdown bool) {
 	f := &w.inspection.files
 	pref := w.inspectionPreference()
-	same := pref.FileRoot == f.root.Path && string(pref.File) == name && f.preview != nil
+	same := pref.FileRoot == f.root.Path && string(pref.File) == name && f.doc().preview != nil
 	if !same && w.confirmWorkspaceLeave(func() { w.chooseWorkspaceFileMode(name, line, markdown) }) {
 		return
 	}
-	f.search = fileSearchView{}
-	f.workspaceSearch.fullOpen = false
-	w.inspection.cancelCalls("files:search")
-	w.inspection.cancelCalls("files:full-search")
-	f.selected = []string{name}
-	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
-		if !slices.Contains(f.expanded, parent) {
-			f.expanded = append(f.expanded, parent)
-			f.fileRows = nil
-		}
-		w.loadDirectory(parent)
-	}
+	w.selectWorkspaceFileInTree(name)
 	if !same {
 		pref.FileRoot, pref.File = f.root.Path, []byte(name)
 		w.saveInspectionPreference(pref)
 		w.loadFile(name)
 	}
-	f.markdown = markdown
+	f.doc().markdown = markdown
 	if line > 0 {
-		f.previewLine = line
+		f.doc().previewLine = line
 	}
 	w.invalidate()
 }
 
+func (w *Window) selectWorkspaceFileInTree(name string) {
+	f := &w.inspection.files
+	f.search = fileSearchView{}
+	f.workspaceSearch.fullOpen = false
+	w.inspection.cancelCalls("files:search")
+	w.inspection.cancelCalls("files:full-search")
+	f.selected = []string{name}
+	f.selectedFolder = ""
+	if !f.showingOnlyChanges() {
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			if !slices.Contains(f.expanded, parent) {
+				f.expanded = append(f.expanded, parent)
+				f.fileRows = nil
+			}
+			w.loadDirectory(parent)
+		}
+	}
+}
+
 func (w *Window) fileContextAction(action, path string, git *gitSelection) {
 	f := &w.inspection.files
+	if action == "pin" && w.activeFileGroup() != nil {
+		w.changeFileRoot(path)
+		return
+	}
+	if action == "pin" && w.confirmWorkspaceLeave(func() { w.fileContextAction(action, path, git) }) {
+		return
+	}
 	switch action {
 	case "preview":
-		w.previewFileItem(path)
+		w.openFileTreeItem(path)
 		return
 	case "refresh":
 		refresh := func() { w.reloadFiles(f.source) }
-		if !w.confirmWorkspaceLeave(refresh) {
-			refresh()
-		}
+		w.confirmFileReload(refresh)
 		return
 	case "diff":
 		if git != nil {

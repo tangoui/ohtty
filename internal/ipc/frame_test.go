@@ -81,6 +81,20 @@ func TestLargeFileSaveFrameRequiresNegotiatedReader(t *testing.T) {
 	}
 }
 
+func TestFilesWorkbenchNegotiation(t *testing.T) {
+	current := LocalHello()
+	old := Hello{Min: 2, Max: 2, Capabilities: GitV1}
+	for _, pair := range []struct {
+		peer Hello
+		want uint64
+	}{{old, GitV1}, {current, GitV1 | FilesWorkbenchV1}} {
+		got, err := Negotiate(current, pair.peer)
+		if err != nil || got.Capabilities&(GitV1|FilesWorkbenchV1) != pair.want || got.Version != 2 {
+			t.Fatalf("negotiated %+v, want mask %#x: %v", got, pair.want, err)
+		}
+	}
+}
+
 func TestFileWorkspaceProtocolAlongsideAIAndGit(t *testing.T) {
 	capabilities := []uint64{GitWriteV1, SSHGitWriteV1, AIControlV1, WorkspaceSearchV1, FileDocumentV1}
 	var expected uint64
@@ -101,6 +115,24 @@ func TestFileWorkspaceProtocolAlongsideAIAndGit(t *testing.T) {
 	} {
 		if want := Kind(18 + offset); frame != want {
 			t.Errorf("frame at offset %d = %d, want %d", offset, frame, want)
+		}
+	}
+}
+
+func TestFilesWorkbenchTabsCapability(t *testing.T) {
+	current := LocalHello()
+	legacy := current
+	legacy.Capabilities &^= FilesWorkbenchTabsV1
+	for _, peer := range []Hello{current, legacy} {
+		welcome, err := Negotiate(peer, current)
+		want := peer.Capabilities & (GitV1 | FileDocumentV1 | FilesWorkbenchTabsV1)
+		if err != nil || welcome.Version != 2 || welcome.Capabilities&(GitV1|FileDocumentV1|FilesWorkbenchTabsV1) != want {
+			t.Fatalf("negotiation: %+v, %v, want %x", welcome, err, want)
+		}
+	}
+	for _, op := range []string{"openDocument", "saveDocument"} {
+		if InspectionCapability(op) != FileDocumentV1 {
+			t.Fatalf("%s lost its original capability", op)
 		}
 	}
 }

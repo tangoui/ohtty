@@ -29,6 +29,7 @@ const (
 )
 
 type gitWorkbenchState struct {
+	revealRow                   string
 	draftKey                    string
 	worktreesOpen               bool
 	findOpen                    bool

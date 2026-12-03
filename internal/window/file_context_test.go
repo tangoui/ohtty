@@ -5,7 +5,39 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/tango/ui"
 )
+
+func TestFileGitContextActions(t *testing.T) {
+	w := Window{client: &client.Client{Welcome: ipc.Welcome{Capabilities: ipc.FilesWorkbenchV1 | ipc.GitV1 | ipc.TypedTabsV1}}}
+	f := &w.inspection.files
+	f.root.Path = t.TempDir()
+	f.changesOnly = true
+	f.git.index = indexFileGitStatus(&ipc.GitStatus{Repository: true, Changes: []ipc.GitChange{
+		{Path: []byte("gone/file.go"), Worktree: "D"},
+	}})
+	var target ipc.Control
+	for _, tt := range []struct {
+		key       string
+		dir, want bool
+	}{{"gone/file.go", false, true}, {"clean.go", false, false}, {"gone", true, false}} {
+		menu := w.fileTreeMenu(tt.key, tt.dir, fileContextItems(tt.dir, false, false))
+		has := slices.ContainsFunc(menu, func(item ui.MenuItem) bool { return item.Key == "show-in-git" && !item.Disabled })
+		if has != tt.want {
+			t.Fatalf("Git action for %q: %v", tt.key, has)
+		}
+		if tt.want {
+			target = fileGitTabRequest(f.root.Path)
+		}
+	}
+	if target.TabKind != model.GitTab || target.Op != "openInspectionTab" || string(target.Inspect.Path) != "." || target.Inspect.Root != f.root.Path {
+		t.Fatalf("deleted file should open Git without resolving its parent: %+v", target)
+	}
+}
 
 func TestFileContextActionsByItemType(t *testing.T) {
 	keys := func(directory, git, remote bool) []string {

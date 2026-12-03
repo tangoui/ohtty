@@ -119,13 +119,13 @@ func (w *Window) sftpPreview(name string) {
 	files.path = name
 	w.requestInspection("sftp:read", ipc.Control{Op: "remoteFileRead", Inspect: ipc.InspectionRequest{Path: []byte(name)}}, func(reply inspectionReply) {
 		if reply.err != nil {
-			files.viewer.error = reply.err.Error()
+			files.viewer.doc().error = reply.err.Error()
 			return
 		}
-		files.viewer.preview, files.viewer.image = reply.data.File, reply.image
+		files.viewer.doc().preview, files.viewer.doc().image = reply.data.File, reply.image
 		switch strings.ToLower(path.Ext(name)) {
 		case ".md", ".markdown":
-			files.viewer.markdown = true
+			files.viewer.doc().markdown = true
 		}
 	})
 }
@@ -351,9 +351,9 @@ func (w *Window) remoteFilesPage(c *ui.Context) {
 	browser := func() {
 		w.inspectionSplit(c, func() { w.sftpTable(c, rows) }, func() {
 			ui.Column(c, func() {
-				if files.viewer.error != "" {
-					inspectionEmpty(c, files.viewer.error)
-				} else if files.viewer.preview != nil {
+				if files.viewer.doc().error != "" {
+					inspectionEmpty(c, files.viewer.doc().error)
+				} else if files.viewer.doc().preview != nil {
 					filePreviewContent(c, &files.viewer, files.path)
 				} else if w.inspection.requests["sftp:read"] != nil {
 					inspectionPlaceholder(c, lucide.LoaderCircle, i18n.Text("remote.readingFile"))

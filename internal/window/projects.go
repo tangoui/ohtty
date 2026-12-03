@@ -119,7 +119,7 @@ func (w *Window) commandPalette(c *ui.Context) {
 				launch := func() {
 					w.launchAgentChoice(scope, model.AgentLaunchChoice{AgentID: agent.ID(id), Surface: "terminal"})
 				}
-				if !w.confirmWorkspaceLeave(launch) {
+				if w.activeFileGroup() != nil || !w.confirmWorkspaceLeave(launch) {
 					launch()
 				}
 			} else if choice, ok := strings.CutPrefix(item.Value, "tab:"); ok {

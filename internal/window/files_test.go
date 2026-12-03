@@ -91,7 +91,7 @@ func TestFileNameDisplayEscapesControlBytesLosslessly(t *testing.T) {
 
 func TestEmptyFilePreviewShowsEmptyState(t *testing.T) {
 	var w Window
-	w.inspection.files.preview = &ipc.FilePreview{MIME: "text/plain"}
+	w.inspection.files.doc().preview = &ipc.FilePreview{MIME: "text/plain"}
 	d := ui.NewDriver(w.filePreview, ui.DriverOptions{Width: 460, Height: 390, Accessibility: true})
 	d.Settle()
 	if _, ok := d.A11yFind(a11y.RoleText, "空文件"); !ok {
@@ -126,12 +126,12 @@ func TestFileNameFilterSitsInHeaderAboveTree(t *testing.T) {
 	if !ok {
 		t.Fatal("missing name filter")
 	}
-	gitignore, ok := d.FindText("遵守 .gitignore")
+	view, ok := d.A11yFind(a11y.RoleButton, "视图")
 	if !ok {
-		t.Fatal("missing header switch")
+		t.Fatal("missing view menu")
 	}
-	if mid, header := filter.Bounds.Y+filter.Bounds.H/2, gitignore.Y+gitignore.H/2; mid-header > 4 || header-mid > 4 {
-		t.Fatalf("filter %+v is not on the header row %+v", filter.Bounds, gitignore)
+	if mid, header := filter.Bounds.Y+filter.Bounds.H/2, view.Bounds.Y+view.Bounds.H/2; mid-header > 4 || header-mid > 4 {
+		t.Fatalf("filter %+v is not on the header row %+v", filter.Bounds, view.Bounds)
 	}
 	tree, ok := d.A11yFind(a11y.RoleTree, "文件树")
 	if !ok || tree.Bounds.Y < filter.Bounds.Y+filter.Bounds.H {

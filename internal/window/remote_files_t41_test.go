@@ -42,7 +42,7 @@ func TestT41RemoteFilesViews(t *testing.T) {
 					{Name: []byte("preview.png"), Size: 2048, Modified: 1762255000, Permissions: 0o644},
 				}},
 				path:   "README.md",
-				viewer: fileInspection{preview: &ipc.FilePreview{Data: []byte("# 项目文件\n\n部署资料和配置示例。\n"), Size: 42}, markdown: true},
+				viewer: fileInspection{document: workspaceDocument{preview: &ipc.FilePreview{Data: []byte("# 项目文件\n\n部署资料和配置示例。\n"), Size: 42}, markdown: true}},
 				status: ipc.SFTPStatus{Ready: true, Polished: true, Permissions: true, LatencyMillis: 18},
 			}
 			for _, host := range []model.SSHHost{sshHost, ftpHost} {

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -256,5 +257,144 @@ func TestWorkspaceSearchHonorsIgnoreOutsideGit(t *testing.T) {
 	}, false, nil)
 	if err != nil || len(result.Matches) != 1 || string(result.Matches[0].Path) != "visible.txt" {
 		t.Fatalf("non-Git folder search = %+v, %v", result, err)
+	}
+}
+
+func TestTrackedWorkspaceDocument(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("file identity unavailable")
+	}
+	dir := t.TempDir()
+	src := putWorkspaceFile(t, dir, "src.go", "package p\n")
+	putWorkspaceFile(t, dir, "same.go", "package p\n")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	req := ipc.InspectionRequest{Path: []byte("src.go"), TrackDocument: true}
+	before, err := openTrackedWorkspaceDocument(t.Context(), root, req)
+	if err != nil || before.DocumentIdentity == "" {
+		t.Fatalf("open: %+v, %v", before, err)
+	}
+	req.DocumentIdentity = before.DocumentIdentity
+	renamed := filepath.Join(dir, "dst.go")
+	if err := os.Rename(src, renamed); err != nil {
+		t.Fatal(err)
+	}
+	got, err := openTrackedWorkspaceDocument(t.Context(), root, req)
+	if err != nil || got.DocumentStatus != "renamed" || got.Path == nil || string(got.Path.Relative) != "dst.go" {
+		t.Fatalf("rename: %+v, %v", got, err)
+	}
+	nested := filepath.Join(dir, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(nested, "dst.go")
+	if err := os.Rename(renamed, moved); err != nil {
+		t.Fatal(err)
+	}
+	req.DocumentCandidate = []byte("nested/dst.go")
+	got, err = openTrackedWorkspaceDocument(t.Context(), root, req)
+	if err != nil || got.DocumentStatus != "renamed" || string(got.Path.Relative) != "nested/dst.go" {
+		t.Fatalf("cross-directory candidate: %+v, %v", got, err)
+	}
+	req.DocumentCandidate = []byte("same.go")
+	got, err = openTrackedWorkspaceDocument(t.Context(), root, req)
+	if err != nil || got.DocumentStatus != "missing" {
+		t.Fatalf("unrelated file: %+v, %v", got, err)
+	}
+	if err := os.Link(moved, renamed); err == nil {
+		if err := os.Link(moved, filepath.Join(dir, "another.go")); err != nil {
+			t.Fatal(err)
+		}
+		got, err = openTrackedWorkspaceDocument(t.Context(), root, req)
+		if err != nil || got.DocumentStatus != "missing" {
+			t.Fatalf("ambiguous paths: %+v, %v", got, err)
+		}
+	}
+	if _, err := readWorkspaceDocument(root, "src.go"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy missing: %v", err)
+	}
+	req.Path = []byte("../invalid.go")
+	if got, err := openTrackedWorkspaceDocument(t.Context(), root, req); err == nil || got.DocumentStatus != "" {
+		t.Fatalf("invalid path: %+v, %v", got, err)
+	}
+}
+
+func TestCreateWorkspaceDocument(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("exclusive rename unavailable")
+	}
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	raw := []byte("notes.txt")
+	data := []byte("first\r\nsecond\r\n")
+	created, err := createWorkspaceDocument(t.Context(), root, raw, data)
+	if err != nil || created.Revision == "" || string(created.Data) != string(data) {
+		t.Fatalf("create: %+v, %v", created, err)
+	}
+	if _, err := createWorkspaceDocument(t.Context(), root, raw, []byte("overwrite")); err == nil {
+		t.Fatal("overwrote existing file")
+	}
+	if got, err := root.ReadFile(string(raw)); err != nil || string(got) != string(data) {
+		t.Fatalf("disk: %q, %v", got, err)
+	}
+	for _, name := range []string{"../escape", ".git/config", filepath.Join(dir, "absolute")} {
+		if _, err := createWorkspaceDocument(t.Context(), root, []byte(name), data); err == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+	for _, invalid := range [][]byte{{0xff}, make([]byte, ipc.FileDocumentMax+1)} {
+		if _, err := createWorkspaceDocument(t.Context(), root, []byte("invalid.txt"), invalid); err == nil {
+			t.Fatal("accepted invalid document")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := createWorkspaceDocument(ctx, root, []byte("canceled.txt"), data); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel: %v", err)
+	}
+}
+
+func TestTrackedWorkspaceDocumentSameRevisionReplacement(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("file identity unavailable")
+	}
+	dir := t.TempDir()
+	name := putWorkspaceFile(t, dir, "draft.txt", "same bytes")
+	stamp := time.Unix(123456, 0)
+	if err := os.Chtimes(name, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	req := ipc.InspectionRequest{TrackDocument: true, Path: []byte("draft.txt")}
+	before, err := openTrackedWorkspaceDocument(t.Context(), root, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(name, filepath.Join(dir, "retired.txt")); err != nil {
+		t.Fatal(err)
+	}
+	putWorkspaceFile(t, dir, "draft.txt", "same bytes")
+	if err := os.Chtimes(name, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	req.DocumentIdentity = before.DocumentIdentity
+	req.DocumentRevision = before.File.Revision
+	if _, _, err := saveWorkspaceDocumentIdentity(t.Context(), root, "draft.txt", req.DocumentRevision, []byte("draft"), req.DocumentIdentity, nil); !errors.Is(err, errWorkspaceDocumentReplaced) {
+		t.Fatalf("saving across same-revision replacement: %v", err)
+	}
+	got, err := openTrackedWorkspaceDocument(t.Context(), root, req)
+	if err != nil || got.DocumentStatus != "renamed" || got.Path == nil || string(got.Path.Relative) != "retired.txt" {
+		t.Fatalf("replacement with identical revision: %+v, %v", got, err)
 	}
 }

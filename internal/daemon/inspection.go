@@ -192,17 +192,43 @@ func (d *Daemon) inspectWithProgress(ctx context.Context, req ipc.Control, progr
 		if err != nil {
 			return fail(err)
 		}
+		if req.Op == "openDocument" && req.Inspect.TrackDocument {
+			tracked, err := openTrackedWorkspaceDocument(ctx, root, req.Inspect)
+			if err != nil {
+				return fail(err)
+			}
+			tracked.Root = info
+			return ipc.Result{Inspect: &tracked}
+		}
 		var file ipc.FilePreview
+		var identity *string
+		if req.Inspect.TrackDocument {
+			identity = &result.DocumentIdentity
+		}
 		if req.Op == "openDocument" {
 			file, err = readWorkspaceDocument(root, path)
 		} else {
 			d.fileSaveMu.Lock()
-			file, result.FileConflict, err = saveWorkspaceDocument(ctx, root, path, req.Inspect.DocumentRevision, req.Inspect.DocumentData)
+			if req.Inspect.DocumentCreate && req.Inspect.DocumentRevision == "" {
+				file, err = createWorkspaceDocumentIdentity(ctx, root, req.Inspect.Path, req.Inspect.DocumentData, &result.DocumentIdentity)
+			} else {
+				file, result.FileConflict, err = saveWorkspaceDocumentIdentity(ctx, root, path, req.Inspect.DocumentRevision, req.Inspect.DocumentData, req.Inspect.DocumentIdentity, identity)
+			}
 			d.fileSaveMu.Unlock()
 			if err == nil && !result.FileConflict {
 				d.mu.Lock()
 				d.gitChangedLocked(req.SessionID)
 				d.mu.Unlock()
+			}
+			if errors.Is(err, errWorkspaceDocumentReplaced) {
+				result.DocumentStatus = "missing"
+				return ipc.Result{Inspect: result}
+			}
+			if identity != nil && !req.Inspect.DocumentCreate && errors.Is(err, os.ErrNotExist) {
+				if _, checkErr := root.Lstat(path); errors.Is(checkErr, os.ErrNotExist) {
+					result.DocumentStatus = "missing"
+					return ipc.Result{Inspect: result}
+				}
 			}
 		}
 		if err != nil {

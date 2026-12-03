@@ -95,15 +95,13 @@ func (w *Window) workspaceNameInput(c *ui.Context, key, label string, state *wor
 	if len(opts) == 0 {
 		opts = []layout.Option{layout.Self(layout.AlignStretch), layout.Shrink(0), layout.MinW(0)}
 	}
-	field := ui.Input(c, &state.query).Prefix(lucide.Search).Size(ui.Small).Placeholder(label).
-		A11yLabel(label).Layout(opts...)
+	field := workspaceNameField(c, label, state, opts...)
 	if focus {
 		field.Focus()
 	}
 	if field.Changed() {
 		w.inspection.cancelCalls(key)
-		state.matches, state.problem, state.limited, state.loading = nil, "", false, false
-		state.submit = false
+		state.resetMatches()
 		state.due = c.Now().Add(120 * time.Millisecond)
 	}
 	if !state.due.IsZero() && f.root.Path != "" {
@@ -116,6 +114,15 @@ func (w *Window) workspaceNameInput(c *ui.Context, key, label string, state *wor
 		}
 	}
 	return field
+}
+
+func workspaceNameField(c *ui.Context, label string, state *workspaceSearchQuery, opts ...layout.Option) *ui.InputW {
+	return ui.Input(c, &state.query).Prefix(lucide.Search).Size(ui.Small).Placeholder(label).
+		A11yLabel(label).Layout(opts...)
+}
+
+func (s *workspaceSearchQuery) resetMatches() {
+	s.matches, s.problem, s.limited, s.loading, s.submit, s.due = nil, "", false, false, false, time.Time{}
 }
 
 func (s *workspaceSearchQuery) submittedMatch(submitted bool) (ipc.FileMatch, bool) {
@@ -132,12 +139,25 @@ func (s *workspaceSearchQuery) submittedMatch(submitted bool) (ipc.FileMatch, bo
 
 // workspaceFileFilterInput renders the name filter in the files header.
 func (w *Window) workspaceFileFilterInput(c *ui.Context) {
-	if !w.hasWorkspaceSearch() {
+	f := &w.inspection.files
+	if !w.hasWorkspaceSearch() && !f.showingOnlyChanges() {
 		return
 	}
-	state := &w.inspection.files.workspaceSearch.filter
-	field := w.workspaceNameInput(c, "files:name-filter", i18n.Text("fileWorkspace.filter"), state, false,
-		layout.W(220), layout.Shrink(1), layout.MinW(120))
+	state := &f.workspaceSearch.filter
+	label := i18n.Text("fileWorkspace.filter")
+	opts := []layout.Option{layout.W(220), layout.Shrink(1), layout.MinW(120)}
+	if f.showingOnlyChanges() {
+		if workspaceNameField(c, label, state, opts...).Submitted() {
+			for _, row := range f.changedFileRows(state.query) {
+				if row.node.IsLeaf {
+					w.openFileTreeItem(row.node.Key)
+					break
+				}
+			}
+		}
+		return
+	}
+	field := w.workspaceNameInput(c, "files:name-filter", label, state, false, opts...)
 	if match, ok := state.submittedMatch(field.Submitted()); ok {
 		w.openWorkspaceSearchMatch(match)
 	}

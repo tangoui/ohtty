@@ -29,6 +29,7 @@ func (w *Window) page(c *ui.Context) {
 	defer w.renderAttentionToast(c)
 	defer w.aiApprovalCard(c)
 	w.pollAIWorkspace()
+	defer w.workspaceSaveAsDialog(c)
 	defer w.workspaceLeaveDialog(c)
 	w.syncTerminalPalettes(c.Theme.Dark)
 	if w.settingsOpen {

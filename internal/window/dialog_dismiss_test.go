@@ -69,27 +69,19 @@ func TestHostForwardDraftDismiss(t *testing.T) {
 func TestPreviewAndRemoteFormDismiss(t *testing.T) {
 	p := geom.Pt(20, 35)
 	w := &Window{manager: &Manager{profile: ipc.Profile{Scope: "fixture"}}}
-	w.hookPreview, w.hookDiff = true, "fixture diff"
+	w.hookPreview = true
 	w.hookChanges = []hookconfig.Change{{}}
 	d := overlayTestDriver(w.hookPreviewDialog)
 	d.Settle()
 	d.Click(p)
-	if !w.hookPreview || !w.hookPreviewDismiss.confirm {
-		t.Fatal("dismissing the hook preview discarded the staged change")
-	}
-	d.Click(p)
-	if !w.hookPreview || w.hookPreviewDismiss.confirm {
-		t.Fatal("dismissing the discard prompt did not return to the hook preview")
-	}
-	d.Key(input.KeyEscape, 0)
-	if !w.hookPreviewDismiss.confirm {
-		t.Fatal("Escape did not offer to discard the staged hook change")
-	}
-	if err := d.ClickLabel("放弃"); err != nil {
-		t.Fatal(err)
-	}
 	if w.hookPreview {
-		t.Fatal("discarding did not close the hook preview")
+		t.Fatal("clicking outside did not close the hook preview")
+	}
+	w.hookPreview = true
+	d.Settle()
+	d.Key(input.KeyEscape, 0)
+	if w.hookPreview {
+		t.Fatal("Escape did not close the hook preview")
 	}
 
 	w.agentTools.confirm = true

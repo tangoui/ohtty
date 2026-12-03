@@ -21,21 +21,21 @@ type workspaceFind struct {
 
 func (w *Window) showWorkspaceFind(replace bool) {
 	f := &w.inspection.files
-	if f.text == nil || f.document.name == "" || f.document.diffOpen || f.workspaceSearch.fullOpen || f.workspaceSearch.quickOpen {
+	if f.doc().text == nil || f.doc().name == "" || f.doc().diffOpen || f.workspaceSearch.fullOpen || f.workspaceSearch.quickOpen {
 		return
 	}
 	if replace && !f.documentWritable() {
 		return
 	}
-	f.markdown = false
-	find := &f.document.find
+	f.doc().markdown = false
+	find := &f.doc().find
 	find.open, find.replace, find.focus, find.changed = true, replace, true, true
 	w.invalidate()
 }
 
 func (w *Window) workspaceFindWidget(c *ui.Context, view *editor.ViewW) {
 	f := &w.inspection.files
-	find := &f.document.find
+	find := &f.doc().find
 	if !find.open {
 		return
 	}
@@ -52,19 +52,19 @@ func (w *Window) workspaceFindWidget(c *ui.Context, view *editor.ViewW) {
 				if input.Changed() {
 					find.changed = true
 				}
-				find.refresh(f.text)
+				find.refresh(f.doc().text)
 				if input.Submitted() {
-					find.selectMatch(f.text, 1)
+					find.selectMatch(f.doc().text, 1)
 				}
 				if ui.IconButton(c, lucide.ChevronUp, i18n.Text("fileWorkspace.previousMatch")).Size(24, 14).Clicked() {
-					find.selectMatch(f.text, -1)
+					find.selectMatch(f.doc().text, -1)
 				}
 				if ui.IconButton(c, lucide.ChevronDown, i18n.Text("fileWorkspace.nextMatch")).Size(24, 14).Clicked() {
-					find.selectMatch(f.text, 1)
+					find.selectMatch(f.doc().text, 1)
 				}
 				if ui.IconButton(c, lucide.X, i18n.Text("fileWorkspace.closeFind")).Size(24, 14).Clicked() || input.Focused() && c.Escape() {
 					find.open = false
-					f.text.SetDecorations("workspace-find", nil)
+					f.doc().text.SetDecorations("workspace-find", nil)
 					c.SetFocus(view.Box().ID())
 				}
 			}, layout.Middle(), layout.Gap(4))
@@ -75,11 +75,11 @@ func (w *Window) workspaceFindWidget(c *ui.Context, view *editor.ViewW) {
 						Layout(layout.Fill(), layout.MinW(0))
 					replaceOne := ui.Button(c, i18n.Text("fileWorkspace.replace")).Small().Disabled(len(find.matches) == 0).Clicked()
 					if replaceOne || input.Submitted() {
-						find.replaceMatches(f.text, false)
+						find.replaceMatches(f.doc().text, false)
 						c.Invalidate()
 					}
 					if ui.Button(c, i18n.Text("fileWorkspace.replaceAll")).Small().Disabled(len(find.matches) == 0).Clicked() {
-						find.replaceMatches(f.text, true)
+						find.replaceMatches(f.doc().text, true)
 						c.Invalidate()
 					}
 				}, layout.Middle(), layout.Gap(4))

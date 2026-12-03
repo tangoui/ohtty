@@ -104,10 +104,15 @@ func TestTitleRowsOfFramelessWindow(t *testing.T) {
 			f := &framedWindow{w: tc.w, h: 300}
 			r := runFramed(t, f, tc.page(w))
 			closeButton, ok := f.button(closeNames...)
-			if !ok || closeButton.X+closeButton.W != tc.w || closeButton.Y != 0 {
+			// On macOS Tango draws traffic lights inset from the corner;
+			// elsewhere the buttons fill the window's top right corner.
+			if !ok || !systemTrafficLights() && (closeButton.X+closeButton.W != tc.w || closeButton.Y != 0) {
 				t.Fatalf("close button %+v, %v", closeButton, ok)
 			}
 			for _, names := range [][]string{{ui.ZhCN.TitleBar.Minimize, ui.EnUS.TitleBar.Minimize}, {ui.ZhCN.TitleBar.Maximize, ui.EnUS.TitleBar.Maximize}} {
+				if systemTrafficLights() {
+					break
+				}
 				if b, ok := f.button(names...); !ok || b.X >= closeButton.X {
 					t.Fatalf("%v: %+v, %v", names, b, ok)
 				}

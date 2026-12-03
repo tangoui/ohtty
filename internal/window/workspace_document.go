@@ -10,26 +10,36 @@ import (
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/editor"
 	"github.com/tangoui/tango/ui/editor/diffview"
-	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
 )
 
 const workspaceWatchInterval = 1200 * time.Millisecond
 
 type workspaceDocument struct {
-	name         string
-	savedVersion uint64
-	disk         *ipc.FilePreview
-	diskImage    image.Image
-	diff         *diffview.State
-	diffOpen     bool
-	saving       bool
-	nextCheck    time.Time
-	problem      string
-	watchError   string
-	leaveOpen    bool
-	leave        func()
-	find         workspaceFind
+	deleted       bool
+	preview       *ipc.FilePreview
+	text          *editor.State
+	image         image.Image
+	imageScale    float32
+	imageFitScale float32
+	error         string
+	markdown      bool
+	previewLine   int
+	loading       bool
+	identity      string
+	name          string
+	savedVersion  uint64
+	disk          *ipc.FilePreview
+	diskImage     image.Image
+	diff          *diffview.State
+	diffOpen      bool
+	saving        bool
+	nextCheck     time.Time
+	problem       string
+	watchError    string
+	leaveOpen     bool
+	leave         func()
+	find          workspaceFind
 }
 
 func (d *workspaceDocument) closeDiff() {
@@ -40,13 +50,24 @@ func (d *workspaceDocument) closeDiff() {
 	d.diffOpen = false
 }
 
-func (f *fileInspection) editorDirty() bool {
-	return f.document.name != "" && f.text != nil && f.text.Model.Buffer().AltVersion() != f.document.savedVersion
+func (d *workspaceDocument) close() {
+	d.closeDiff()
+	if d.text != nil {
+		d.text.Close()
+	}
+	*d = workspaceDocument{}
 }
 
-func (f *fileInspection) documentWritable() bool {
-	return f.preview != nil && f.document.name != "" && f.preview.ReadOnly == "" && !f.preview.Binary && f.preview.Special == ""
+func (d *workspaceDocument) dirty() bool {
+	return d.name != "" && d.text != nil && d.text.Model.Buffer().AltVersion() != d.savedVersion
 }
+
+func (d *workspaceDocument) writable() bool {
+	return !d.deleted && d.preview != nil && d.name != "" && d.preview.ReadOnly == "" && !d.preview.Binary && d.preview.Special == ""
+}
+
+func (f *fileInspection) editorDirty() bool      { return f.doc().dirty() }
+func (f *fileInspection) documentWritable() bool { return f.doc().writable() }
 
 func (w *Window) workspaceDocumentRequest(op, name string) ipc.Control {
 	f := &w.inspection.files
@@ -56,23 +77,26 @@ func (w *Window) workspaceDocumentRequest(op, name string) ipc.Control {
 }
 
 func (f *fileInspection) applyWorkspaceDocument(file *ipc.FilePreview, previewImage image.Image) {
-	if f.text != nil {
-		f.previewLine = f.text.Snapshot().LineOf(f.text.Primary().Head) + 1
-		f.text.Close()
-		f.text = nil
+	f.doc().apply(file, previewImage)
+}
+
+func (d *workspaceDocument) apply(file *ipc.FilePreview, previewImage image.Image) {
+	if d.text != nil {
+		d.previewLine = d.text.Snapshot().LineOf(d.text.Primary().Head) + 1
+		d.text.Close()
+		d.text = nil
 	}
-	d := &f.document
 	d.closeDiff()
 	d.disk, d.diskImage = nil, nil
 	d.savedVersion, d.problem, d.watchError = 0, "", ""
 	d.find.changed = true
-	f.preview, f.image = file, previewImage
+	d.preview, d.image = file, previewImage
 }
 
 func (w *Window) workspaceWatch(c *ui.Context) {
 	f := &w.inspection.files
-	d := &f.document
-	if d.name == "" || d.saving || f.preview == nil || f.preview.Revision == "" {
+	d := f.doc()
+	if d.name == "" || d.saving || f.doc().preview == nil || f.doc().preview.Revision == "" {
 		return
 	}
 	now := c.Now()
@@ -97,40 +121,106 @@ func (w *Window) workspaceWatch(c *ui.Context) {
 }
 
 func (w *Window) workspaceDiskChanged(disk *ipc.FilePreview, previewImage image.Image) {
-	f := &w.inspection.files
-	d := &f.document
-	if disk == nil {
+	w.applyWorkspaceDisk(w.inspection.files.doc(), disk, previewImage)
+}
+
+func (w *Window) applyWorkspaceDisk(d *workspaceDocument, disk *ipc.FilePreview, previewImage image.Image) {
+	if disk == nil || d.preview == nil {
 		return
 	}
-	if disk.Revision == f.preview.Revision {
+	if disk.Revision == d.preview.Revision {
 		d.disk, d.diskImage = nil, nil
+		d.closeDiff()
 		return
 	}
-	if !f.editorDirty() && !d.diffOpen {
-		f.applyWorkspaceDocument(disk, previewImage)
+	if d.disk == nil || d.disk.Revision != disk.Revision {
+		w.queueFileGitRefresh()
+	}
+	if !d.dirty() && !d.diffOpen {
+		d.apply(disk, previewImage)
 	} else if d.disk == nil || disk.Revision != d.disk.Revision {
 		d.disk, d.diskImage = disk, previewImage
 		d.closeDiff()
 	}
 }
 
+func (w *Window) saveWorkspaceTab(group *fileTabGroup, tab *fileTab, done func()) bool {
+	d := &tab.document
+	if d.deleted && d.dirty() && !d.saving {
+		return w.openWorkspaceSaveAs(group, tab, done)
+	}
+	if !d.dirty() || !d.writable() || d.saving || d.disk != nil {
+		return false
+	}
+	request := workspaceTabRequest(group, tab, "saveDocument")
+	request.Inspect.DocumentData = []byte(d.text.Snapshot().TextWithEOL())
+	if len(request.Inspect.DocumentData) > ipc.FileDocumentMax {
+		d.problem = i18n.Text("fileWorkspace.saveTooLarge")
+		w.invalidate()
+		return false
+	}
+	d.problem = ""
+	request.Inspect.DocumentRevision = d.preview.Revision
+	request.Inspect.DocumentIdentity = d.identity
+	version := d.text.Model.Buffer().AltVersion()
+	if w.activeFileGroup() == group && group.active == tab {
+		w.inspection.stopActiveDocumentRead()
+	}
+	d.saving = w.requestFileDocument(group, tab, "save", request, func(reply inspectionReply) {
+		if reply.err == nil && reply.data != nil && reply.data.DocumentStatus == "missing" {
+			d.saving = false
+			w.markWorkspaceFileMissing(group, tab)
+		} else {
+			w.applyWorkspaceSave(d, version, reply)
+		}
+		if done != nil {
+			done()
+		}
+	})
+	w.invalidate()
+	return d.saving
+}
+
+func (w *Window) applyWorkspaceSave(d *workspaceDocument, version uint64, reply inspectionReply) {
+	d.saving = false
+	switch {
+	case reply.err != nil:
+		d.problem = i18n.Text("fileWorkspace.saveFailed", "error", reply.err)
+	case reply.data == nil || reply.data.File == nil:
+		d.problem = i18n.Text("fileWorkspace.saveFailed", "error", ipc.ErrProtocol)
+	case reply.data.FileConflict:
+		w.applyWorkspaceDisk(d, reply.data.File, reply.image)
+	default:
+		d.preview, d.savedVersion = reply.data.File, version
+		d.identity = reply.data.DocumentIdentity
+		w.queueFileGitRefresh()
+	}
+}
+
 func (w *Window) saveWorkspaceEdit() {
+	if group := w.activeFileGroup(); group != nil && group.active != nil {
+		tab := group.active
+		if !group.changingRoot {
+			w.saveWorkspaceTab(group, tab, nil)
+		}
+		return
+	}
 	f := &w.inspection.files
-	d := &f.document
+	d := f.doc()
 	if w.client == nil || !f.editorDirty() || d.saving || d.disk != nil || !f.documentWritable() {
 		return
 	}
 	d.problem = ""
 	request := w.workspaceDocumentRequest("saveDocument", d.name)
-	request.Inspect.DocumentData = []byte(f.text.Snapshot().TextWithEOL())
+	request.Inspect.DocumentData = []byte(f.doc().text.Snapshot().TextWithEOL())
 	if len(request.Inspect.DocumentData) > ipc.FileDocumentMax {
 		d.problem = i18n.Text("fileWorkspace.saveTooLarge")
 		w.invalidate()
 		return
 	}
 	d.saving = true
-	request.Inspect.DocumentRevision = f.preview.Revision
-	savedVersion := f.text.Model.Buffer().AltVersion()
+	request.Inspect.DocumentRevision = f.doc().preview.Revision
+	savedVersion := f.doc().text.Model.Buffer().AltVersion()
 	w.inspection.cancelCalls("files:watch")
 	w.requestInspection("files:save", request, func(reply inspectionReply) {
 		d.saving = false
@@ -142,8 +232,9 @@ func (w *Window) saveWorkspaceEdit() {
 			w.workspaceDiskChanged(reply.data.File, reply.image)
 			return
 		}
-		f.preview = reply.data.File
+		f.doc().preview = reply.data.File
 		d.savedVersion = savedVersion
+		w.queueFileGitRefresh()
 		if !f.editorDirty() {
 			w.finishWorkspaceLeave()
 		}
@@ -153,7 +244,7 @@ func (w *Window) saveWorkspaceEdit() {
 
 func (w *Window) confirmWorkspaceLeave(next func()) bool {
 	f := &w.inspection.files
-	d := &f.document
+	d := f.doc()
 	if !f.editorDirty() && !d.saving {
 		return false
 	}
@@ -165,7 +256,7 @@ func (w *Window) confirmWorkspaceLeave(next func()) bool {
 }
 
 func (w *Window) finishWorkspaceLeave() {
-	d := &w.inspection.files.document
+	d := w.inspection.files.doc()
 	next := d.leave
 	d.leaveOpen, d.leave = false, nil
 	if next != nil {
@@ -173,9 +264,9 @@ func (w *Window) finishWorkspaceLeave() {
 	}
 }
 
-func (w *Window) workspaceLeaveDialog(c *ui.Context) {
+func (w *Window) legacyWorkspaceLeaveDialog(c *ui.Context) {
 	f := &w.inspection.files
-	d := &f.document
+	d := f.doc()
 	if !d.leaveOpen {
 		d.leave = nil
 		return
@@ -186,7 +277,7 @@ func (w *Window) workspaceLeaveDialog(c *ui.Context) {
 			d.leaveOpen, d.leave = false, nil
 		}
 		if ui.Button(c, i18n.Text("fileWorkspace.discard")).Disabled(d.saving).Clicked() {
-			f.applyWorkspaceDocument(f.preview, f.image)
+			f.applyWorkspaceDocument(f.doc().preview, f.doc().image)
 			w.finishWorkspaceLeave()
 		}
 		if ui.Button(c, i18n.Text("fileWorkspace.save")).Primary().Disabled(d.saving || d.disk != nil).Clicked() {
@@ -202,27 +293,23 @@ func (w *Window) workspaceLeaveDialog(c *ui.Context) {
 
 func (w *Window) workspaceDocumentView(c *ui.Context) {
 	f := &w.inspection.files
-	d := &f.document
-	file := f.preview
+	d := f.doc()
+	file := f.doc().preview
 	// The editor is retained while viewing Markdown or a conflict.
-	if !file.Binary && file.Special == "" && f.text == nil {
-		f.text = editor.NewState(string(file.Data), d.name, inspectionEditorTheme(c))
-		f.text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
-		d.savedVersion = f.text.Model.Buffer().AltVersion()
+	if !file.Binary && file.Special == "" && f.doc().text == nil {
+		f.doc().text = editor.NewState(string(file.Data), d.name, inspectionEditorTheme(c))
+		applyFileWordWrap(f.doc().text, !w.inspectionPreference().NoFileWrap)
+		f.doc().text.Options.RenderLineHighlight = editor.RenderLineHighlightNone
+		d.savedVersion = f.doc().text.Model.Buffer().AltVersion()
 	}
-	ui.Row(c, func() {
-		ui.Text(c, inspectLabel(d.name)).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-		if f.editorDirty() {
-			ui.Row(c, func() { ui.Text(c, "●").Color(c.Theme.Primary.Base) }).
-				Semantics(a11y.RoleText, i18n.Text("fileWorkspace.unsaved"))
-		}
-		if d.saving {
-			ui.Text(c, i18n.Text("fileWorkspace.saving")).Secondary().NoWrap()
-		}
-		if f.documentWritable() {
-			toolButton(c, lucide.Save, i18n.Text("fileWorkspace.save"), !f.editorDirty() || d.saving || d.disk != nil, w.saveWorkspaceEdit)
-		}
-	}, layout.Middle(), layout.Gap(6))
+	if d.deleted {
+		ui.Row(c, func() {
+			ui.Text(c, i18n.Text("fileWorkspace.deleted"))
+			if ui.Button(c, i18n.Text("fileWorkspace.saveAs")).Small().Disabled(d.saving).Clicked() {
+				w.saveWorkspaceEdit()
+			}
+		}, layout.Gap(6), layout.Middle())
+	}
 	if file.ReadOnly != "" {
 		showWorkspaceReadOnly(c, file.ReadOnly)
 	}
@@ -234,7 +321,7 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 	}
 	if d.disk != nil {
 		w.workspaceConflict(c)
-		if f.preview != file {
+		if f.doc().preview != file {
 			c.Invalidate()
 			return
 		}
@@ -247,17 +334,25 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 			Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
 	case file.Special != "", file.Binary:
 		fileWorkspaceNonText(c, f)
-	case f.markdown:
-		ui.Markdown(c, f.text.Snapshot().TextWithEOL(), layout.Fill(), layout.MinH(0)).Virtual()
+	case f.doc().markdown:
+		ui.Markdown(c, f.doc().text.Snapshot().TextWithEOL(), layout.Fill(), layout.MinH(0)).Virtual()
 	default:
-		f.text.Theme = inspectionEditorTheme(c)
-		if f.previewLine > 0 {
-			jumpWorkspaceLine(f.text, f.previewLine)
-			f.previewLine = 0
+		f.doc().text.Theme = inspectionEditorTheme(c)
+		if f.doc().previewLine > 0 {
+			jumpWorkspaceLine(f.doc().text, f.doc().previewLine)
+			f.doc().previewLine = 0
 		}
-		view := editor.View(c, f.text).ReadOnly(!f.documentWritable()).Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
+		group := w.activeFileGroup()
+		view := editor.View(c, f.doc().text).ReadOnly(!d.deleted && !f.documentWritable() || group != nil && group.changingRoot).Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
 		view.Box().Semantics(a11y.RoleTextbox, i18n.Text("remote.filePreview"))
 		w.workspaceFindWidget(c, view)
+		if group := w.activeFileGroup(); group != nil && group.active != nil {
+			wasFixed := group.active.fixed
+			group.pinEdited(group.active)
+			if !wasFixed && group.active.fixed {
+				w.persistFileTabs(group)
+			}
+		}
 		if view.Changed() {
 			c.Invalidate()
 		}
@@ -266,12 +361,12 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 
 func fileWorkspaceNonText(c *ui.Context, f *fileInspection) {
 	switch {
-	case f.preview.Special != "":
-		inspectionEmpty(c, specialFileLabel(f.preview.Special))
-	case f.image != nil:
-		fileImagePreview(c, f, inspectLabel(f.document.name))
+	case f.doc().preview.Special != "":
+		inspectionEmpty(c, specialFileLabel(f.doc().preview.Special))
+	case f.doc().image != nil:
+		fileImagePreview(c, f, inspectLabel(f.doc().name))
 	default:
-		inspectionEmpty(c, i18n.Text("fileWorkspace.binarySize", "mime", f.preview.MIME, "size", f.preview.Size))
+		inspectionEmpty(c, i18n.Text("fileWorkspace.binarySize", "mime", f.doc().preview.MIME, "size", f.doc().preview.Size))
 	}
 }
 
@@ -284,7 +379,7 @@ func showWorkspaceReadOnly(c *ui.Context, reason string) {
 
 func (w *Window) workspaceConflict(c *ui.Context) {
 	f := &w.inspection.files
-	d := &f.document
+	d := f.doc()
 	ui.Column(c, func() {
 		ui.Text(c, i18n.Text("fileWorkspace.externalChange")).NoWrap().Ellipsis()
 		ui.Row(c, func() {
@@ -292,7 +387,7 @@ func (w *Window) workspaceConflict(c *ui.Context) {
 				f.applyWorkspaceDocument(d.disk, d.diskImage)
 			}
 			if ui.Button(c, i18n.Text("fileWorkspace.keepMine")).Small().Disabled(d.disk == nil || d.disk.ReadOnly != "").Clicked() {
-				f.preview = d.disk
+				f.doc().preview = d.disk
 				d.disk, d.diskImage = nil, nil
 				d.closeDiff()
 			}
@@ -302,7 +397,7 @@ func (w *Window) workspaceConflict(c *ui.Context) {
 					d.closeDiff()
 					return
 				}
-				data := f.text.Snapshot().TextWithEOL()
+				data := f.doc().text.Snapshot().TextWithEOL()
 				d.diff = diffview.New(editor.NewModel(d.name, string(d.disk.Data), nil),
 					editor.NewModel(d.name, data, nil), inspectionEditorTheme(c))
 				d.diff.Modified.Options.ReadOnly = true

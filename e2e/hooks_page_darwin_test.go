@@ -99,6 +99,69 @@ func TestE2EHooksPage(t *testing.T) {
 				win.Find(a11y.RoleTextbox, label("settings.hooks.approvalPatternsLabel")).Wait()
 				button(label("hooks.advanced")).Click()
 
+				preview := win.Find(a11y.RoleDialog, label("hooks.preview"))
+				savePreview := func(name string) {
+					if dir := os.Getenv("OHTTY_T73_EVIDENCE"); dir != "" {
+						win.Move(18, 48)
+						time.Sleep(450 * time.Millisecond)
+						win.Move(20, 48)
+						win.SaveScreenshot(filepath.Join(dir, name+"-"+string(language)+"-"+appearance+".png"))
+					}
+				}
+				kimi := filepath.Join(root, "hook-home", ".kimi", "config.toml")
+				if err := os.MkdirAll(filepath.Dir(kimi), 0700); err != nil {
+					t.Fatal(err)
+				}
+				const originalKimi = "# Keep this setting\n"
+				if err := os.WriteFile(kimi, []byte(originalKimi), 0600); err != nil {
+					t.Fatal(err)
+				}
+				menu("Kimi", "settings.hooks.previewInstall")
+				preview.Wait()
+				win.Find(a11y.RoleText, label("hooks.previewKimiInstall", "path", "~/.kimi/config.toml")).Wait()
+				savePreview("install")
+				win.Press("Escape")
+				preview.WaitGone()
+				if data, err := os.ReadFile(kimi); err != nil || string(data) != originalKimi {
+					t.Fatalf("dismissed Kimi preview changed the config: %q, %v", data, err)
+				}
+				menu("Kimi", "settings.hooks.previewInstall")
+				preview.Wait()
+				button(label("hooks.apply")).Click()
+				preview.WaitGone()
+				win.Find(a11y.RoleText, label("hooks.updated")).Wait()
+				win.Find(a11y.RoleText, label("hooks.status.installed")).Wait()
+				backups, err := filepath.Glob(filepath.Join(root, "hook-backups", "*", "config.toml"))
+				if err != nil || len(backups) != 1 {
+					t.Fatalf("Kimi backups = %v, %v", backups, err)
+				}
+				if data, err := os.ReadFile(backups[0]); err != nil || string(data) != originalKimi {
+					t.Fatalf("Kimi backup = %q, %v", data, err)
+				}
+				menu("Kimi", "settings.hooks.previewRemove")
+				preview.Wait()
+				win.Find(a11y.RoleText, label("hooks.previewKimiRemove", "path", "~/.kimi/config.toml")).Wait()
+				savePreview("remove")
+				button(label("hooks.remove")).Click()
+				preview.WaitGone()
+				win.Find(a11y.RoleText, label("hooks.status.installed")).WaitGone()
+				if data, err := os.ReadFile(kimi); err != nil || string(data) != originalKimi {
+					t.Fatalf("removed Kimi hook left config = %q, %v", data, err)
+				}
+				menu("Goose", "settings.hooks.previewInstall")
+				preview.Wait()
+				win.Find(a11y.RoleText, label("hooks.previewCreatesFile")).Wait()
+				manifest := button(label("hooks.previewCollapseFile", "file", "plugin.json"))
+				manifest.Wait()
+				savePreview("multi-file")
+				manifest.Click()
+				button(label("hooks.previewExpandFile", "file", "plugin.json")).Wait()
+				win.Click(20, 55)
+				preview.WaitGone()
+				if _, err := os.Stat(filepath.Join(root, "hook-home", ".agents", "plugins", "ohtty-attention")); !os.IsNotExist(err) {
+					t.Fatalf("dismissed multi-file preview wrote the plugin: %v", err)
+				}
+
 				target := filepath.Join(root, "hook-home", ".qwen", "settings.json")
 				menu("Qwen Code", "settings.hooks.previewInstall")
 				win.Find(a11y.RoleDialog, label("hooks.preview")).Wait()
@@ -106,6 +169,7 @@ func TestE2EHooksPage(t *testing.T) {
 					t.Fatalf("preview wrote the config: %v", err)
 				}
 				button(label("hooks.apply")).Click()
+				preview.WaitGone()
 				win.Find(a11y.RoleText, label("hooks.status.installed")).Wait()
 				if data, err := os.ReadFile(target); err != nil || !strings.Contains(string(data), "notify qwen-code") {
 					t.Fatalf("installed config = %s, %v", data, err)
@@ -119,7 +183,8 @@ func TestE2EHooksPage(t *testing.T) {
 				}
 				menu("Qwen Code", "settings.hooks.previewRemove")
 				win.Find(a11y.RoleDialog, label("hooks.preview")).Wait()
-				button(label("hooks.apply")).Click()
+				button(label("hooks.remove")).Click()
+				preview.WaitGone()
 				win.Find(a11y.RoleText, label("hooks.status.installed")).WaitGone()
 				if data, err := os.ReadFile(target); err != nil || strings.Contains(string(data), "notify qwen-code") {
 					t.Fatalf("removed config = %s, %v", data, err)
@@ -169,6 +234,30 @@ func TestE2EHooksPage(t *testing.T) {
 					attention.Wait()
 					button(label("hooks.testSummary", "agent", "Goose")).Click()
 					attention.WaitGone()
+				}
+				if appearance == "light" && language == i18n.English {
+					win.Press("CmdOrCtrl+,")
+					button(label("settings.navigationItem", "section", label("settings.section.aiControl"))).Click()
+					config := filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")
+					mcpPreview := win.Find(a11y.RoleDialog, label("aiControl.previewTitle"))
+					button(label("aiControl.previewInstallClient", "client", "Codex")).Click()
+					mcpPreview.Wait()
+					win.Find(a11y.RoleText, label("hooks.previewCreatesFile")).Wait()
+					if _, err := os.Stat(config); !os.IsNotExist(err) {
+						t.Fatalf("MCP preview wrote the config: %v", err)
+					}
+					button(label("hooks.apply")).Click()
+					mcpPreview.WaitGone()
+					if data, err := os.ReadFile(config); err != nil || !strings.Contains(string(data), "[mcp_servers.ohtty]") {
+						t.Fatalf("installed MCP config = %q, %v", data, err)
+					}
+					button(label("aiControl.previewRemoveClient", "client", "Codex")).Click()
+					mcpPreview.Wait()
+					button(label("hooks.remove")).Click()
+					mcpPreview.WaitGone()
+					if data, err := os.ReadFile(config); err != nil || strings.Contains(string(data), "[mcp_servers.ohtty]") {
+						t.Fatalf("removed MCP config = %q, %v", data, err)
+					}
 				}
 				app.Quit()
 			})

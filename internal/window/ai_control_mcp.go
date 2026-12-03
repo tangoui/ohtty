@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/hookconfig"
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/ui"
@@ -13,13 +14,16 @@ import (
 )
 
 type aiMCPPreviewState struct {
-	preview    hookconfig.MCPPreview
-	open, busy bool
-	dismiss    draftDismiss
-	view       string
-	nextCheck  time.Time
-	status     map[hookconfig.MCPClient]hookconfig.MCPStatus
-	failures   map[hookconfig.MCPClient]string
+	preview          hookconfig.MCPPreview
+	open, busy       bool
+	files            configPreview
+	client           hookconfig.MCPClient
+	remove, applying bool
+	applyError       string
+	view             string
+	nextCheck        time.Time
+	status           map[hookconfig.MCPClient]hookconfig.MCPStatus
+	failures         map[hookconfig.MCPClient]string
 }
 
 func (w *Window) aiMCPConfig() (hookconfig.MCPConfig, error) {
@@ -64,7 +68,6 @@ func (w *Window) aiMCPSettings(c *ui.Context) {
 					if status.Entry != "" && ui.Button(c, i18n.Text("aiControl.viewConfig")).Small().Disabled(w.aiMCP.busy).Clicked() {
 						w.aiMCP.preview = hookconfig.MCPPreview{}
 						w.aiMCP.view, w.aiMCP.open = status.Path+"\n\n"+status.Entry, true
-						w.aiMCP.dismiss = draftDismiss{}
 					}
 					if ui.Button(c, i18n.Text("aiControl.previewInstall")).Small().Disabled(w.aiMCP.busy).
 						A11yLabel(i18n.Text("aiControl.previewInstallClient", "client", client.label)).Clicked() {
@@ -137,6 +140,10 @@ func (w *Window) previewAIMCP(client hookconfig.MCPClient, remove bool) {
 	w.aiMCP.busy = true
 	go func() {
 		preview, err := config.Preview(client, remove)
+		var files configPreview
+		if preview.ID != "" {
+			files = newConfigPreview([]hookconfig.Change{preview.Change()}, config.Home, config.BackupDir())
+		}
 		w.post(func() {
 			w.aiMCP.busy = false
 			switch {
@@ -148,7 +155,8 @@ func (w *Window) previewAIMCP(client hookconfig.MCPClient, remove bool) {
 				w.settingsError = ""
 				w.aiMCP.preview, w.aiMCP.open = preview, true
 				w.aiMCP.view = ""
-				w.aiMCP.dismiss = draftDismiss{}
+				w.aiMCP.files, w.aiMCP.client, w.aiMCP.remove = files, client, remove
+				w.aiMCP.applyError = ""
 			}
 		})
 	}()
@@ -157,44 +165,64 @@ func (w *Window) previewAIMCP(client hookconfig.MCPClient, remove bool) {
 func (w *Window) aiMCPPreviewDialog(c *ui.Context) {
 	mcp := &w.aiMCP
 	if !mcp.open {
-		return
-	}
-	title, ok, body := "aiControl.previewTitle", "aiControl.writeConfig", mcp.preview.Diff
-	if mcp.view != "" {
-		title, ok, body = "aiControl.viewConfig", "aiControl.done", mcp.view
-	}
-	dialog := adaptiveModal(c, &mcp.open, i18n.Text(title), detailWidth).
-		OkText(i18n.Text(ok)).CancelText(i18n.Text("sidebar.cancel"))
-	scrollModalBody(c, dialog, true, func() { ui.Text(c, body) })
-	mcp.dismiss.finish(c, &mcp.open, dialog.Cancelled(), true)
-	if dialog.Ok() && !dialog.Cancelled() {
-		if mcp.view != "" {
-			mcp.open, mcp.view = false, ""
-			return
-		}
-		preview := mcp.preview
-		mcp.open, mcp.busy, mcp.preview = false, true, hookconfig.MCPPreview{}
-		config, err := w.aiMCPConfig()
-		if err != nil {
-			mcp.busy = false
-			w.settingsError = i18n.ErrorText(i18n.Current(), err)
-			return
-		}
-		go func() {
-			err := config.Apply(preview, preview.ID)
-			w.post(func() {
-				mcp.busy = false
-				mcp.nextCheck = time.Time{}
-				if err != nil {
-					w.settingsError = i18n.ErrorText(i18n.Current(), err)
-				} else {
-					w.settingsError = i18n.Text("aiControl.configUpdated")
-				}
-			})
-		}()
-	}
-	if !mcp.open {
+		mcp.files.close()
 		mcp.preview = hookconfig.MCPPreview{}
 		mcp.view = ""
+		return
 	}
+	if mcp.view != "" {
+		dialog := adaptiveModal(c, &mcp.open, i18n.Text("aiControl.viewConfig"), detailWidth).
+			OkText(i18n.Text("aiControl.done")).CancelText(i18n.Text("hooks.cancel"))
+		scrollModalBody(c, dialog, true, func() { ui.Text(c, mcp.view) })
+		if dialog.Ok() {
+			mcp.open = false
+		}
+		return
+	}
+	dialog := adaptiveModal(c, &mcp.open, i18n.Text("aiControl.previewTitle"), detailWidth).
+		OkText(i18n.Text("hooks.apply")).CancelText(i18n.Text("hooks.cancel")).
+		ConfirmLoading(mcp.applying).MaskClosable(!mcp.applying).Keyboard(!mcp.applying)
+	key := "aiControl.previewSetupSummary"
+	if mcp.remove {
+		key = "aiControl.previewRemovalSummary"
+		dialog.OkText(i18n.Text("hooks.remove")).Danger()
+	}
+	scrollModalBody(c, dialog, true, func() {
+		ui.Column(c, func() {
+			file := mcp.files.files[0]
+			configPreviewSummary(c, agent.ID(mcp.client), i18n.Text(key, "path", file.path), file.change.Path)
+			mcp.files.body(c, "aiControl.previewBackup")
+			if mcp.applyError != "" {
+				ui.Text(c, mcp.applyError).Color(c.Theme.Error.Text)
+			}
+		}, layout.Stretch(), layout.Gap(10))
+	})
+	if mcp.applying {
+		mcp.open = true
+		return
+	}
+	if !dialog.Ok() || dialog.Cancelled() {
+		return
+	}
+	mcp.open = true
+	config, err := w.aiMCPConfig()
+	if err != nil {
+		mcp.applyError = i18n.ErrorText(i18n.Current(), err)
+		return
+	}
+	preview := mcp.preview
+	mcp.busy, mcp.applying, mcp.applyError = true, true, ""
+	go func() {
+		err := config.Apply(preview, preview.ID)
+		w.post(func() {
+			mcp.busy, mcp.applying = false, false
+			mcp.nextCheck = time.Time{}
+			if err != nil {
+				mcp.applyError = i18n.ErrorText(i18n.Current(), err)
+			} else {
+				mcp.open = false
+				w.settingsError = i18n.Text("aiControl.configUpdated")
+			}
+		})
+	}()
 }

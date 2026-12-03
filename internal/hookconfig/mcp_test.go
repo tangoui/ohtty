@@ -33,7 +33,7 @@ func TestMCPConfigPreservesClientFilesAndBacksUp(t *testing.T) {
 				t.Fatal(err)
 			}
 			preview, err := config.Preview(test.client, false)
-			if err != nil || preview.ID == "" || !bytes.Contains([]byte(preview.Diff), []byte("ohtty")) {
+			if err != nil || preview.ID == "" || !bytes.Contains(preview.Change().After, []byte("ohtty")) {
 				t.Fatalf("preview: %+v %v", preview, err)
 			}
 			before, _ := os.ReadFile(path)

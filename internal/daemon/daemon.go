@@ -341,7 +341,11 @@ func (d *Daemon) handle(conn net.Conn, identity ipc.PeerProcess) {
 					return
 				}
 				res := fail(ipc.ErrProtocol)
-				if welcome.Capabilities&capability != 0 && len(streams) == 0 {
+				documentOptions := request.Inspect.TrackDocument || request.Inspect.DocumentCreate ||
+					request.Inspect.DocumentIdentity != "" || len(request.Inspect.DocumentCandidate) != 0
+				const documentTabs = ipc.GitV1 | ipc.FilesWorkbenchV1 | ipc.FileDocumentV1 | ipc.FilesWorkbenchTabsV1
+				if welcome.Capabilities&capability != 0 && len(streams) == 0 &&
+					(!documentOptions || welcome.Capabilities&documentTabs == documentTabs) {
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					if request.Op == "discoverGit" {
 						res = d.inspectWithProgress(ctx, request, func(entry ipc.GitRepositoryEntry) {

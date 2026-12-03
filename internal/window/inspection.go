@@ -24,14 +24,16 @@ const (
 )
 
 type inspectionPreference struct {
-	GitChanges, GitHistory gitSelection `json:",omitzero"`
-	RespectIgnore          bool         `json:",omitempty"`
-	ShowHidden             bool         `json:",omitempty"`
-	FilesWidth             float32      `json:",omitempty"`
-	GitWidth               float32      `json:",omitempty"`
-	FileRoot               string       `json:",omitempty"`
-	File                   []byte       `json:",omitempty"`
-	Git                    gitSelection `json:",omitzero"`
+	GitChanges, GitHistory gitSelection        `json:",omitzero"`
+	RespectIgnore          bool                `json:",omitempty"`
+	ShowHidden             bool                `json:",omitempty"`
+	NoFileWrap             bool                `json:",omitempty"`
+	FilesWidth             float32             `json:",omitempty"`
+	GitWidth               float32             `json:",omitempty"`
+	FileTabs               *fileTabsPreference `json:",omitempty"`
+	FileRoot               string              `json:",omitempty"`
+	File                   []byte              `json:",omitempty"`
+	Git                    gitSelection        `json:",omitzero"`
 }
 
 type gitSelection struct {
@@ -68,12 +70,14 @@ type inspectionView struct {
 	updates                       gitRefresh
 	timer                         *time.Timer
 	requests                      map[string]*inspectionCall
+	fileGroups                    map[filePageKey]*fileTabGroup
 	files                         fileInspection
 	git                           gitInspection
 }
 
 type inspectionCall struct {
 	cancel context.CancelFunc
+	scoped bool
 }
 
 func (w *Window) inspectionPreference() inspectionPreference {
@@ -94,7 +98,11 @@ func (w *Window) updateGitVersions(versions map[string]uint64) {
 	if v.session == "" || v.session != w.view.session {
 		return
 	}
-	if delay := v.updates.observe(time.Now(), versions[v.session]); delay > 0 {
+	version := versions[v.session]
+	if version > v.updates.version {
+		w.queueFileGitRefresh()
+	}
+	if delay := v.updates.observe(time.Now(), version); delay > 0 {
 		session := v.session
 		remote := w.client
 		var timer *time.Timer
@@ -124,11 +132,17 @@ func (v *inspectionView) cancelCalls(prefix string) {
 }
 
 func (v *inspectionView) reset() {
+	v.stopActiveDocumentRead()
 	if v.timer != nil {
 		v.timer.Stop()
 		v.timer = nil
 	}
-	v.cancelCalls("")
+	for key, call := range v.requests {
+		if !call.scoped {
+			call.cancel()
+			delete(v.requests, key)
+		}
+	}
 	v.files.closePreview()
 	v.git.closeDiff()
 	v.git.closeAllDiffs()
@@ -190,10 +204,14 @@ func (w *Window) requestInspection(key string, req ipc.Control, ready func(inspe
 }
 
 func (w *Window) requestInspectionProgress(key string, req ipc.Control, progress func([]ipc.FileMatch), ready func(inspectionReply)) {
+	w.requestInspectionScoped(key, req, progress, nil, ready)
+}
+
+func (w *Window) requestInspectionScoped(key string, req ipc.Control, progress func([]ipc.FileMatch), owns func() bool, ready func(inspectionReply)) bool {
 	v := &w.inspection
 	if w.client == nil || w.ctx == nil || w.manager == nil ||
 		w.client.Welcome.Capabilities&ipc.InspectionCapability(req.Op) == 0 {
-		return
+		return false
 	}
 	if previous := v.requests[key]; previous != nil {
 		previous.cancel()
@@ -216,7 +234,7 @@ func (w *Window) requestInspectionProgress(key string, req ipc.Control, progress
 		timeout = 13 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, timeout)
-	call := &inspectionCall{cancel: cancel}
+	call := &inspectionCall{cancel: cancel, scoped: owns != nil}
 	v.requests[key] = call
 	profile, remote := w.manager.profile, w.client
 	go func() {
@@ -266,11 +284,13 @@ func (w *Window) requestInspectionProgress(key string, req ipc.Control, progress
 				return
 			}
 			delete(v.requests, key)
-			if v.client == remote && w.client == remote && w.view.session == originSession && w.view.tab == originTab {
+			if owns != nil && owns() || owns == nil &&
+				v.client == remote && w.client == remote && w.view.session == originSession && w.view.tab == originTab {
 				ready(reply)
 			}
 		})
 	}()
+	return true
 }
 
 // inspectionEmpty is an inline status line. It never shrinks below its text,

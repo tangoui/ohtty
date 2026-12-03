@@ -19,6 +19,10 @@ import (
 )
 
 func readWorkspaceDocument(root *os.Root, path string) (ipc.FilePreview, error) {
+	return readWorkspaceDocumentIdentity(root, path, nil)
+}
+
+func readWorkspaceDocumentIdentity(root *os.Root, path string, identity *string) (ipc.FilePreview, error) {
 	file, info, err := openPreviewFile(root, path)
 	if err != nil {
 		return ipc.FilePreview{}, err
@@ -54,8 +58,13 @@ func readWorkspaceDocument(root *os.Root, path string) (ipc.FilePreview, error) 
 		}
 	} else if current, err := editPathInfo(root, path); err != nil || !os.SameFile(info, current) {
 		result.ReadOnly = "link"
-	} else if !documentCanWrite(root, path, info) {
-		result.ReadOnly = "permission"
+	} else {
+		if identity != nil {
+			*identity = workspaceFileIdentity(file, info)
+		}
+		if !documentCanWrite(root, path, info) {
+			result.ReadOnly = "permission"
+		}
 	}
 	return result, nil
 }
@@ -85,6 +94,12 @@ func documentRevision(info os.FileInfo, data []byte) string {
 }
 
 func saveWorkspaceDocument(ctx context.Context, root *os.Root, raw, revision string, data []byte) (ipc.FilePreview, bool, error) {
+	return saveWorkspaceDocumentIdentity(ctx, root, raw, revision, data, "", nil)
+}
+
+var errWorkspaceDocumentReplaced = errors.New("workspace document replaced")
+
+func saveWorkspaceDocumentIdentity(ctx context.Context, root *os.Root, raw, revision string, data []byte, previousIdentity string, identity *string) (ipc.FilePreview, bool, error) {
 	var empty ipc.FilePreview
 	if err := ctx.Err(); err != nil {
 		return empty, false, err
@@ -106,7 +121,8 @@ func saveWorkspaceDocument(ctx context.Context, root *os.Root, raw, revision str
 	}
 	defer parent.Close()
 	name := filepath.Base(path)
-	disk, err := readWorkspaceDocument(parent, name)
+	var diskIdentity string
+	disk, err := readWorkspaceDocumentIdentity(parent, name, &diskIdentity)
 	if err != nil {
 		return empty, false, err
 	}
@@ -115,6 +131,9 @@ func saveWorkspaceDocument(ctx context.Context, root *os.Root, raw, revision str
 	}
 	if disk.Revision != revision {
 		return disk, true, nil
+	}
+	if previousIdentity != "" && diskIdentity != previousIdentity {
+		return empty, false, errWorkspaceDocumentReplaced
 	}
 
 	temp := ".ohtty-save-" + rand.Text()
@@ -131,6 +150,9 @@ func saveWorkspaceDocument(ctx context.Context, root *os.Root, raw, revision str
 		err = file.Sync()
 	}
 	written, statErr := file.Stat()
+	if statErr == nil && identity != nil {
+		*identity = workspaceFileIdentity(file, written)
+	}
 	if err = errors.Join(err, statErr, file.Close()); err != nil {
 		return empty, false, err
 	}

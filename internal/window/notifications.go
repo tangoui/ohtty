@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/hookconfig"
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/layout"
+	"github.com/tangoui/tango/ui/text"
 )
 
 func (w *Window) openSettings() {
@@ -53,13 +55,11 @@ func (w *Window) previewHooks(id string, undo bool) {
 		return
 	}
 	w.hookPage.editing = true
+	w.hookPage.updated = false
 	w.settingsError = ""
 	go func() {
 		changes, err := config.PreviewAgentChange(id, undo)
-		var diff strings.Builder
-		for _, change := range changes {
-			diff.WriteString(change.Diff(2))
-		}
+		preview := newConfigPreview(changes, config.Home, config.BackupDir())
 		w.post(func() {
 			w.hookPage.editing = false
 			if err != nil {
@@ -71,53 +71,83 @@ func (w *Window) previewHooks(id string, undo bool) {
 				return
 			}
 			w.hookPage.agent, w.hookPage.undo = id, undo
-			w.hookChanges, w.hookDiff, w.hookPreview = changes, diff.String(), true
-			w.hookPreviewDismiss = draftDismiss{}
+			w.hookChanges, w.hookPreview, w.hookConfigPreview = changes, true, preview
+			w.hookApplyError = ""
 			w.hookRisk = hookconfig.HasNotifyChain(changes)
 		})
 	}()
 }
 
 func (w *Window) hookPreviewDialog(c *ui.Context) {
-	preview := adaptiveModal(c, &w.hookPreview, i18n.Text("hooks.preview"), detailWidth).OkText(i18n.Text("hooks.done")).CancelText(i18n.Text("hooks.cancel"))
-	canApply := w.manager != nil
-	if canApply {
-		preview.OkText(i18n.Text("hooks.apply"))
+	if !w.hookPreview {
+		w.hookConfigPreview.close()
+		w.hookChanges = nil
+		return
 	}
-	scrollModalBody(c, preview, true, func() {
+	page := &w.hookPage
+	dialog := adaptiveModal(c, &w.hookPreview, i18n.Text("hooks.preview"), detailWidth).
+		OkText(i18n.Text("hooks.apply")).CancelText(i18n.Text("hooks.cancel")).
+		ConfirmLoading(page.editing).MaskClosable(!page.editing).Keyboard(!page.editing)
+	backupKey := "hooks.previewBackup"
+	if page.undo {
+		backupKey = "hooks.previewRemoveBackup"
+		dialog.OkText(i18n.Text("hooks.remove")).Danger()
+	}
+	scrollModalBody(c, dialog, true, func() {
 		ui.Column(c, func() {
+			var paths []string
+			for _, file := range w.hookConfigPreview.files {
+				paths = append(paths, file.path)
+			}
+			var path string
+			if len(paths) == 1 {
+				path = w.hookConfigPreview.files[0].change.Path
+			}
+			id := agent.ID(page.agent)
+			configPreviewSummary(c, id, hookPreviewSummary(i18n.Current(), id, page.undo, paths), path)
 			if w.hookRisk {
 				ui.Text(c, i18n.Text("hooks.forwardingWarning")).Color(c.Theme.Warning.Text)
 			}
-			ui.Text(c, w.hookDiff)
-		}, layout.Gap(8))
+			w.hookConfigPreview.body(c, backupKey)
+			if w.hookApplyError != "" {
+				ui.Text(c, w.hookApplyError).Color(c.Theme.Error.Text)
+			}
+		}, layout.Stretch(), layout.Gap(10))
 	})
-	w.hookPreviewDismiss.finish(c, &w.hookPreview, preview.Cancelled(), canApply && len(w.hookChanges) > 0)
-	if preview.Ok() && !preview.Cancelled() {
-		w.hookPreview = false
-		if !canApply {
-			return
-		}
-		config, err := w.hookConfig()
-		if err != nil {
-			w.settingsError = err.Error()
-			return
-		}
-		changes, agent, undo := w.hookChanges, w.hookPage.agent, w.hookPage.undo
-		w.hookPage.editing = true
-		go func() {
-			err := config.ApplyAgentChange(agent, changes, undo)
-			w.post(func() {
-				w.hookPage.editing = false
-				w.checkAllHooks()
-				if err != nil {
-					w.settingsError = err.Error()
-				} else {
-					w.settingsError = i18n.Text("hooks.updated")
-				}
-			})
-		}()
+	if page.editing {
+		w.hookPreview = true
+		return
 	}
+	if !dialog.Ok() || dialog.Cancelled() || w.manager == nil {
+		return
+	}
+	w.hookPreview = true
+	config, err := w.hookConfig()
+	if err != nil {
+		w.hookApplyError = i18n.ErrorText(i18n.Current(), err)
+		return
+	}
+	changes, id, undo := w.hookChanges, page.agent, page.undo
+	page.editing = true
+	w.hookApplyError = ""
+	go func() {
+		err := config.ApplyAgentChange(id, changes, undo)
+		status := config.AgentStatus(id)
+		w.post(func() {
+			if page.status == nil {
+				page.status = make(map[agent.ID]hookconfig.AgentHookStatus)
+			}
+			page.status[agent.ID(id)] = status
+			page.editing = false
+			if err != nil {
+				w.hookApplyError = i18n.ErrorText(i18n.Current(), err)
+			} else {
+				w.hookPreview = false
+				page.updated = true
+				w.checkAllHooks()
+			}
+		})
+	}()
 }
 
 func durationInput(c *ui.Context, label string, dst *int, fallback int) {
@@ -172,12 +202,17 @@ func (w *Window) codexHookTrustDialog(c *ui.Context) {
 	dialog := adaptiveModal(c, &w.codexHookPreviewOpen, i18n.Text("hooks.trustCodex"), detailWidth).OkText(i18n.Text("hooks.trustAndEnable")).CancelText(i18n.Text("hooks.cancel"))
 	scrollModalBody(c, dialog, true, func() {
 		ui.Column(c, func() {
-			for _, hook := range w.codexHookPreview.CodexHooks {
-				ui.Text(c, hook.Event)
-				ui.Text(c, hook.Command).Secondary()
-				ui.Text(c, hook.Hash).Secondary()
+			hooks := w.codexHookPreview.CodexHooks
+			configPreviewSummary(c, "codex", i18n.N(i18n.Current(), "hooks.trustPreviewSummary", len(hooks)), "")
+			for _, hook := range hooks {
+				ui.Column(c, func() {
+					ui.Text(c, hook.Event).Weight(text.Semibold)
+					ui.Text(c, hook.Command).Size(12).Layout(layout.MinW(0))
+					ui.Text(c, i18n.Text("hooks.trustPreviewHash", "hash", hook.Hash)).Size(12).Secondary().Layout(layout.MinW(0))
+				}, layout.Stretch(), layout.Pad(10), layout.Gap(5)).
+					Bg(c.Theme.BgContainer).Border(1, c.Theme.BorderSecondary).Radius(8)
 			}
-		}, layout.Gap(5))
+		}, layout.Stretch(), layout.Gap(10))
 	})
 	if dialog.Ok() && len(w.codexHookPreview.CodexHooks) > 0 {
 		w.codexHookPreviewOpen = false

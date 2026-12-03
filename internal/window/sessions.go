@@ -230,5 +230,18 @@ func (w *Window) closeSessionModal(c *ui.Context) {
 }
 
 func (w *Window) requestCloseSession(id string) {
-	w.call(ipc.Control{Op: "closeSession", SessionID: id}, nil)
+	owners := make([]filePageKey, 0)
+	for owner := range w.inspection.fileGroups {
+		if owner.session == id {
+			owners = append(owners, owner)
+		}
+	}
+	next := func(bool) {
+		w.call(ipc.Control{Op: "closeSession", SessionID: id}, func(ipc.Result) {
+			w.inspection.dropFileGroups(owners)
+		})
+	}
+	if !w.confirmFileLeave(w.workspaceLeaveTargets(owners), false, next) {
+		next(false)
+	}
 }

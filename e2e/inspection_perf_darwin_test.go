@@ -61,6 +61,12 @@ func TestE2EInspectionPerformance(t *testing.T) {
 	create("大型差异", large)
 	app := automation.Launch(t, repositoryRoot, "--data-dir", profile, "--appearance", "light")
 	win := ohttyWindow(app)
+	returnToTerminal := func() {
+		tab := win.FindContains(a11y.RoleTab, "zsh · ")
+		tab.ClickPointer()
+		tab.WaitState(a11y.Selected)
+		win.Find(a11y.RoleTextbox, "Terminal").Wait()
+	}
 	win.Find(a11y.RoleButton, "大型仓库").WaitState(a11y.Selected)
 	timings := func(name string, n int, run func() time.Duration) {
 		t.Helper()
@@ -88,11 +94,10 @@ func TestE2EInspectionPerformance(t *testing.T) {
 	gitTab := win.FindContains(a11y.RoleTab, "Git · ")
 	gitTab.WaitState(a11y.Selected)
 	timings("status cached tab switch", 15, func() time.Duration {
-		win.Press("CmdOrCtrl+1")
-		win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
+		returnToTerminal()
 		start := time.Now()
 		gitTab.Click()
-		win.FindContains(a11y.RoleText, "工作区改动 ·").Wait()
+		win.FindContains(a11y.RoleGroup, "未暂存 ·").Wait()
 		elapsed := time.Since(start)
 		if elapsed > 500*time.Millisecond {
 			t.Errorf("Git status took %s", elapsed)
@@ -100,8 +105,7 @@ func TestE2EInspectionPerformance(t *testing.T) {
 		return elapsed
 	})
 	timings("directory first screen", 15, func() time.Duration {
-		win.Press("CmdOrCtrl+1")
-		win.Find(a11y.RoleTextbox, "Terminal").WaitState(a11y.Focused)
+		returnToTerminal()
 		start := time.Now()
 		files.Click()
 		win.Locate(automation.Query{Role: "treeitem"}).First().Wait()
@@ -115,7 +119,7 @@ func TestE2EInspectionPerformance(t *testing.T) {
 	win.Press("CmdOrCtrl+Shift+G")
 	win.Find(a11y.RoleButton, "worktree M large.txt").Wait()
 	timings("18k lines diff first screen", 7, func() time.Duration {
-		win.Press("CmdOrCtrl+1")
+		returnToTerminal()
 		gitTab.Click()
 		start := time.Now()
 		win.Find(a11y.RoleButton, "worktree M large.txt").Click()

@@ -69,6 +69,15 @@ func (c Config) notifyCommand(agent string) string {
 	return "'" + strings.ReplaceAll(c.Executable, "'", "'\\''") + "' notify " + agent
 }
 
+// CreatesFile reports whether applying the preview creates the target.
+func (c Change) CreatesFile() bool { return !c.existed && !c.remove }
+
+// RemovesFile reports whether applying the preview removes the target.
+func (c Change) RemovesFile() bool { return c.remove }
+
+// BackupDir is the parent directory of configuration snapshots.
+func (c Config) BackupDir() string { return filepath.Join(c.Root, "hook-backups") }
+
 func (c Change) Diff(context int) string {
 	result, _ := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
 		A: difflib.SplitLines(string(c.Before)), B: difflib.SplitLines(string(c.After)), FromFile: c.Path, ToFile: c.Path, Context: context,
@@ -106,7 +115,7 @@ func (c Config) apply(changes []Change, after func([]Change) error) error {
 			return err
 		}
 	}
-	backup := filepath.Join(c.Root, "hook-backups", rand.Text())
+	backup := filepath.Join(c.BackupDir(), rand.Text())
 	if err := os.MkdirAll(backup, 0700); err != nil {
 		return err
 	}

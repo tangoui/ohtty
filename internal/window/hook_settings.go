@@ -26,6 +26,7 @@ import (
 
 type hookSettingsView struct {
 	checked, checking, editing, testing bool
+	updated                             bool
 	other, advanced, codex, undo        bool
 	agent                               string
 	status                              map[agent.ID]hookconfig.AgentHookStatus
@@ -67,6 +68,9 @@ func (w *Window) hookSettings(c *ui.Context) {
 			w.checkAllHooks()
 		}
 	}, layout.Middle(), layout.Gap(8))
+	if page.updated {
+		ui.Text(c, i18n.Text("hooks.updated")).Color(c.Theme.Success.Text)
+	}
 	settingsGroup(c, "",
 		func() {
 			settingsRow(c, i18n.Text("settings.hooks.mode"), i18n.Text("settings.hooks.modeHelp"), func() {
@@ -334,6 +338,7 @@ func (w *Window) sendHookTest(id agent.ID) {
 		w.settingsError = err.Error()
 		return
 	}
+	w.hookPage.updated = false
 	w.hookPage.testing = true
 	w.settingsError = ""
 	go func() {

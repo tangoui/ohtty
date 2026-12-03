@@ -186,13 +186,16 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	stopWatching := watchAttentionVisibility(surface, func() { w.attentionWindowChanged(true) })
 	w.attentionWindowChanged(true)
 	surface.OnClose(func() bool {
-		return !w.confirmWorkspaceLeave(surface.Close)
+		return !w.closeFileWindow(surface.Close)
 	})
 	surface.OnClosed(func() {
 		stopWatching()
 		w.cancel()
 		m.flushSidebar()
+		w.inspection.closeFileGroups()
 		w.inspection.reset()
+		w.hookConfigPreview.close()
+		w.aiMCP.files.close()
 		for _, split := range w.aiInspectionViews {
 			split.inspection.reset()
 		}
@@ -268,6 +271,8 @@ func workspaceTheme(dark bool, _ *theme.Color) *theme.Theme {
 }
 
 type Window struct {
+	fileSaveAs                         *workspaceSaveAsPrompt
+	fileLeave                          *fileLeavePrompt
 	gitCommitAI                        model.GitCommitAISettings
 	gitDrafts                          map[string]*gitCommitDraft
 	updateOpen                         bool
@@ -338,11 +343,11 @@ type Window struct {
 	defaultDir                         string
 	startAtLogin                       bool
 	hookChanges                        []hookconfig.Change
-	hookDiff                           string
+	hookConfigPreview                  configPreview
+	hookApplyError                     string
 	settingsError                      string
 	hookPage                           hookSettingsView
 	hookPreview                        bool
-	hookPreviewDismiss                 draftDismiss
 	codexHookPreview                   ipc.Result
 	codexHookPreviewOpen               bool
 	agentHookMode                      model.AgentHookMode
@@ -740,7 +745,7 @@ func (w *Window) updateAttention(attention model.Attention) {
 }
 
 func (w *Window) showSession(id string) {
-	if id != w.view.session && w.confirmWorkspaceLeave(func() { w.showSession(id) }) {
+	if id != w.view.session && w.activeFileGroup() == nil && w.confirmWorkspaceLeave(func() { w.showSession(id) }) {
 		return
 	}
 	if w.state.Session(id) == nil {
@@ -928,9 +933,7 @@ func (w *Window) shortcuts() {
 	bind("Ctrl+Tab", w.previousTab)
 	if runtime.GOOS == "darwin" {
 		bind("Cmd+Q", func() {
-			if !w.confirmWorkspaceLeave(w.manager.app.Quit) {
-				w.manager.app.Quit()
-			}
+			w.quitWithFileDrafts()
 		})
 	}
 	bind("CmdOrCtrl+Shift+N", func() { w.manager.Open(w.view.session, true, "") })

@@ -29,10 +29,17 @@ type MCPConfig struct {
 }
 
 type MCPPreview struct {
-	ID, Diff string
-	change   Change
-	config   MCPConfig
-	client   MCPClient
+	ID     string
+	change Change
+	config MCPConfig
+	client MCPClient
+}
+
+// Change returns a copy of the file change for rendering a preview.
+func (p MCPPreview) Change() Change {
+	change := p.change
+	change.Before, change.After = bytes.Clone(change.Before), bytes.Clone(change.After)
+	return change
 }
 
 type MCPStatus struct {
@@ -150,7 +157,7 @@ func (c MCPConfig) Preview(client MCPClient, remove bool) (MCPPreview, error) {
 		return MCPPreview{}, nil
 	}
 	change := Change{Path: path, Before: before, After: after, existed: exists, mode: mode}
-	return MCPPreview{ID: rand.Text(), Diff: change.Diff(0), change: change, config: c, client: client}, nil
+	return MCPPreview{ID: rand.Text(), change: change, config: c, client: client}, nil
 }
 
 func (c MCPConfig) Apply(preview MCPPreview, id string) error {

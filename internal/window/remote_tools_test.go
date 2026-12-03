@@ -49,7 +49,7 @@ func TestRemoteToolsViews(t *testing.T) {
 					{Name: []byte("archive.tar"), Size: 18 << 20, Modified: 1762255000, Permissions: 0600},
 				}},
 				path:   "README.md",
-				viewer: fileInspection{preview: &ipc.FilePreview{Data: []byte("# Build fixture\n\ngo test ./...\n"), Size: 30}, markdown: true},
+				viewer: fileInspection{document: workspaceDocument{preview: &ipc.FilePreview{Data: []byte("# Build fixture\n\ngo test ./...\n"), Size: 30}, markdown: true}},
 				status: ipc.SFTPStatus{Ready: true, Polished: true, LatencyMillis: 34},
 				transfer: []ipc.FileTransfer{
 					{ID: "done", Path: "/home/demo/projects/README.md", Direction: "download", State: "complete", Bytes: 31, Total: 31},

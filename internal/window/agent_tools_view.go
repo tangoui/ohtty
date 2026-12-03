@@ -236,7 +236,7 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 		tagStyle.Weight = text.Weight(weight)
 	}
 	const badgeGap = 4
-	tagPadding := 2*tagTheme.Components.Tag.PaddingInlineSM + 2
+	tagPadding := 2*tagTheme.Components.Tag.PaddingInline + 2
 	badgeWidth := max(82, text.Width(terminalLabel, tagStyle)+text.Width(chatLabel, tagStyle)+2*tagPadding+badgeGap)
 	ui.Row(c, func() {
 		agentBadge(c, tool.ID, 24)
@@ -269,49 +269,50 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 			case queued != "":
 				ui.Text(c, i18n.Text("agentTools.queued")).Size(12).Secondary().NoWrap()
 			default:
-				ui.Tag(c, terminalLabel).Color("outline").Size(ui.Small)
+				ui.Tag(c, terminalLabel).Color("outline")
 				if view.remoteHost == "" && w.chatPickerCapable(tool.ID) {
-					ui.Tag(c, chatLabel).Color("outline").Size(ui.Small)
+					ui.Tag(c, chatLabel).Color("outline")
 				}
 			}
 		}, layout.W(badgeWidth), layout.Shrink(0), layout.Gap(badgeGap), layout.Middle())
 		ui.Row(c, func() {
-			switch {
-			case operation.pane != "":
-				if ui.Button(c, i18n.Text("chat.stop")).Small().Layout(layout.Fill()).Clicked() {
-					w.interruptAgentTool(operation)
+			controlsAtHeight(c, agentToolRowControlHeight, func() {
+				switch {
+				case operation.pane != "":
+					if ui.Button(c, i18n.Text("chat.stop")).Small().Layout(layout.Fill()).Clicked() {
+						w.interruptAgentTool(operation)
+					}
+				case queued != "":
+					if ui.Button(c, i18n.Text("agentTools.cancelQueue")).Small().Layout(layout.Fill()).Clicked() {
+						view.queued = slices.DeleteFunc(view.queued, func(item queuedAgentTool) bool {
+							if item.plan.ID != queued {
+								return false
+							}
+							if item.picker != nil && view.returnPicker == item.picker {
+								view.returnPicker = nil
+							}
+							return true
+						})
+						c.Invalidate()
+					}
+				case !installed && !teams:
+					if ui.Button(c, i18n.Text("agentTools.install")).A11yLabel(i18n.Text("agentTools.installTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Disabled(view.pending).Clicked() {
+						w.previewAgentTool(item, "install")
+					}
+				case item.Update != "":
+					if ui.Button(c, i18n.Text("agentTools.update")).A11yLabel(i18n.Text("agentTools.updateTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Primary().Disabled(view.pending).Clicked() {
+						w.previewAgentTool(item, "update")
+					}
+				case item.Status == "different":
+					if ui.Button(c, i18n.Text("agentTools.viewPath")).Small().Layout(layout.Fill()).Clicked() {
+						view.finding, view.diagnose = item, true
+					}
+				default:
+					if ui.Button(c, i18n.Text("agentTools.docs")).A11yLabel(i18n.Text("agentTools.toolDocs", "tool", tool.Name)).Small().Layout(layout.Fill()).Clicked() {
+						w.openAgentToolDocs(tool)
+					}
 				}
-			case queued != "":
-				if ui.Button(c, i18n.Text("agentTools.cancelQueue")).Small().Layout(layout.Fill()).Clicked() {
-					view.queued = slices.DeleteFunc(view.queued, func(item queuedAgentTool) bool {
-						if item.plan.ID != queued {
-							return false
-						}
-						if item.picker != nil && view.returnPicker == item.picker {
-							view.returnPicker = nil
-						}
-						return true
-					})
-					c.Invalidate()
-				}
-			case teams:
-			case !installed:
-				if ui.Button(c, i18n.Text("agentTools.install")).A11yLabel(i18n.Text("agentTools.installTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Disabled(view.pending).Clicked() {
-					w.previewAgentTool(item, "install")
-				}
-			case item.Update != "":
-				if ui.Button(c, i18n.Text("agentTools.update")).A11yLabel(i18n.Text("agentTools.updateTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Primary().Disabled(view.pending).Clicked() {
-					w.previewAgentTool(item, "update")
-				}
-			case item.Status == "different":
-				if ui.Button(c, i18n.Text("agentTools.viewPath")).Small().Layout(layout.Fill()).Clicked() {
-					view.finding, view.diagnose = item, true
-				}
-			default:
-				if ui.Button(c, i18n.Text("agentTools.docs")).A11yLabel(i18n.Text("agentTools.toolDocs", "tool", tool.Name)).Small().Layout(layout.Fill()).Clicked() {
-					w.openAgentToolDocs(tool)
-				}
-			}
+			})
 		}, layout.W(70), layout.Shrink(0), layout.Middle())
 		ui.Row(c, func() {
 			if operation.pane == "" && queued == "" {
@@ -320,6 +321,10 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 		}, layout.W(26), layout.Shrink(0), layout.Middle())
 	}, layout.MinH(60), layout.Middle(), layout.Gap(10), layout.PadVH(10, 12))
 }
+
+// agentToolRowControlHeight matches the default tag height so the
+// capability tags and the row action button line up.
+const agentToolRowControlHeight = 22
 
 func agentToolPath(c *ui.Context, description, path string) {
 	ui.Tooltip(c, path, func() {

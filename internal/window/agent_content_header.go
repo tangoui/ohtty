@@ -66,8 +66,13 @@ func agentSurfaceSwitch(c *ui.Context, surface string, blocked bool, hint string
 // compactControls renders body with small controls shrunk below the tab
 // height so header and footer bars stay lighter than the tab strip.
 func compactControls(c *ui.Context, body func()) {
+	controlsAtHeight(c, compactControlHeight, body)
+}
+
+// controlsAtHeight renders body with small controls set to height.
+func controlsAtHeight(c *ui.Context, height float32, body func()) {
 	th := *c.Theme
-	th.ControlHeightSM = compactControlHeight
+	th.ControlHeightSM = height
 	ui.ConfigProvider(c).Theme(&th).Body(body)
 }
 
