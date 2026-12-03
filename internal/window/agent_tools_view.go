@@ -230,14 +230,10 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 	}
 	tool := item.Tool
 	terminalLabel, chatLabel := i18n.Text("chat.surfaceTerminal"), i18n.Text("chat.surfaceChat")
-	tagTheme := c.ThemeFor(theme.CompTag)
-	tagStyle := c.TextStyle(tagTheme.FontSizeSM, text.Regular)
-	if weight := tagTheme.Components.Tag.FontWeight; weight > 0 {
-		tagStyle.Weight = text.Weight(weight)
-	}
+	chips := newAgentToolChips(c, terminalLabel, chatLabel, i18n.Text("agentTools.docs"), i18n.Text("agentTools.install"),
+		i18n.Text("agentTools.update"), i18n.Text("chat.stop"))
 	const badgeGap = 4
-	tagPadding := 2*tagTheme.Components.Tag.PaddingInline + 2
-	badgeWidth := max(82, text.Width(terminalLabel, tagStyle)+text.Width(chatLabel, tagStyle)+2*tagPadding+badgeGap)
+	badgeWidth := 2*chips.width + badgeGap
 	ui.Row(c, func() {
 		agentBadge(c, tool.ID, 24)
 		ui.Column(c, func() {
@@ -269,21 +265,21 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 			case queued != "":
 				ui.Text(c, i18n.Text("agentTools.queued")).Size(12).Secondary().NoWrap()
 			default:
-				ui.Tag(c, terminalLabel).Color("outline")
+				chips.tag(c, terminalLabel)
 				if view.remoteHost == "" && w.chatPickerCapable(tool.ID) {
-					ui.Tag(c, chatLabel).Color("outline")
+					chips.tag(c, chatLabel)
 				}
 			}
 		}, layout.W(badgeWidth), layout.Shrink(0), layout.Gap(badgeGap), layout.Middle())
 		ui.Row(c, func() {
-			controlsAtHeight(c, agentToolRowControlHeight, func() {
+			chips.buttons(c, func() {
 				switch {
 				case operation.pane != "":
-					if ui.Button(c, i18n.Text("chat.stop")).Small().Layout(layout.Fill()).Clicked() {
+					if ui.Button(c, i18n.Text("chat.stop")).Small().Layout(layout.MinW(chips.width)).Clicked() {
 						w.interruptAgentTool(operation)
 					}
 				case queued != "":
-					if ui.Button(c, i18n.Text("agentTools.cancelQueue")).Small().Layout(layout.Fill()).Clicked() {
+					if ui.Button(c, i18n.Text("agentTools.cancelQueue")).Small().Layout(layout.MinW(chips.width)).Clicked() {
 						view.queued = slices.DeleteFunc(view.queued, func(item queuedAgentTool) bool {
 							if item.plan.ID != queued {
 								return false
@@ -296,24 +292,24 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 						c.Invalidate()
 					}
 				case !installed && !teams:
-					if ui.Button(c, i18n.Text("agentTools.install")).A11yLabel(i18n.Text("agentTools.installTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Disabled(view.pending).Clicked() {
+					if ui.Button(c, i18n.Text("agentTools.install")).A11yLabel(i18n.Text("agentTools.installTool", "tool", tool.Name)).Small().Layout(layout.MinW(chips.width)).Disabled(view.pending).Clicked() {
 						w.previewAgentTool(item, "install")
 					}
 				case item.Update != "":
-					if ui.Button(c, i18n.Text("agentTools.update")).A11yLabel(i18n.Text("agentTools.updateTool", "tool", tool.Name)).Small().Layout(layout.Fill()).Primary().Disabled(view.pending).Clicked() {
+					if ui.Button(c, i18n.Text("agentTools.update")).A11yLabel(i18n.Text("agentTools.updateTool", "tool", tool.Name)).Small().Layout(layout.MinW(chips.width)).Primary().Disabled(view.pending).Clicked() {
 						w.previewAgentTool(item, "update")
 					}
 				case item.Status == "different":
-					if ui.Button(c, i18n.Text("agentTools.viewPath")).Small().Layout(layout.Fill()).Clicked() {
+					if ui.Button(c, i18n.Text("agentTools.viewPath")).Small().Layout(layout.MinW(chips.width)).Clicked() {
 						view.finding, view.diagnose = item, true
 					}
 				default:
-					if ui.Button(c, i18n.Text("agentTools.docs")).A11yLabel(i18n.Text("agentTools.toolDocs", "tool", tool.Name)).Small().Layout(layout.Fill()).Clicked() {
+					if ui.Button(c, i18n.Text("agentTools.docs")).A11yLabel(i18n.Text("agentTools.toolDocs", "tool", tool.Name)).Small().Layout(layout.MinW(chips.width)).Clicked() {
 						w.openAgentToolDocs(tool)
 					}
 				}
 			})
-		}, layout.W(70), layout.Shrink(0), layout.Middle())
+		}, layout.MinW(chips.width), layout.Shrink(0), layout.Middle())
 		ui.Row(c, func() {
 			if operation.pane == "" && queued == "" {
 				w.agentToolRowMenu(c, item, installed, teams)
@@ -322,9 +318,49 @@ func (w *Window) agentToolRow(c *ui.Context, item agent.Inventory, operation age
 	}, layout.MinH(60), layout.Middle(), layout.Gap(10), layout.PadVH(10, 12))
 }
 
-// agentToolRowControlHeight matches the default tag height so the
-// capability tags and the row action button line up.
-const agentToolRowControlHeight = 22
+// agentToolChips draws a tool row's capability tags and its action button
+// as chips of one size: the same width, height, font and corners.
+type agentToolChips struct {
+	width float32
+	th    theme.Theme // the tag theme, resolved once per row
+	style text.Style  // the tag label style
+}
+
+// agentToolChipHeight is the default tag height, which the button matches.
+const agentToolChipHeight = 22
+
+// newAgentToolChips sizes the chips to fit the widest of labels.
+func newAgentToolChips(c *ui.Context, labels ...string) agentToolChips {
+	th := *c.ThemeFor(theme.CompTag)
+	style := c.TextStyle(th.FontSizeSM, text.Regular)
+	if weight := th.Components.Tag.FontWeight; weight > 0 {
+		style.Weight = text.Weight(weight)
+	}
+	var widest float32
+	for _, label := range labels {
+		widest = max(widest, text.Width(label, style))
+	}
+	return agentToolChips{width: widest + 2*th.Components.Tag.PaddingInline + 2, th: th, style: style}
+}
+
+// tag draws an outlined tag padded out to the chip width.
+func (k agentToolChips) tag(c *ui.Context, label string) {
+	th := *c.Theme
+	th.Components.Tag.PaddingInline = max(0, (k.width-2-text.Width(label, k.style))/2)
+	ui.ConfigProvider(c).Theme(&th).Body(func() { ui.Tag(c, label).Color("outline") })
+}
+
+// buttons renders body's small buttons in the tags' size, font and corners.
+func (k agentToolChips) buttons(c *ui.Context, body func()) {
+	th := *c.Theme
+	th.ControlHeightSM = agentToolChipHeight
+	button := &th.Components.Button
+	button.ContentFontSizeSM = k.th.FontSizeSM
+	button.FontWeight = int(k.style.Weight)
+	button.RadiusSM = max(k.th.Components.Tag.Radius, 0.01)
+	button.PaddingInlineSM = k.th.Components.Tag.PaddingInline
+	ui.ConfigProvider(c).Theme(&th).Body(body)
+}
 
 func agentToolPath(c *ui.Context, description, path string) {
 	ui.Tooltip(c, path, func() {

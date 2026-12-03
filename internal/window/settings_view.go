@@ -335,7 +335,10 @@ func settingsRow(c *ui.Context, title, help string, control func()) {
 	ui.Row(c, func() {
 		ui.Column(c, func() {
 			ui.Text(c, title).Weight(text.Medium)
-			ui.Text(c, help).Size(c.Theme.FontSizeSM).Secondary()
+			// An empty help line would push a lone title above the middle.
+			if help != "" {
+				ui.Text(c, help).Size(c.Theme.FontSizeSM).Secondary()
+			}
 		}, layout.Grow(1), layout.MinW(0), layout.Gap(3))
 		control()
 	}, layout.MinH(56), layout.PadVH(9, 16), layout.Middle(), layout.Gap(12))
@@ -381,6 +384,7 @@ func (w *Window) settingsContent(c *ui.Context) {
 				})
 			},
 		)
+		w.updateSettings(c)
 		w.legacyEntrySettings(c)
 	default:
 		w.languageSettings(c)
@@ -419,7 +423,6 @@ func (w *Window) settingsContent(c *ui.Context) {
 		})
 		w.gitCommitAISettings(c)
 		w.terminalRecoverySettings(c)
-		w.updateSettings(c)
 	}
 }
 
