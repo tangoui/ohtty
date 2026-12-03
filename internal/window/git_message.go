@@ -114,9 +114,16 @@ func (w *Window) startGitMessage(draft *gitCommitDraft) {
 	}()
 }
 
-func (w *Window) gitMessageControls(c *ui.Context, draft *gitCommitDraft, staged int) {
+// gitMessageAvailable reports whether AI commit messages are offered.
+func (w *Window) gitMessageAvailable(draft *gitCommitDraft) bool {
+	return !w.state.Settings.GitCommitAI.Disabled && draft.generation.status != "disabled"
+}
+
+// gitMessageButton draws the generate (or stop) button that shares a row
+// with the amend checkbox.
+func (w *Window) gitMessageButton(c *ui.Context, draft *gitCommitDraft, staged int) {
 	g := &draft.generation
-	if w.state.Settings.GitCommitAI.Disabled || g.status == "disabled" {
+	if !w.gitMessageAvailable(draft) {
 		return
 	}
 	if g.cancel != nil {
@@ -129,6 +136,14 @@ func (w *Window) gitMessageControls(c *ui.Context, draft *gitCommitDraft, staged
 			Layout(layout.Shrink(0)).Disabled(staged == 0 || !retry).Clicked() {
 			w.startGitMessage(draft)
 		}
+	}
+}
+
+// gitMessageNotices draws the generation notices below the controls row.
+func (w *Window) gitMessageNotices(c *ui.Context, draft *gitCommitDraft) {
+	g := &draft.generation
+	if !w.gitMessageAvailable(draft) {
+		return
 	}
 	if g.truncated {
 		gitMessageNotice(c, gitText("aiTruncated"), false)

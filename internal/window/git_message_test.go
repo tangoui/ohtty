@@ -28,7 +28,9 @@ func TestGitMessageDraft(t *testing.T) {
 	}
 }
 
-func TestGitMessageNoticeFitsAboveAmend(t *testing.T) {
+// The amend checkbox and the generate button share one row; generation
+// notices sit below it, above the commit button.
+func TestGitMessageControlsShareARow(t *testing.T) {
 	previous := i18n.Current()
 	t.Cleanup(func() { i18n.SetCurrent(previous) })
 	for _, language := range []i18n.Language{i18n.Chinese, i18n.English} {
@@ -56,13 +58,21 @@ func TestGitMessageNoticeFitsAboveAmend(t *testing.T) {
 			notice := find(a11y.RoleText, gitText("ai.sign-in", "command", "codex login"))
 			truncated := find(a11y.RoleText, gitText("aiTruncated"))
 			amend := find(a11y.RoleCheckbox, gitText("amend"))
+			commit := find(a11y.RoleButton, gitText("commitCount", "count", 1))
 			if button.States&a11y.Disabled != 0 {
 				t.Fatal("generate cannot be retried after signing in")
 			}
+			middle := func(n a11y.Node) float32 { return n.Bounds.Y + n.Bounds.H/2 }
+			oneRow := middle(button)-middle(amend) >= -1 && middle(button)-middle(amend) <= 1 && button.Bounds.X > amend.Bounds.X+amend.Bounds.W
+			if language == i18n.Chinese && !oneRow || button.Bounds.X+button.Bounds.W > 220 ||
+				!oneRow && button.Bounds.Y < amend.Bounds.Y+amend.Bounds.H {
+				t.Fatalf("generate and amend are not one row: button=%+v amend=%+v", button.Bounds, amend.Bounds)
+			}
+			rowBottom := max(button.Bounds.Y+button.Bounds.H, amend.Bounds.Y+amend.Bounds.H)
 			for _, message := range []a11y.Node{notice, truncated} {
-				if message.Bounds.H <= 0 || message.Bounds.Y < button.Bounds.Y+button.Bounds.H ||
-					message.Bounds.Y+message.Bounds.H > amend.Bounds.Y || message.Bounds.X+message.Bounds.W > 220 {
-					t.Fatalf("AI status overlaps the composer: button=%+v notice=%+v amend=%+v", button.Bounds, message.Bounds, amend.Bounds)
+				if message.Bounds.H <= 0 || message.Bounds.Y < rowBottom ||
+					message.Bounds.Y+message.Bounds.H > commit.Bounds.Y || message.Bounds.X+message.Bounds.W > 220 {
+					t.Fatalf("AI status overlaps the composer: row bottom=%v notice=%+v commit=%+v", rowBottom, message.Bounds, commit.Bounds)
 				}
 			}
 		})

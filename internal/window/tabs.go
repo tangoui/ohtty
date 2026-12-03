@@ -164,7 +164,12 @@ func (w *Window) openInspectionTabIn(kind model.TabKind, relative []byte, sessio
 	if tab := w.currentTab(w.state.Session(w.view.session)); !sessionDirectory && tab != nil && tab.IsTerminal() {
 		req.PaneID = w.recentTerminalPane()
 	}
-	w.requestInspection("tabs:open", req, func(reply inspectionReply) {
+	// Scoped: the sidebar menu selects a row just before opening, and the
+	// tab bar's inspection reset for that row must not cancel this request.
+	remote, session, origin := w.client, w.view.session, w.view.tab
+	w.requestInspectionScoped("tabs:open", req, nil, func() bool {
+		return w.client == remote && w.view.session == session && w.view.tab == origin
+	}, func(reply inspectionReply) {
 		if reply.err != nil {
 			w.reportProblem(reply.err.Error())
 			return

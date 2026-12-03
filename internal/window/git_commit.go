@@ -108,11 +108,16 @@ func (w *Window) gitCommitComposer(c *ui.Context) {
 		if gitCommitSubjectLong(draft.message) {
 			ui.Text(c, gitText("longSubject")).Size(c.Theme.FontSizeSM).Secondary().Ellipsis().Layout(layout.MinW(0))
 		}
-		w.gitMessageControls(c, draft, count)
-		amend := draft.amend
-		if ui.Checkbox(c, gitText("amend"), &amend).Disabled(head == "" || g.workbench.busy || g.workbench.mode == ipc.GitWriteTerminal).Changed() {
-			w.setGitAmend(draft, amend)
-		}
+		ui.Row(c, func() {
+			amend := draft.amend
+			if ui.Checkbox(c, gitText("amend"), &amend).Disabled(head == "" || g.workbench.busy || g.workbench.mode == ipc.GitWriteTerminal).Changed() {
+				w.setGitAmend(draft, amend)
+			}
+			ui.Spacer(c)
+			w.gitMessageButton(c, draft, count)
+			// Long labels (English) wrap the button below a narrow panel's checkbox.
+		}, layout.Middle(), layout.Gap(8), layout.WrapItems(), layout.MinW(0), layout.Shrink(0))
+		w.gitMessageNotices(c, draft)
 		button := gitText("commitCount", "count", count)
 		if draft.amend {
 			button = gitText("amendCommit")

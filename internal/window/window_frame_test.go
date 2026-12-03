@@ -154,7 +154,8 @@ func TestSidebarHeaderMovesFramelessWindow(t *testing.T) {
 	f := &framedWindow{w: 300, h: 200}
 	r := runFramed(t, f, w.sidebarHeader)
 	logo, ok := f.node(a11y.RoleImage, "ohtty")
-	if !ok || logo.X < ui.ResizeBorder || logo.X+logo.W > 120 || logo.Y+logo.H/2 != 19 {
+	// Centered in the title row, which macOS shortens to its traffic lights.
+	if middle := (workspaceTitleHeight - titleControlBottomInset()) / 2; !ok || logo.X < ui.ResizeBorder || logo.X+logo.W > 120 || logo.Y+logo.H/2 != middle {
 		t.Fatalf("app icon %+v, %v", logo, ok)
 	}
 	press(t, r, geom.Pt(logo.X+logo.W/2, logo.Y+logo.H/2))

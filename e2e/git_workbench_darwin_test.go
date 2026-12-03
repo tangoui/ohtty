@@ -320,8 +320,8 @@ printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","del
 		generate.ClickPointer()
 		notice := win.Find(a11y.RoleText, "请在终端运行 claude auth login 登录，再试一次。").Bounds()
 		amend := win.Find(a11y.RoleCheckbox, "修改上次").Bounds()
-		if notice.Y+notice.H > amend.Y {
-			t.Fatalf("AI notice covers amend: notice=%+v amend=%+v", notice, amend)
+		if notice.Y < amend.Y+amend.H {
+			t.Fatalf("AI notice is not below the amend row: notice=%+v amend=%+v", notice, amend)
 		}
 		if dir := os.Getenv("OHTTY_T64_AI_EVIDENCE"); dir != "" {
 			win.Move(4, 4)
