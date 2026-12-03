@@ -26,6 +26,15 @@ func agentBadge(c *ui.Context, id agent.ID, size float32) {
 	})
 }
 
+// glyphBadge draws a line icon on the same rounded tile as agentBadge, so
+// rows that mix agent marks and tab-kind icons line up at one visual size.
+func glyphBadge(c *ui.Context, glyph *icon.Icon, size float32) {
+	ui.Div(c, layout.Size(size, size), layout.Center(), layout.Middle(), layout.Shrink(0)).A11yHidden().
+		Bg(c.Theme.ItemHoverBg).Radius(size / 4).Body(func() {
+		ui.Icon(c, glyph).Size(size * 0.72).Color(c.Theme.TextSecondary)
+	})
+}
+
 func agentMenuIcon(c *ui.Context, id agent.ID) *icon.Icon {
 	mark := agent.Icon(id)
 	if img := mark.Image(c.Theme.Dark, int(math.Ceil(float64(c.PixelScale()*16/24)))); img != nil {

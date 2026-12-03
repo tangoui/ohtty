@@ -456,7 +456,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 					case len(s.Tabs) == 0 || s.Tabs[0].IsTerminal():
 						w.terminalStatusDot(c, state, w.sessionSSHHost(s))
 					default:
-						ui.Icon(c, identity.glyph).Size(workspaceAgentIconSize).Color(c.Theme.TextSecondary)
+						glyphBadge(c, identity.glyph, workspaceAgentIconSize)
 					}
 					switch {
 					case w.renameID == s.ID:

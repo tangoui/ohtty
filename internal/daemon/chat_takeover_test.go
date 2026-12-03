@@ -41,6 +41,9 @@ func TestTakeoverSendsEnterOnlyForExactExitCommand(t *testing.T) {
 		want                  bool
 	}{
 		{"idle", "› ", "", true},
+		{"idle placeholder", "› \x1b[2mAsk Codex to do anything\x1b[0m\x1b[1;3H", "", true},
+		{"draft after cursor", "› Ask Codex to do anything\x1b[1;3H", "", false},
+		{"placeholder with slash command", "› /quit\x1b[2mAsk Codex\x1b[0m\x1b[1;8H", "/quit", false},
 		{"working", "Working (esc to interrupt)\r\n› ", "", false},
 		{"input before cursor", "› unfinished", "", false},
 		{"confirmed slash command", "› /quit", "/quit", true},

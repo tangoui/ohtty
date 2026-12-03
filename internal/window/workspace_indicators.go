@@ -40,7 +40,7 @@ func (w *Window) workspaceTabIcon(c *ui.Context, entry conversationTab, brand ag
 	case entry.tab.IsTerminal():
 		w.terminalStatusDot(c, status, entry.tab.HostID)
 	default:
-		ui.Icon(c, tabKindIcon(entry.tab.Kind)).Size(workspaceAgentIconSize).Color(c.Theme.TextSecondary)
+		glyphBadge(c, tabKindIcon(entry.tab.Kind), workspaceAgentIconSize)
 	}
 }
 

@@ -39,7 +39,7 @@ func (c Config) previewPrimary(agent string, undo bool, readConfig configReader)
 	paths := []string{filepath.Join(c.Home, ".claude", "settings.json"), filepath.Join(codex, "hooks.json"), filepath.Join(codex, "config.toml")}
 	// Quote only the executable. The agent argument is a fixed literal.
 	commands := []string{c.notifyCommand("claude"), c.notifyCommand("codex")}
-	events := [][]string{{"Notification", "Stop", "PreToolUse", "PostToolUse", "PermissionRequest"}, {"PermissionRequest", "PostToolUse"}}
+	events := [][]string{{"Notification", "Stop", "PreToolUse", "PostToolUse", "PermissionRequest"}, {"SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest", "PostToolUse"}}
 	var changes []Change
 	for index, path := range paths {
 		if (agent == "claude" && index != 0) || (agent == "codex" && index == 0) {

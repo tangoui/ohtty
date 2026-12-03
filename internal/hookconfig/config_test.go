@@ -53,6 +53,13 @@ trusted_hash="old"
 	if got := hookCommands(t, b, "permission_request"); len(got) != 3 || !slices.Equal(got[:2], []string{"existing approval A", "existing approval B"}) || !strings.HasSuffix(got[2], " notify codex") {
 		t.Fatalf("Codex hooks %s", b)
 	}
+	// Codex 0.17x TUI sessions do not always run the legacy notify program, so
+	// completion, identity and prompt tracking also come from global hooks.
+	for _, event := range []string{"stop", "session_start", "user_prompt_submit"} {
+		if got := hookCommands(t, b, event); len(got) != 1 || !strings.HasSuffix(got[0], " notify codex") {
+			t.Fatalf("Codex %s hooks %v in %s", event, got, b)
+		}
+	}
 	b, _ = os.ReadFile(claudePath)
 	if notification, stop := hookCommands(t, b, "Notification"), hookCommands(t, b, "Stop"); len(notification) != 2 || len(stop) != 2 || notification[0] != "existing notify" || stop[0] != "existing stop" {
 		t.Fatalf("Claude hooks %s", b)

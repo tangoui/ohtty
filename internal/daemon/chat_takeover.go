@@ -134,9 +134,24 @@ func (t *terminal) takeoverPromptLocked(provider model.CommandKind, command stri
 	case model.Claude:
 		return slashComposer(before, after, "❯", command, "")
 	case model.Codex:
+		// An empty Codex composer shows a faint, rotating hint after the
+		// caret ("Ask Codex to do anything", …). Typed drafts are not faint.
+		if command == "" && after != "" && faintCells(screen, cells[x:]) {
+			after = ""
+		}
 		return slashComposer(before, after, "›", command, "")
 	}
 	return false
+}
+
+// faintCells reports whether every visible character in cells is drawn faint.
+func faintCells(screen *vt.Screen, cells []vt.Cell) bool {
+	for _, cell := range cells {
+		if cell.Rune != 0 && cell.Rune != ' ' && screen.Styles().Get(cell.Style).Attr&vt.AttrFaint == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func takeoverText(cells []vt.Cell) string {
