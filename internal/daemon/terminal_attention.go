@@ -87,6 +87,7 @@ func (d *Daemon) finishShellAgentLocked(t *terminal, at time.Time) {
 		return
 	}
 	pane.AgentStoppedAt = at
+	pane.Working = false
 	d.discardFilesAIPaneLocked(t.paneID)
 	if err := d.save(d.state.Clone()); err != nil {
 		return
@@ -104,6 +105,9 @@ func (d *Daemon) updateForegroundLocked(t *terminal, program, development string
 	}
 	pane.Foreground = program
 	pane.LastActivity = at
+	if program == "" {
+		pane.Working = false
+	}
 	if program != "" {
 		switch {
 		case development != "":
@@ -190,8 +194,9 @@ func (d *Daemon) scanApproval(t *terminal) {
 	}
 	latest := d.state.Attention.Latest[t.paneID]
 	t.mu.Lock()
-	quiet := time.Since(t.lastOutput) >= idle && !t.lastOutput.IsZero()
-	if t.retired || t.stopped || !quiet && !latest.Guessed && latest.Reason != model.Inferred {
+	lastOutput := t.lastOutput
+	quiet := time.Since(lastOutput) >= idle && !lastOutput.IsZero()
+	if t.retired || t.stopped {
 		t.mu.Unlock()
 		return
 	}
@@ -211,6 +216,10 @@ func (d *Daemon) scanApproval(t *terminal) {
 		text.WriteByte('\n')
 	}
 	t.mu.Unlock()
+	d.trackWorkingLocked(t, owner.Pane(t.paneID), latest, text.String(), lastOutput)
+	if !quiet && !latest.Guessed && latest.Reason != model.Inferred {
+		return
+	}
 	current := text.String()
 	var reason model.Reason
 	var key string

@@ -438,8 +438,11 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 						}
 						// Unfolded, the tab rows below name the alert; repeating it here
 						// would show the same tag twice.
-						if state.attention && !(sidebarHasChildren(s) && w.sessionExpanded(s.ID)) {
+						unfolded := sidebarHasChildren(s) && w.sessionExpanded(s.ID)
+						if state.attention && !unfolded {
 							statusTag(c, state)
+						} else if state.working && !unfolded {
+							workingSpinner(c, state.label)
 						} else if meta != "" {
 							ui.Text(c, meta).Size(11).Color(c.Theme.TextTertiary).NoWrap().Layout(layout.Shrink(0))
 						}

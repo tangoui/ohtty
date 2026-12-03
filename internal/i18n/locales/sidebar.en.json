@@ -156,6 +156,7 @@
   "sidebar.revealInFileManager": "Show in File Manager",
   "sidebar.revealInFinder": "Show in Finder",
   "sidebar.running": "Running",
+  "sidebar.working": "Working",
   "sidebar.searchShortcut": "Search / Command Palette {shortcut}",
   "sidebar.selectAll": "Select All",
   "sidebar.sendToAI": "Send to AI",

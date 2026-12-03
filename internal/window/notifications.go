@@ -166,7 +166,12 @@ func durationInput(c *ui.Context, label string, dst *int, fallback int) {
 }
 
 func (w *Window) appearance(pane model.Pane) statusAppearance {
-	if e, ok := w.attention.Latest[pane.ID]; ok {
+	e, ok := w.attention.Latest[pane.ID]
+	if pane.Working && pane.Status == model.Running &&
+		(!ok || !e.Unread && e.Reason != model.Approval && e.Reason != model.Answer && e.Reason != model.Inferred) {
+		return workingAppearance()
+	}
+	if ok {
 		state := paneAppearance(pane, map[model.Reason]activityState{model.Approval: activityApproval, model.Answer: activityAnswer, model.Inferred: activityInferred, model.Done: activityDone}[e.Reason])
 		if e.Reason == model.Failure {
 			state = paneAppearance(model.Pane{Status: model.Exited, ExitCode: e.ExitCode}, 0)

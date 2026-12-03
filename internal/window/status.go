@@ -35,6 +35,7 @@ type statusAppearance struct {
 	shape              markerShape
 	attention, waiting bool
 	exited             bool
+	working            bool // the agent is in the middle of a turn
 	priority           int
 }
 
@@ -64,6 +65,12 @@ func paneAppearance(p model.Pane, activity activityState) statusAppearance {
 	default:
 		return statusAppearance{label: i18n.Text("sidebar.idle")}
 	}
+}
+
+// workingAppearance marks an agent in the middle of a turn. It ranks below
+// unread results and requests, and above a plain running process.
+func workingAppearance() statusAppearance {
+	return statusAppearance{label: i18n.Text("sidebar.working"), tag: "processing", working: true, priority: 60}
 }
 
 func (w *Window) sessionAppearance(s model.Session) statusAppearance {

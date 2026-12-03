@@ -98,9 +98,18 @@ func (w *Window) terminalStatusDot(c *ui.Context, status statusAppearance, hostI
 	}, layout.Size(workspaceAgentIconSize, workspaceAgentIconSize), layout.Center(), layout.Middle(), layout.Shrink(0)).A11yHidden()
 }
 
+// workingSpinner turns for as long as an agent works on a turn.
+func workingSpinner(c *ui.Context, label string) {
+	ui.Tooltip(c, label, func() {
+		ui.Spin(c).Indicator(lucide.LoaderCircle).IndicatorSize(12)
+	})
+}
+
 func sidebarStatusMarker(c *ui.Context, status statusAppearance) {
 	// A tooltip names the bare mark, which alone does not say what to do.
 	switch {
+	case status.working:
+		workingSpinner(c, status.label)
 	case status.attention:
 		// An unread alert names itself, as on the session row.
 		statusTag(c, status)

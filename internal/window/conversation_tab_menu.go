@@ -190,7 +190,7 @@ func (w *Window) conversationStatus(entry conversationTab) statusAppearance {
 			return status
 		}
 		if view := w.chats[entry.tab.ConversationID]; view != nil && view.host != nil && view.host.Working {
-			return paneAppearance(model.Pane{Status: model.Running}, 0)
+			return workingAppearance()
 		}
 		return status
 	}

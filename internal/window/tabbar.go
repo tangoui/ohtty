@@ -267,6 +267,9 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 		} else {
 			label.Secondary()
 		}
+		if state.working {
+			workingSpinner(c, state.label)
+		}
 		if entry.Kind == model.FilesTab && w.view.tab == id && w.inspection.files.editorDirty() {
 			ui.Text(c, "●").Size(9).Color(c.Theme.Primary.Base)
 		}

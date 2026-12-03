@@ -102,6 +102,10 @@ type Pane struct {
 	CurrentDirRemote bool        `json:"currentDirRemote,omitempty"`
 	InterruptedAt    time.Time   `json:"interruptedAt,omitzero"`
 	RecoveryPaused   bool        `json:"recoveryPaused,omitempty"`
+	// Working is set while the pane's agent is in the middle of a turn: from
+	// a submitted prompt (or its busy line on screen) until it finishes,
+	// asks, fails or goes quiet without the busy line.
+	Working bool `json:"working,omitempty"`
 }
 
 type Node struct {

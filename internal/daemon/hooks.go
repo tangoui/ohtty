@@ -48,6 +48,7 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	if pane == nil || pane.Status != model.Running {
 		return fmt.Errorf("%w: the pane is not running", ipc.ErrProtocol)
 	}
+	wasWorking := pane.Working
 	provider := agentcatalog.ID(report.Agent)
 	if pane.ForkedFrom != "" && pane.ForkedFrom == report.AgentID {
 		return nil
@@ -77,18 +78,19 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	}
 	if report.Prompt {
 		terminal.hookReports.prompt()
-		if bindIdentity && pane.AgentID != d.state.Session(sessionID).Pane(paneID).AgentID {
-			if err := d.save(next); err != nil {
-				return err
-			}
-		}
+		terminal.turnSawBusy = false
+		pane.Working = true
 		d.startFilesAIRoundLocked(terminal, report.Agent, report.TurnID, time.Now(), true)
+		// A new turn supersedes the previous turn's alert from the same agent.
 		current := next.Attention.Latest[paneID]
-		if current.Source == string(report.Agent) && (current.Reason == model.Approval || current.Reason == model.Answer) {
+		if current.Source == string(report.Agent) && (current.Reason == model.Approval || current.Reason == model.Answer ||
+			current.Reason == model.Done || current.Reason == model.TerminalNotice) {
 			next.Attention.Forget(paneID)
-			return d.saveAttention(next, true)
+			next.Attention.Revision++
+		} else if wasWorking && !bindIdentity {
+			return nil
 		}
-		return nil
+		return d.save(next)
 	}
 	if report.AgentID == "" {
 		report.AgentID = pane.AgentID
@@ -104,6 +106,7 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		}
 		next.Attention.Forget(paneID)
 		terminal.lastApproval = string(model.Answer)
+		pane.Working = true
 	} else if report.ClearApproval {
 		current := next.Attention.Latest[paneID]
 		// Claude clears questions with ClearAnswer; other agents report the
@@ -112,6 +115,7 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		if current.Source == string(report.Agent) && (current.Reason == model.Approval || current.Reason == model.Inferred || answer) &&
 			(current.ToolUseID == "" || report.ToolUseID == "" || current.ToolUseID == report.ToolUseID) {
 			next.Attention.Forget(paneID)
+			pane.Working = true
 		} else {
 			return nil
 		}
@@ -132,6 +136,7 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 			report.Agent == model.Claude && report.Reason == model.Answer && report.ToolUseID == "" {
 			return nil
 		}
+		pane.Working = false
 		tabID := ""
 		if tab := next.Session(sessionID).TabForPane(paneID); tab != nil {
 			tabID = tab.ID
@@ -140,7 +145,13 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 			Reason: report.Reason, Source: string(report.Agent), Summary: model.SafeSummary(report.Summary), At: time.Now(),
 			ToolUseID: report.ToolUseID}, d.isFocused(paneID))
 	}
-	if err := d.saveAttention(next, true); err != nil {
+	if pane.Working != wasWorking {
+		// The pane changed too; save broadcasts the state and the alerts.
+		next.Attention.Revision++
+		if err := d.save(next); err != nil {
+			return err
+		}
+	} else if err := d.saveAttention(next, true); err != nil {
 		return err
 	}
 	if !report.ClearApproval && report.Reason == model.Done {

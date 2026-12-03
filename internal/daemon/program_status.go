@@ -124,6 +124,13 @@ func (d *Daemon) handleProgramStatus(t *terminal, statuses []programStatus) {
 			continue
 		}
 		_ = d.receiveHook(t.sessionID, t.paneID, report)
+		if report.ClearApproval {
+			d.mu.Lock()
+			if d.terminals[t.paneID] == t {
+				d.setWorkingLocked(t, status.state == "working")
+			}
+			d.mu.Unlock()
+		}
 	}
 }
 

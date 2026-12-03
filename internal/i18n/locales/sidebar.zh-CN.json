@@ -152,6 +152,7 @@
   "sidebar.revealInFileManager": "在文件管理器中显示",
   "sidebar.revealInFinder": "在 Finder 中显示",
   "sidebar.running": "运行中",
+  "sidebar.working": "工作中",
   "sidebar.searchShortcut": "搜索 / 命令面板 {shortcut}",
   "sidebar.selectAll": "全选",
   "sidebar.sendToAI": "交给 AI",
