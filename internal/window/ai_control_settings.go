@@ -2,6 +2,7 @@ package window
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/client"
@@ -126,7 +127,12 @@ func (w *Window) aiActivitySettings(c *ui.Context) {
 				description += " · " + entry.Target
 			}
 			settingsRow(c, entry.Tool, description, func() {
-				ui.Text(c, entry.Outcome).Secondary()
+				label := ui.Text(c, aiOutcomeLabel(entry.Outcome))
+				if entry.Outcome == "ok" {
+					label.Secondary()
+				} else {
+					label.Color(c.Theme.Warning.Text)
+				}
 			})
 		})
 	}
@@ -177,4 +183,18 @@ func aiClientName(name string) string {
 		return i18n.Text("aiControl.externalName")
 	}
 	return name
+}
+
+// aiOutcomeCodes are the result codes an AI call can end with (daemon
+// aiError codes, and "ok").
+var aiOutcomeCodes = []string{"ok", "busy", "cancelled", "denied", "disabled", "git", "history_unavailable",
+	"internal", "invalid_arguments", "invalid_request", "not_found", "operation_failed", "permission_denied",
+	"read_only", "target_changed", "terminal_busy", "timeout", "too_large", "unknown_tool"}
+
+// aiOutcomeLabel names an audit entry's result for people.
+func aiOutcomeLabel(code string) string {
+	if slices.Contains(aiOutcomeCodes, code) {
+		return i18n.Text("aiControl.outcome." + code)
+	}
+	return i18n.Text("aiControl.outcome.unknown", "code", code)
 }

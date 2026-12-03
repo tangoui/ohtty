@@ -96,10 +96,11 @@ func shapeMenuTrigger(c *ui.Context, title, label string, glyph *icon.Icon, sele
 	var pictogram *ui.IconW
 	var caption *ui.Label
 	button := ui.Row(c, func() {
-		pictogram = ui.Icon(c, glyph).Size(12).Color(color)
+		// A labelled trigger reads like a dropdown: the view, then its chevron.
 		if title != "" {
 			caption = ui.Text(c, title).Size(c.Theme.FontSizeSM).Weight(text.Regular).Color(color).NoWrap()
 		}
+		pictogram = ui.Icon(c, glyph).Size(12).Color(color)
 	}, layout.H(20), layout.Center(), layout.Shrink(0), layout.Gap(3), padding).
 		Semantics(a11y.RoleButton, label).Border(1, c.Theme.BorderSecondary).Radius(c.Theme.RadiusSM)
 	action := button.Focusable(input.CursorPointer)

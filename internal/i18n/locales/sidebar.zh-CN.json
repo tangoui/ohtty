@@ -181,5 +181,8 @@
   },
   "sidebar.verticalSplit": "上下分屏",
   "sidebar.viewMode": "显示方式",
-  "sidebar.waitingForConversationID": "等待终端中的 Agent 提供可续接的对话 ID"
+  "sidebar.waitingForConversationID": "等待终端中的 Agent 提供可续接的对话 ID",
+  "sidebar.attentionHint": "Agent 跑完或在等你确认。点下面的会话去看，看过就会清除。",
+  "sidebar.readAllAttention": "全部已读",
+  "sidebar.doneHint": "已跑完，点开查看结果"
 }

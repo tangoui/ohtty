@@ -73,7 +73,7 @@ func (w *Window) aiMCPSettings(c *ui.Context) {
 						A11yLabel(i18n.Text("aiControl.previewInstallClient", "client", client.label)).Clicked() {
 						w.previewAIMCP(client.id, false)
 					}
-					if ui.Button(c, i18n.Text("aiControl.previewRemove")).Small().Disabled(w.aiMCP.busy).
+					if status.Entry != "" && ui.Button(c, i18n.Text("aiControl.previewRemove")).Small().Disabled(w.aiMCP.busy).
 						A11yLabel(i18n.Text("aiControl.previewRemoveClient", "client", client.label)).Clicked() {
 						w.previewAIMCP(client.id, true)
 					}

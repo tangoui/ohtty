@@ -245,3 +245,12 @@ func (w *Window) requestCloseSession(id string) {
 		next(false)
 	}
 }
+
+// readAllSidebarAttention marks every session in the attention section read.
+func (w *Window) readAllSidebarAttention(sessions []model.Session) {
+	var panes []model.Pane
+	for _, s := range sessions {
+		panes = append(panes, s.AllPanes()...)
+	}
+	w.readSidebarAttention(panes)
+}

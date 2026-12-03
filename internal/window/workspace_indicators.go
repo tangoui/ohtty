@@ -2,6 +2,7 @@ package window
 
 import (
 	"github.com/tangoui/ohtty/internal/agent"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/icon/lucide"
@@ -79,12 +80,17 @@ func (w *Window) terminalStatusDot(c *ui.Context, status statusAppearance, hostI
 }
 
 func sidebarStatusMarker(c *ui.Context, status statusAppearance) {
+	// A tooltip names the bare mark, which alone does not say what to do.
 	switch {
 	case status.sidebarProblem():
-		ui.Div(c, layout.Size(workspaceDotSize, workspaceDotSize), layout.Shrink(0)).
-			Bg(c.Theme.Error.Base).Radius(workspaceDotSize / 2).A11yHidden()
+		ui.Tooltip(c, status.label, func() {
+			ui.Div(c, layout.Size(workspaceDotSize, workspaceDotSize), layout.Shrink(0)).
+				Bg(c.Theme.Error.Base).Radius(workspaceDotSize / 2).A11yHidden()
+		})
 	case status.sidebarDone():
-		ui.Icon(c, lucide.Check).Size(12).Color(c.Theme.TextTertiary)
+		ui.Tooltip(c, i18n.Text("sidebar.doneHint"), func() {
+			ui.Icon(c, lucide.Check).Size(12).Color(c.Theme.TextTertiary)
+		})
 	}
 }
 

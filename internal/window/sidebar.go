@@ -67,17 +67,33 @@ func (w *Window) sidebar(c *ui.Context) {
 					unread = len(attention)
 				}
 				sidebarSection(c, prefs.cardsFor("attention"), prefs, true, func() {
-					heading, action := captionRow(c, i18n.Text("sidebar.attentionCount", "count", unread),
-						i18n.Text("sidebar.attentionDescription", "count", unread), lucide.Bell, text.Semibold, c.Theme.Error.Base)
-					if action.Clicked {
-						w.toggleGroup("attention")
-					}
+					var heading *ui.Box
+					ui.Row(c, func() {
+						var action ui.Interaction
+						ui.Tooltip(c, i18n.Text("sidebar.attentionHint"), func() {
+							heading, action = captionRow(c, i18n.Text("sidebar.attentionCount", "count", unread),
+								i18n.Text("sidebar.attentionDescription", "count", unread), lucide.Bell, text.Semibold, c.Theme.Error.Base)
+						}).Style(layout.Grow(1), layout.MinW(0))
+						if action.Clicked {
+							w.toggleGroup("attention")
+						}
+						if captionButton(c, i18n.Text("sidebar.readAllAttention"), i18n.Text("sidebar.readAllAttention"), nil, text.Regular, c.Theme.TextSecondary) {
+							w.readAllSidebarAttention(attention)
+						}
+					}, layout.Middle(), layout.Gap(4))
 					w.sidebarContextFor(c, heading.ID(), func() ([]ui.MenuItem, func(string)) {
 						label := i18n.Text("sidebar.collapseAttention")
 						if w.collapsedGroups["attention"] {
 							label = i18n.Text("sidebar.expandAttention")
 						}
-						return []ui.MenuItem{{Key: "fold", Label: label}}, func(string) { w.toggleGroup("attention") }
+						return []ui.MenuItem{{Key: "fold", Label: label}, {Key: "read", Label: i18n.Text("sidebar.readAllAttention"), Icon: lucide.Check}},
+							func(key string) {
+								if key == "read" {
+									w.readAllSidebarAttention(attention)
+								} else {
+									w.toggleGroup("attention")
+								}
+							}
 					})
 					if !w.collapsedGroups["attention"] {
 						if test.Unread {

@@ -187,5 +187,8 @@
   },
   "sidebar.verticalSplit": "Vertical Split",
   "sidebar.viewMode": "View As",
-  "sidebar.waitingForConversationID": "Waiting for the terminal agent to provide a resumable conversation ID."
+  "sidebar.waitingForConversationID": "Waiting for the terminal agent to provide a resumable conversation ID.",
+  "sidebar.attentionHint": "Agents that finished or are waiting for you. Open a session below to see it; it clears once seen.",
+  "sidebar.readAllAttention": "Mark all read",
+  "sidebar.doneHint": "Finished · open it to see the result"
 }
