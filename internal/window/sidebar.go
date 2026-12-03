@@ -436,7 +436,9 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 						if w.attention.Latest[model.HookTestKey(s.ID)].Unread {
 							ui.Tag(c, i18n.Text("hooks.testBadge")).Color("secondary").Size(ui.Small)
 						}
-						if state.attention {
+						// Unfolded, the tab rows below name the alert; repeating it here
+						// would show the same tag twice.
+						if state.attention && !(sidebarHasChildren(s) && w.sessionExpanded(s.ID)) {
 							statusTag(c, state)
 						} else if meta != "" {
 							ui.Text(c, meta).Size(11).Color(c.Theme.TextTertiary).NoWrap().Layout(layout.Shrink(0))

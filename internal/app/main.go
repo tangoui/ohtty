@@ -233,6 +233,12 @@ func run() (runErr error) {
 				}
 			}
 			openWindow(cfg)
+			// macOS draws the Dock badge only for an app allowed to badge,
+			// and so far only the daemon's bundle asked. Ask once for this
+			// bundle too, as the daemon does.
+			if badge := newNotificationAuthorization(app, cfg.profile.Root); badge != nil {
+				_ = badge.requestUndetermined(false)
+			}
 		})
 	}
 	return app.Run()
