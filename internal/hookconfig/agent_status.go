@@ -131,6 +131,11 @@ func (c Config) PreviewAgentChange(agent string, undo bool) ([]Change, error) {
 		change := &changes[i]
 		old := files[change.Path]
 		change.Before, change.existed = old.Before, old.existed
+		// A simulated removal can select a creation mode. An update must
+		// validate and preserve the permissions of the real file.
+		if old.existed {
+			change.mode = old.mode
+		}
 		delete(replacements, change.Path)
 	}
 	for _, change := range replacements {
@@ -203,7 +208,7 @@ func (c Config) previousTarget(agent string, files hookSnapshot) (string, []Chan
 					hookTargets(command, agent, add)
 				}
 			}
-		case ".js", ".ts":
+		case ".js", ".ts", ".cjs":
 			if _, body, ok := bytes.Cut(file.Before, []byte("spawn(")); ok {
 				var program string
 				if json.NewDecoder(bytes.NewReader(body)).Decode(&program) == nil {

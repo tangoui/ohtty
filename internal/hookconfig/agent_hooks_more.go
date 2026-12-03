@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -135,12 +136,34 @@ func (c Config) previewMoreAgents(agent string, undo bool,
 			// Cline runs the executable named after the event; the event name
 			// reaches ohtty through OHTTY_HOOK_EVENT.
 			script := fmt.Sprintf("#!/bin/sh\n# %s\nOHTTY_HOOK_EVENT=%s exec %s\n", marker, event, command)
-			created, err := managed(filepath.Join(dir, event), []byte(script))
+			path := filepath.Join(dir, event)
+			if runtime.GOOS == "windows" {
+				// Cline CLI discovers both filenames. Retire only our exact
+				// legacy shell script so the same event does not fire twice.
+				legacy, err := change(path, func(before []byte) ([]byte, error) {
+					if bytes.Equal(before, []byte(script)) {
+						return nil, nil
+					}
+					return before, nil
+				})
+				if err != nil {
+					return nil, err
+				}
+				changes = append(changes, legacy...)
+				path += ".cjs"
+				script = fmt.Sprintf(`// %s
+const { spawn } = require("node:child_process");
+process.env.OHTTY_HOOK_EVENT = %s;
+const child = spawn(%s, ["notify", "cline"], { stdio: "inherit", windowsHide: true });
+child.on("exit", code => { process.exitCode = code ?? 1; });
+`, marker, jsonString(event), jsonString(c.Executable))
+			}
+			created, err := managed(path, []byte(script))
 			if err != nil {
 				return nil, err
 			}
 			for i := range created {
-				if !created[i].existed {
+				if runtime.GOOS != "windows" && !created[i].existed {
 					created[i].mode = 0700
 				}
 			}

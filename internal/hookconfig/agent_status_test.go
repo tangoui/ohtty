@@ -85,3 +85,35 @@ func TestAgentHookApplyRejectsConcurrentEdit(t *testing.T) {
 		t.Fatalf("concurrent edit = %s, %v", data, err)
 	}
 }
+
+func TestClineUpdatePreservesPreviewMode(t *testing.T) {
+	c := Config{Home: t.TempDir(), Root: t.TempDir(), Isolated: true}
+	c.Executable = filepath.Join(c.Home, "old", testExecutableName())
+	changes, err := c.PreviewAgentChange("cline", false)
+	if err != nil || len(changes) != len(clineEvents) {
+		t.Fatalf("install: %v, %v", changes, err)
+	}
+	for _, change := range changes {
+		// Use a non-default executable mode so Unix also exercises the update bug.
+		if err := write(change.Path, change.After, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.Executable = filepath.Join(c.Home, "new", testExecutableName())
+	changes, err = c.PreviewAgentChange("cline", false)
+	if err != nil || len(changes) != len(clineEvents) {
+		t.Fatalf("update: %v, %v", changes, err)
+	}
+	for i, change := range changes {
+		name := clineEvents[i]
+		if runtime.GOOS == "windows" {
+			name += ".cjs"
+		}
+		if filepath.Base(change.Path) != name {
+			t.Errorf("path %s, want %s", change.Path, name)
+		}
+		if err := validate(change); err != nil {
+			t.Error(err)
+		}
+	}
+}
