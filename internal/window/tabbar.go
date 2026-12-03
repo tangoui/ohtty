@@ -259,9 +259,9 @@ func (w *Window) drawTab(c *ui.Context, s model.Session, projection conversation
 			return
 		}
 		w.workspaceTabIcon(c, projection, w.tabVisualAgent(s, projection), state)
-		// Center the x-height within the pill instead of the font line box.
-		label := ui.Text(c, title).Size(c.Theme.FontSizeSM).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0),
-			layout.Margin(geom.Insets{Bottom: 2}))
+		// The small title font's line box already centers its glyphs in the pill;
+		// an extra bottom margin lifted the text 1pt above the pill's center.
+		label := ui.Text(c, title).Size(c.Theme.FontSizeSM).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 		if w.tabs.active == id {
 			label.Weight(text.Weight(560))
 		} else {

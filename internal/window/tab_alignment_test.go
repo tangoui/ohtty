@@ -56,8 +56,8 @@ func TestSelectedTabPaintFollowsWorkspaceAndFocus(t *testing.T) {
 
 func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 	session := model.Session{ID: "workspace", Name: "Workspace", ActiveTab: "shell", Tabs: []model.Tab{
-		{ID: "shell", Kind: model.TerminalTab, Name: "xxxx"},
-		{ID: "files", Kind: model.FilesTab, Name: "xxxxx"},
+		{ID: "shell", Kind: model.TerminalTab, Name: "Shell"},
+		{ID: "files", Kind: model.FilesTab, Name: "文件"},
 		{ID: "long", Kind: model.TerminalTab, Name: strings.Repeat("long tab name ", 10)},
 	}}
 	w := Window{state: model.State{Sessions: []model.Session{session}}}
@@ -68,7 +68,7 @@ func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 	driver.Settle()
 	frame := driver.Frame()
 	center := float64(workspaceTitleHeight-titleControlBottomInset()) / 2
-	for _, name := range []string{"关闭标签 xxxx", "全部打开的标签", "新建标签页", "新建标签页选项"} {
+	for _, name := range []string{"关闭标签 Shell", "全部打开的标签", "新建标签页", "新建标签页选项"} {
 		button, ok := driver.A11yFind(a11y.RoleButton, name)
 		if !ok || math.Abs(float64(button.Bounds.Y+button.Bounds.H/2)-center) > 1 {
 			t.Errorf("titlebar button %q does not share the center", name)
@@ -85,7 +85,9 @@ func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 	if _, ok := driver.FindText("Workspace"); ok {
 		t.Error("workspace caption is still in the titlebar")
 	}
-	for _, title := range []string{"xxxx", "xxxxx"} {
+	// Titles mix capitals, ascenders and CJK, so their ink (not the x-height) must
+	// share the pill center.
+	for _, title := range []string{"Shell", "文件"} {
 		tab, ok := driver.A11yFind(a11y.RoleTab, title)
 		if !ok {
 			t.Fatalf("missing tab %q", title)
@@ -105,7 +107,7 @@ func TestTabPillsShareTitlebarPixelCenter(t *testing.T) {
 		x, y := int(bounds.X), int(bounds.Y)
 		iconY := tabInkCenter(frame, image.Rect(x+10, y+3, x+26, y+25))
 		labelY := tabInkCenter(frame, image.Rect(x+32, y+3, int(bounds.X+bounds.W)-24, y+25))
-		if math.Abs(iconY-center) > 1 || math.Abs(labelY-iconY) > 1 {
+		if math.Abs(iconY-center) > 1 || math.Abs(labelY-center) > 0.5 {
 			t.Errorf("tab %q pixel centers are icon=%.1f label=%.1f titlebar=%.1f", title, iconY, labelY, center)
 		}
 	}
