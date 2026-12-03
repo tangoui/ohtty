@@ -101,6 +101,9 @@ func (w *Window) terminalStatusDot(c *ui.Context, status statusAppearance, hostI
 func sidebarStatusMarker(c *ui.Context, status statusAppearance) {
 	// A tooltip names the bare mark, which alone does not say what to do.
 	switch {
+	case status.attention:
+		// An unread alert names itself, as on the session row.
+		statusTag(c, status)
 	case status.sidebarProblem():
 		ui.Tooltip(c, status.label, func() {
 			ui.Div(c, layout.Size(workspaceDotSize, workspaceDotSize), layout.Shrink(0)).
