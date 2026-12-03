@@ -109,3 +109,43 @@ func TestKimiUpgradeReplacesTheStopOnlyBlock(t *testing.T) {
 		t.Fatalf("removed config %q", data)
 	}
 }
+
+func TestEarlierReleaseHooksNeedUpdate(t *testing.T) {
+	for _, key := range []string{"COPILOT_HOME", "KIMI_SHARE_DIR"} {
+		t.Setenv(key, "")
+	}
+	home := t.TempDir()
+	c := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, "ohtty")}
+	if err := write(c.Executable, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	entry := map[string]any{"type": "command", "exec": c.Executable, "args": []string{"notify", "copilot"}, "timeoutSec": 2}
+	earlier := map[string][]byte{
+		"copilot": hookJSON(map[string]any{"version": 1, "hooks": map[string]any{"Stop": []any{entry}, "Notification": []any{entry}}}),
+		"kimi":    fmt.Appendf(nil, "\n# ohtty-attention\n[[hooks]]\nevent = \"Stop\"\ncommand = %s\ntimeout = 2\n", jsonString(c.notifyCommand("kimi"))),
+	}
+	files := map[string]string{"copilot": ".copilot/hooks/ohtty-attention.json", "kimi": ".kimi/config.toml"}
+	for agent, content := range earlier {
+		path := filepath.Join(home, filepath.FromSlash(files[agent]))
+		if err := write(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// The receipt of the earlier install must not turn an update into "rewritten".
+		if err := write(c.agentReceipt(agent), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if status := c.AgentStatus(agent); status.State != HookNeedsUpdate {
+			t.Fatalf("%s: status %+v", agent, status)
+		}
+		changes, err := c.PreviewAgentChange(agent, false)
+		if err != nil || len(changes) == 0 {
+			t.Fatalf("%s: preview %v %v", agent, changes, err)
+		}
+		if err := c.ApplyAgentChange(agent, changes, false); err != nil {
+			t.Fatal(err)
+		}
+		if status := c.AgentStatus(agent); status.State != HookInstalled {
+			t.Fatalf("%s: after update %+v", agent, status)
+		}
+	}
+}

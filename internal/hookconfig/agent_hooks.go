@@ -37,9 +37,12 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 		}
 		return []Change{{Path: path, Before: before, After: after, mode: mode, existed: exists, remove: after == nil}}, nil
 	}
-	managed := func(path string, content []byte) ([]Change, error) {
+	// managed owns a dedicated file. Content written by an earlier release
+	// is still ours and is replaced or removed like the current content.
+	managed := func(path string, content []byte, earlier ...[]byte) ([]Change, error) {
 		return change(path, func(before []byte) ([]byte, error) {
-			if len(before) != 0 && !bytes.Equal(before, content) {
+			ours := slices.ContainsFunc(earlier, func(old []byte) bool { return bytes.Equal(before, old) })
+			if len(before) != 0 && !bytes.Equal(before, content) && !ours {
 				return nil, errors.New("an existing file differs from the ohtty hook")
 			}
 			if undo {
@@ -53,7 +56,11 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 	case "qwen", "qwen-code":
 		path := filepath.Join(c.agentConfigDir("QWEN_HOME", filepath.Join(c.Home, ".qwen")), "settings.json")
 		return change(path, func(before []byte) ([]byte, error) {
-			return editSettingsHooks(before, c.notifyCommand("qwen-code"), qwenHookEvents, undo)
+			events := qwenHookEvents
+			if c.earlier {
+				events = qwenHookEvents[:5]
+			}
+			return editSettingsHooks(before, c.notifyCommand("qwen-code"), events, undo)
 		})
 	case "gemini":
 		home := filepath.Join(c.Home, ".gemini")
@@ -77,7 +84,11 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 			"UserPromptSubmit":   []any{entry},
 			"SessionStart":       []any{entry},
 		}})
-		return managed(path, content)
+		stopOnly := hookJSON(map[string]any{"version": 1, "hooks": map[string]any{"Stop": []any{entry}, "Notification": []any{entry}}})
+		if c.earlier {
+			content = stopOnly
+		}
+		return managed(path, content, stopOnly)
 	case "cursor":
 		// Cursor Agent has no approval or question event; stop reports the
 		// end of a turn with status completed, aborted or error.
@@ -87,7 +98,7 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 	case "kimi":
 		path := filepath.Join(c.agentConfigDir("KIMI_SHARE_DIR", filepath.Join(c.Home, ".kimi")), "config.toml")
 		return change(path, func(before []byte) ([]byte, error) {
-			return editKimiHooks(before, command, undo)
+			return editKimiHooks(before, command, undo, c.earlier)
 		})
 	case "goose":
 		dir := filepath.Join(c.Home, ".agents", "plugins", "ohtty-attention")
@@ -143,11 +154,15 @@ var kimiHooks = []struct{ event, matcher string }{
 	{"PreToolUse", "AskUserQuestion"}, {"PostToolUse", "AskUserQuestion"}, {"PostToolUseFailure", "AskUserQuestion"},
 }
 
-func editKimiHooks(data []byte, command string, undo bool) ([]byte, error) {
+func editKimiHooks(data []byte, command string, undo, earlier bool) ([]byte, error) {
 	// Releases before the question and error alerts wrote a single Stop block.
 	legacy := fmt.Appendf(nil, "\n# ohtty-attention\n[[hooks]]\nevent = \"Stop\"\ncommand = %s\ntimeout = 2\n", jsonString(command))
+	hooks := kimiHooks
+	if earlier {
+		hooks = kimiHooks[:1]
+	}
 	block := []byte("\n# ohtty-attention\n")
-	for _, hook := range kimiHooks {
+	for _, hook := range hooks {
 		block = fmt.Appendf(block, "[[hooks]]\nevent = %q\n", hook.event)
 		if hook.matcher != "" {
 			block = fmt.Appendf(block, "matcher = %q\n", hook.matcher)

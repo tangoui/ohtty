@@ -16,6 +16,7 @@ import (
 type Config struct {
 	Home, Root, Executable string
 	Isolated               bool // Ignore provider directory overrides for an isolated profile.
+	earlier                bool // Produce the previous release's hook set.
 }
 
 type configReader func(string) ([]byte, os.FileMode, bool, error)
@@ -40,6 +41,9 @@ func (c Config) previewPrimary(agent string, undo bool, readConfig configReader)
 	// Quote only the executable. The agent argument is a fixed literal.
 	commands := []string{c.notifyCommand("claude"), c.notifyCommand("codex")}
 	events := [][]string{{"Notification", "Stop", "PreToolUse", "PostToolUse", "PermissionRequest"}, {"SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest", "PostToolUse"}}
+	if c.earlier {
+		events[1] = []string{"PermissionRequest", "PostToolUse"}
+	}
 	var changes []Change
 	for index, path := range paths {
 		if (agent == "claude" && index != 0) || (agent == "codex" && index == 0) {

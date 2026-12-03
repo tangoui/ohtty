@@ -86,6 +86,9 @@ func (c Config) AgentStatus(agent string) AgentHookStatus {
 		return AgentHookStatus{State: HookInstalled}
 	}
 	if _, err := os.Stat(c.agentReceipt(agent)); err == nil {
+		if c.earlierRelease(agent, files) {
+			return AgentHookStatus{State: HookNeedsUpdate}
+		}
 		return AgentHookStatus{State: HookRewritten}
 	}
 	remove, err := c.previewFor(agent, true, files.read)
@@ -231,4 +234,35 @@ func hookTargets(value any, agent string, add func(string)) {
 			add(strings.ReplaceAll(strings.TrimSuffix(value[1:], end), "'\\''", "'"))
 		}
 	}
+}
+
+// earlierRelease reports whether the files hold exactly what the previous
+// release installed: removing the hooks and installing that release's set
+// reproduces every file.
+func (c Config) earlierRelease(agent string, files hookSnapshot) bool {
+	removed, err := c.previewFor(agent, true, files.read)
+	if err != nil || len(removed) == 0 {
+		return false
+	}
+	stripped := make(map[string]Change, len(removed))
+	for _, change := range removed {
+		stripped[change.Path] = change
+	}
+	earlier := c
+	earlier.earlier = true
+	reinstalled, err := earlier.previewFor(agent, false, func(path string) ([]byte, os.FileMode, bool, error) {
+		if change, ok := stripped[path]; ok {
+			return change.After, change.mode, !change.remove, nil
+		}
+		return files.read(path)
+	})
+	if err != nil || len(reinstalled) == 0 {
+		return false
+	}
+	for _, change := range reinstalled {
+		if !bytes.Equal(change.After, files[change.Path].Before) {
+			return false
+		}
+	}
+	return true
 }
