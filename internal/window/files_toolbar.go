@@ -165,9 +165,26 @@ func (w *Window) fileViewMenu(c *ui.Context, session *model.Session) {
 	initial := pref
 	menu := ui.Dropdown(c, items).Trigger(ui.TriggerClick).Size(ui.Small).
 		Check("ignore", &pref.RespectIgnore).Check("hidden", &pref.ShowHidden).Check("wrap", &wrap).Check("minimap", &minimap)
+	label := i18n.Text("fileWorkspace.view")
+	var button *ui.Box
+	var hit ui.Interaction
 	dismissibleDropdown(c, menu, func() {
-		ui.Button(c, i18n.Text("fileWorkspace.view")).Small().Icon(lucide.ChevronDown).Layout(layout.Shrink(0))
+		button = ui.Row(c, func() {
+			ui.Text(c, label).Size(c.Theme.FontSizeSM).NoWrap()
+			ui.Icon(c, lucide.ChevronDown).Size(12).Color(c.Theme.TextSecondary)
+		}, layout.H(28), layout.Middle(), layout.PadVH(0, 8), layout.Gap(4), layout.Shrink(0)).
+			Radius(c.Theme.RadiusSM).Semantics(a11y.RoleButton, label)
+		hit = button.Focusable(input.CursorPointer)
 	})
+	var active float32
+	if hit.Hovered || hit.Pressed || menu.IsOpen() {
+		active = 1
+	}
+	hover := c.Anim(button.ID(), "hover", active, c.Theme.DurationMid)
+	button.Bg(theme.Fade(c.Theme.BgTextHover, float64(hover)))
+	if hit.FocusVisible {
+		button.Border(2, c.Theme.FocusRing)
+	}
 	if wrap != initialWrap {
 		w.setFileWrap(wrap)
 	}

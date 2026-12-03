@@ -1,6 +1,8 @@
 package window
 
 import (
+	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,11 +11,14 @@ import (
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/editor"
+	"github.com/tangoui/tango/ui/geom"
+	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 )
 
@@ -86,6 +91,114 @@ func TestFileWorkbenchToolbarLayout(t *testing.T) {
 		if _, ok := d.A11yFind(a11y.RoleButton, label); ok {
 			t.Fatalf("%q visible outside its scope", label)
 		}
+	}
+}
+
+func newFileViewToolbarDriver(scale float32) *ui.Driver {
+	var w Window
+	w.client = &client.Client{Welcome: ipc.Welcome{Capabilities: ipc.WorkspaceSearchV1}}
+	w.inspection.files.root.Path = "ohtty"
+	th := workspaceTheme(false, nil)
+	tuneWindowTheme(th)
+	return ui.NewDriver(func(c *ui.Context) {
+		ui.Column(c, func() { w.fileWorkbenchToolbar(c, nil) }, layout.Fill())
+	}, ui.DriverOptions{Width: 640, Height: 240, Scale: scale, Theme: th, Accessibility: true})
+}
+
+func fileViewToolbarButton(t *testing.T, d *ui.Driver, key string) *a11y.Node {
+	t.Helper()
+	label := i18n.Text(key)
+	node, ok := d.A11yFind(a11y.RoleButton, label)
+	if !ok {
+		t.Fatalf("missing toolbar button %q", label)
+	}
+	return node
+}
+
+func TestFileViewButtonMatchesToolbar(t *testing.T) {
+	const scale = 2
+	d := newFileViewToolbarDriver(scale)
+	frame := d.Settle()
+	view := fileViewToolbarButton(t, d, "fileWorkspace.view").Bounds
+	find := fileViewToolbarButton(t, d, "fileWorkspace.quickOpen").Bounds
+	search := fileViewToolbarButton(t, d, "fileWorkspace.fullSearch").Bounds
+	if view.H != 28 || math.Abs(float64(view.H-find.H)) > 1 {
+		t.Errorf("view and adjacent icon button heights = %g and %g, want 28", view.H, find.H)
+	}
+	if delta := view.Y + view.H/2 - find.Y - find.H/2; math.Abs(float64(delta)) > 1 {
+		t.Errorf("view and adjacent icon button center offset = %g, want at most 1", delta)
+	}
+	if gap, iconGap := find.X-view.X-view.W, search.X-find.X-find.W; math.Abs(float64(gap-iconGap)) > 1 {
+		t.Errorf("view and icon button gaps = %g and %g, want matching spacing", gap, iconGap)
+	}
+
+	// Scan the edge bands away from the text and icon. The toolbar's
+	// right padding gives us a background sample on each scanline.
+	left, top := int(view.X*scale), int(view.Y*scale)
+	right, bottom := int((view.X+view.W)*scale), int((view.Y+view.H)*scale)
+	const inset = 5 * scale
+	for _, edge := range []image.Rectangle{
+		image.Rect(left+inset, top, right-inset, top+2*scale),
+		image.Rect(left+inset, bottom-2*scale, right-inset, bottom),
+		image.Rect(left, top+inset, left+2*scale, bottom-inset),
+		image.Rect(right-2*scale, top+inset, right, bottom-inset),
+	} {
+		for y := edge.Min.Y; y < edge.Max.Y; y++ {
+			bg := frame.RGBAAt(frame.Bounds().Dx()-4, y)
+			for x := edge.Min.X; x < edge.Max.X; x++ {
+				if got := frame.RGBAAt(x, y); got != bg {
+					t.Fatalf("idle button edge at (%d, %d) = %v, want toolbar background %v", x, y, got, bg)
+				}
+			}
+		}
+	}
+}
+
+func TestFileViewButtonInteraction(t *testing.T) {
+	const scale = 2
+	d := newFileViewToolbarDriver(scale)
+	d.Settle()
+	view := fileViewToolbarButton(t, d, "fileWorkspace.view").Bounds
+	find := fileViewToolbarButton(t, d, "fileWorkspace.quickOpen").Bounds
+	viewPoint := geom.Pt(view.X+view.W/2, view.Y+view.H/2)
+	findPoint := geom.Pt(find.X+find.W/2, find.Y+find.H/2)
+	y := int(viewPoint.Y * scale)
+	viewX := int((view.X + 3) * scale)
+	idle := d.Image().RGBAAt(viewX, y)
+	d.Move(findPoint)
+	hover := d.Image().RGBAAt(int((find.X+3)*scale), int(findPoint.Y*scale))
+	d.Move(viewPoint)
+	if got := d.Image().RGBAAt(viewX, y); got != hover || got == idle {
+		t.Errorf("view hover background = %v, want icon hover background %v", got, hover)
+	}
+	d.Inject(input.Pointer{Kind: input.Press, Pos: viewPoint})
+	if got := d.Frame().RGBAAt(viewX, y); got != hover {
+		t.Errorf("view pressed background = %v, want %v", got, hover)
+	}
+	d.Inject(input.Pointer{Kind: input.Release, Pos: viewPoint})
+	d.Settle()
+	d.Move(geom.Pt(0, 0))
+	if got := d.Image().RGBAAt(viewX, y); got != hover {
+		t.Errorf("view open background away from pointer = %v, want %v", got, hover)
+	}
+	if node := fileViewToolbarButton(t, d, "fileWorkspace.view"); !node.States.Has(a11y.Expanded) {
+		t.Fatal("pointer activation did not open the view menu")
+	}
+	d.Key(input.KeyEscape, 0)
+	d.Key(input.KeyTab, 0)
+	d.Key(input.KeyTab, input.ModShift)
+	if node := fileViewToolbarButton(t, d, "fileWorkspace.view"); !node.States.Has(a11y.Focused) {
+		t.Fatal("keyboard navigation did not focus the view button")
+	}
+	x := int((view.X + view.W/2) * scale)
+	edgeY := int(view.Y*scale) + 1
+	frame := d.Image()
+	if frame.RGBAAt(x, edgeY) == frame.RGBAAt(frame.Bounds().Dx()-4, edgeY) {
+		t.Error("keyboard focus ring is missing")
+	}
+	d.Key(input.KeyEnter, 0)
+	if node := fileViewToolbarButton(t, d, "fileWorkspace.view"); !node.States.Has(a11y.Expanded) {
+		t.Fatal("keyboard activation did not open the view menu")
 	}
 }
 
