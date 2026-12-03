@@ -2,14 +2,17 @@ package window
 
 import (
 	"image"
+	"path/filepath"
 	"time"
 
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/tango/sys/shell"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
 	"github.com/tangoui/tango/ui/editor"
 	"github.com/tangoui/tango/ui/editor/diffview"
+	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
 )
 
@@ -311,7 +314,7 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 		}, layout.Gap(6), layout.Middle())
 	}
 	if file.ReadOnly != "" {
-		showWorkspaceReadOnly(c, file.ReadOnly)
+		showWorkspaceReadOnly(c, file)
 	}
 	if d.problem != "" {
 		ui.Text(c, d.problem).Secondary()
@@ -333,7 +336,7 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 		diffview.View(c, d.diff).Labels(i18n.Text("fileWorkspace.onDisk"), i18n.Text("fileWorkspace.myEdits")).
 			Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
 	case file.Special != "", file.Binary:
-		fileWorkspaceNonText(c, f)
+		w.fileWorkspaceNonText(c, f)
 	case f.doc().markdown:
 		ui.Markdown(c, f.doc().text.Snapshot().TextWithEOL(), layout.Fill(), layout.MinH(0)).Virtual()
 	default:
@@ -359,21 +362,44 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 	}
 }
 
-func fileWorkspaceNonText(c *ui.Context, f *fileInspection) {
+func (w *Window) fileWorkspaceNonText(c *ui.Context, f *fileInspection) {
 	switch {
 	case f.doc().preview.Special != "":
 		inspectionEmpty(c, specialFileLabel(f.doc().preview.Special))
 	case f.doc().image != nil:
 		fileImagePreview(c, f, inspectLabel(f.doc().name))
 	default:
-		inspectionEmpty(c, i18n.Text("fileWorkspace.binarySize", "mime", f.doc().preview.MIME, "size", f.doc().preview.Size))
+		// Binary content cannot be shown as text; the sniffed MIME type of its
+		// first bytes (a bundle starts with text headers) would only mislead.
+		ui.Column(c, func() {
+			ui.Icon(c, lucide.FileX).Size(28).Color(c.Theme.TextQuaternary)
+			ui.Text(c, i18n.Text("fileWorkspace.binaryUnpreviewable", "size", sftpSize(f.doc().preview.Size))).
+				Size(c.Theme.FontSizeSM).Secondary()
+			if f.root.Path != "" && f.doc().name != "" && w.manager != nil {
+				if ui.Button(c, i18n.Text("remote.openWithDefaultApp")).Small().Clicked() {
+					w.fileActionError(shell.OpenPath(w.manager.app, filepath.Join(f.root.Path, filepath.FromSlash(f.doc().name))))
+				}
+			} else {
+				ui.Button(c, i18n.Text("remote.openWithDefaultApp")).Small().Disabled(true)
+			}
+		}, layout.Fill(), layout.MinH(0), layout.Center(), layout.Gap(8))
 	}
 }
 
-func showWorkspaceReadOnly(c *ui.Context, reason string) {
-	switch reason {
-	case "size", "permission", "link", "binary", "special":
-		ui.Text(c, i18n.Text("fileWorkspace."+reason)).Secondary().Ellipsis()
+func showWorkspaceReadOnly(c *ui.Context, file *ipc.FilePreview) {
+	key := ""
+	switch file.ReadOnly {
+	case "size":
+		key = "fileWorkspace.size"
+		if file.Truncated && !file.Binary {
+			key = "fileWorkspace.sizeTruncated"
+		}
+	case "permission", "link", "binary", "special":
+		key = "fileWorkspace." + file.ReadOnly
+	}
+	if key != "" {
+		// Shrink(0): squeezing the single ellipsized line let the next row overlap it.
+		ui.Text(c, i18n.Text(key)).Secondary().Ellipsis().Layout(layout.Shrink(0), layout.MinW(0))
 	}
 }
 

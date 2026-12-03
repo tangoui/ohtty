@@ -190,11 +190,11 @@ func (w *Window) discoveredRepositoryRow(c *ui.Context, item ipc.GitRepositoryEn
 		}
 		ui.Row(c, func() {
 			ui.Icon(c, lucide.GitBranch).Size(16)
-			ui.Text(c, inspectLabel(filepath.Base(relative))).Weight(text.Medium).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+			ui.Text(c, inspectLabel(filepath.Base(relative))).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 		}, layout.W(166), layout.MinW(0), layout.Gap(gitDiscoveryGap), layout.Middle(),
 			layout.PadSE(0, gitDiscoveryNameInset(child), 0))
 		ui.Text(c, inspectLabel(relative)).Secondary().NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
-		ui.Row(c, func() { ui.Tag(c, kind).Color("outline") }, layout.W(64), layout.Shrink(0))
+		ui.Row(c, func() { ui.Text(c, kind).Size(c.Theme.FontSizeSM).Secondary().NoWrap() }, layout.W(64), layout.Shrink(0))
 		ui.Text(c, item.Branch).Secondary().NoWrap().Ellipsis().Layout(layout.W(114), layout.Shrink(0))
 		count := ui.Text(c, i18n.Count("git.changedItems", item.Changes)).NoWrap().Ellipsis().Align(ui.AlignEnd).Layout(layout.W(78), layout.Shrink(0))
 		if item.Changes == 0 {
