@@ -33,6 +33,8 @@ type inspectionPreference struct {
 	FileTabs               *fileTabsPreference `json:",omitempty"`
 	FileRoot               string              `json:",omitempty"`
 	File                   []byte              `json:",omitempty"`
+	RecentFileRoot         string              `json:",omitempty"`
+	RecentFiles            [][]byte            `json:",omitempty"`
 	Git                    gitSelection        `json:",omitzero"`
 }
 

@@ -36,6 +36,7 @@ type InspectionRequest struct {
 	Path, Previous   []byte   `json:",omitempty"`
 	Name             []byte   `json:",omitempty"`
 	Query            string   `json:",omitempty"`
+	RecentFiles      bool     `json:",omitempty"` // With findFileNames, list recent modifications in Path.
 	Root             string   `json:",omitempty"`
 	UseSessionDir    bool     `json:",omitempty"`
 	UsePinnedRoot    bool     `json:",omitempty"`

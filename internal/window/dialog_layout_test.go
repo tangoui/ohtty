@@ -7,6 +7,7 @@ import (
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/a11y"
+	"github.com/tangoui/tango/ui/input"
 )
 
 func TestCommandPaletteResizesWhileOpen(t *testing.T) {
@@ -29,6 +30,9 @@ func TestCommandPaletteResizesWhileOpen(t *testing.T) {
 			t.Fatal("command palette closed during resize")
 		}
 		bounds := dialog.Bounds
+		if want := size.height * .12; bounds.Y < want-.5 || bounds.Y > want+.5 {
+			t.Errorf("window %.0fx%.0f: dialog top %.1f, want %.1f", size.width, size.height, bounds.Y, want)
+		}
 		if bounds.W < size.dialogWidth-0.5 || bounds.W > size.dialogWidth+0.5 {
 			t.Errorf("window %.0fx%.0f: dialog width %.1f, want %.1f", size.width, size.height, bounds.W, size.dialogWidth)
 		}
@@ -36,6 +40,12 @@ func TestCommandPaletteResizesWhileOpen(t *testing.T) {
 			bounds.Y+bounds.H > size.height-15.5 || bounds.H > size.height*0.74+0.5 {
 			t.Errorf("window %.0fx%.0f: dialog exceeds viewport budget: %+v", size.width, size.height, bounds)
 		}
+	}
+	driver.Key(input.KeyEnd, 0)
+	driver.Settle()
+	last, ok := driver.A11yFind(a11y.RoleOption, "Project 44  ·  /projects/example")
+	if !ok || !last.States.Has(a11y.Selected) || last.States.Has(a11y.Offscreen) {
+		t.Fatalf("keyboard navigation did not reveal the last result: %+v", last)
 	}
 }
 

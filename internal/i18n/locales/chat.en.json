@@ -182,6 +182,14 @@
   },
   "picker.workingDirectory": "Working directory",
   "projects.actions": "Actions",
+  "projects.ssh": "SSH",
+  "palette.keys": "↑↓ Select   ·   ↵ Open   ·   Esc Close",
+  "palette.fileTabKeys": "↑↓ Select   ·   ↵ Open   ·   {shortcut} New tab   ·   Esc Close",
+  "palette.results": {
+    "one": "{count} result",
+    "other": "{count} results"
+  },
+  "palette.limitedResults": "{count}+ results",
   "projects.attentionCenter": "Attention center",
   "projects.commandPalette": "Command palette",
   "projects.connectHost": "Connect to {host}",

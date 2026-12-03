@@ -25,7 +25,8 @@ type workspaceSearchQuery struct {
 }
 
 type workspaceSearchView struct {
-	filter, quick, content        workspaceSearchQuery
+	filter, content               workspaceSearchQuery
+	quick                         quickOpenView
 	directory                     string
 	quickOpen, fullOpen, focus    bool
 	respectCase, wholeWord, regex bool
@@ -99,10 +100,17 @@ func (w *Window) workspaceNameInput(c *ui.Context, key, label string, state *wor
 	if focus {
 		field.Focus()
 	}
-	if field.Changed() {
+	w.updateWorkspaceNameSearch(c, key, state, field.Changed(), f)
+	return field
+}
+
+func (w *Window) updateWorkspaceNameSearch(c *ui.Context, key string, state *workspaceSearchQuery, changed bool, f *fileInspection) {
+	if changed {
 		w.inspection.cancelCalls(key)
 		state.resetMatches()
-		state.due = c.Now().Add(120 * time.Millisecond)
+		if strings.TrimSpace(state.query) != "" {
+			state.due = c.Now().Add(120 * time.Millisecond)
+		}
 	}
 	if !state.due.IsZero() && f.root.Path != "" {
 		if c.Now().Before(state.due) {
@@ -113,7 +121,6 @@ func (w *Window) workspaceNameInput(c *ui.Context, key, label string, state *wor
 			}, true)
 		}
 	}
-	return field
 }
 
 func workspaceNameField(c *ui.Context, label string, state *workspaceSearchQuery, opts ...layout.Option) *ui.InputW {
@@ -178,40 +185,6 @@ func (w *Window) workspaceFileFilter(c *ui.Context) bool {
 		w.workspaceNameResults(c, state.matches)
 	}, layout.Fill(), layout.MinW(0), layout.MinH(0))
 	return true
-}
-
-func (w *Window) showWorkspaceQuickOpen() {
-	f := &w.inspection.files
-	if !w.hasWorkspaceSearch() {
-		return
-	}
-	f.workspaceSearch.quickOpen = true
-	f.workspaceSearch.focus = true
-	w.invalidate()
-}
-
-func (w *Window) workspaceQuickOpen(c *ui.Context) {
-	s := &w.inspection.files.workspaceSearch
-	if !s.quickOpen {
-		w.inspection.cancelCalls("files:quick-open")
-		s.quick = workspaceSearchQuery{}
-		return
-	}
-	title := i18n.Text("fileWorkspace.quickOpen")
-	adaptiveModal(c, &s.quickOpen, title, chooserWidth).NoFooter().Body(func() {
-		field := w.workspaceNameInput(c, "files:quick-open", title, &s.quick, s.focus)
-		s.focus = false
-		if match, ok := s.quick.submittedMatch(field.Submitted()); ok {
-			s.quickOpen = false
-			w.openWorkspaceSearchMatch(match)
-		}
-		workspaceSearchStatus(c, &s.quick)
-		ui.Scroll(c, func() {
-			if w.workspaceNameResults(c, s.quick.matches) {
-				s.quickOpen = false
-			}
-		}, layout.MaxH(panelBodyHeight(c.Size().H, modalChrome(c, false)+40)), layout.MinW(0))
-	})
 }
 
 func (w *Window) workspaceNameResults(c *ui.Context, matches []ipc.FileMatch) bool {

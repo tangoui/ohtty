@@ -410,6 +410,7 @@ type Window struct {
 	groupDeleteID                      string
 	paletteOpen                        bool
 	paletteAttention                   bool
+	commandPaletteState                paletteState
 	lastPanes                          map[string]string
 	windowTitle                        string
 	pageSplits                         map[string]float32
@@ -939,6 +940,7 @@ func (w *Window) shortcuts() {
 	bind("CmdOrCtrl+Shift+N", func() { w.manager.Open(w.view.session, true, "") })
 	bind("CmdOrCtrl+B", w.toggleSidebar)
 	bind("CmdOrCtrl+K", func() {
+		w.inspection.files.workspaceSearch.quickOpen = false
 		w.paletteAttention = false
 		w.paletteOpen = !w.paletteOpen
 	})

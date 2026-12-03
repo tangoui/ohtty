@@ -282,9 +282,12 @@ func (w *Window) chooseLegacyWorkspaceFile(name string, line int, markdown bool)
 		return
 	}
 	w.selectWorkspaceFileInTree(name)
+	pref.rememberOpenedFile(f.root.Path, name)
 	if !same {
 		pref.FileRoot, pref.File = f.root.Path, []byte(name)
-		w.saveInspectionPreference(pref)
+	}
+	w.saveInspectionPreference(pref)
+	if !same {
 		w.loadFile(name)
 	}
 	f.doc().markdown = markdown

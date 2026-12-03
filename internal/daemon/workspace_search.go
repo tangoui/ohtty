@@ -34,7 +34,8 @@ func searchWorkspaceFiles(ctx context.Context, root *os.Root, req ipc.Inspection
 	if _, err := editPathInfo(root, start); err != nil {
 		return result, err
 	}
-	if req.Query == "" || len(req.Query) > 1024 || req.Root == "" {
+	recent := names && req.RecentFiles
+	if (!recent && req.Query == "") || len(req.Query) > 1024 || req.Root == "" {
 		return result, i18n.NewError("fileWorkspace.invalidQuery")
 	}
 	limit := workspaceMatchLimit
@@ -61,7 +62,10 @@ func searchWorkspaceFiles(ctx context.Context, root *os.Root, req ipc.Inspection
 		repo, cleanup = workspaceIgnoreRepository(ctx, root.Name())
 		defer cleanup()
 	}
-	scan := workspaceScan{ctx: ctx, root: root, repo: repo, hidden: req.HideDotfiles}
+	scan := workspaceScan{ctx: ctx, root: root, repo: repo, hidden: req.HideDotfiles, oneDirectory: recent}
+	if recent {
+		return recentlyModifiedFiles(&scan, start, limit)
+	}
 	remaining, sent := workspaceSearchBytes, 0
 	flush := func() {
 		if progress != nil && sent < len(result.Matches) {
@@ -119,12 +123,33 @@ func searchWorkspaceFiles(ctx context.Context, root *os.Root, req ipc.Inspection
 	return result, err
 }
 
+func recentlyModifiedFiles(scan *workspaceScan, start string, limit int) (ipc.FileSearch, error) {
+	type candidate struct {
+		path, name string
+		modified   time.Time
+	}
+	var files []candidate
+	err := scan.walk(start, func(file string, entry fs.DirEntry) bool {
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+			files = append(files, candidate{filepath.ToSlash(file), entry.Name(), info.ModTime()})
+		}
+		return true
+	})
+	slices.SortStableFunc(files, func(a, b candidate) int { return b.modified.Compare(a.modified) })
+	result := ipc.FileSearch{Limited: len(files) > limit || scan.visited >= workspaceVisitLimit}
+	for _, file := range files[:min(len(files), limit)] {
+		result.Matches = append(result.Matches, ipc.FileMatch{Path: []byte(file.path), Text: file.name})
+	}
+	return result, err
+}
+
 type workspaceScan struct {
-	ctx     context.Context
-	root    *os.Root
-	repo    gitRepository
-	hidden  bool
-	visited int
+	ctx          context.Context
+	root         *os.Root
+	repo         gitRepository
+	hidden       bool
+	oneDirectory bool
+	visited      int
 }
 
 func (s *workspaceScan) walk(start string, visit func(string, fs.DirEntry) bool) error {
@@ -169,7 +194,9 @@ func (s *workspaceScan) walk(start string, visit func(string, fs.DirEntry) bool)
 				continue
 			}
 			if entry.IsDir() {
-				dirs = append(dirs, file)
+				if !s.oneDirectory {
+					dirs = append(dirs, file)
+				}
 			} else if !visit(file, entry) {
 				return s.ctx.Err()
 			}

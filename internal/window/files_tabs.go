@@ -212,7 +212,18 @@ func (w *Window) applyWorkspaceOpen(group *fileTabGroup, plan fileOpenPlan, line
 	if line > 0 {
 		tab.document.previewLine = line
 	}
+	w.rememberFileTabOpen(group, tab)
 	w.selectWorkspaceFile(group, tab)
+}
+
+func (w *Window) rememberFileTabOpen(group *fileTabGroup, tab *fileTab) {
+	view := &w.inspection
+	pref := view.prefs[group.owner.tab]
+	pref.rememberOpenedFile(group.root, tab.path)
+	if view.prefs == nil {
+		view.prefs = make(map[string]inspectionPreference)
+	}
+	view.prefs[group.owner.tab] = pref
 }
 
 func (w *Window) selectWorkspaceFile(group *fileTabGroup, tab *fileTab) {
@@ -328,6 +339,8 @@ func (w *Window) openFileInWorkspaceTab(tabID, root, name string) {
 	}
 	group := w.restoreFileTabs(owner, root, w.inspection.prefs[tabID])
 	w.inspection.fileGroups[owner] = group
-	group.commitOpen(group.planOpen(name, filePreviewTab))
+	if tab := group.commitOpen(group.planOpen(name, filePreviewTab)); tab != nil {
+		w.rememberFileTabOpen(group, tab)
+	}
 	w.persistFileTabs(group)
 }
