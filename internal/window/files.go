@@ -487,6 +487,9 @@ func (w *Window) fileTreeRow(c *ui.Context, rows []fileTreeRow, i int) {
 				ui.Text(c, entry.node.Title).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
 			}
 			if f.git.index.repository {
+				if entry.node.IsLeaf && isAIFileMark(mark.attribution) {
+					filesAIChip(c)
+				}
 				if entry.node.IsLeaf && mark.code != "" {
 					ui.Text(c, mark.code).Size(c.Theme.FontSizeSM).Color(gitStatusColor(c.Theme, mark.code)).
 						Layout(layout.W(16), layout.Shrink(0))
@@ -625,7 +628,7 @@ func (w *Window) filePreview(c *ui.Context) {
 		case f.doc().preview == nil && (f.doc().loading || w.inspection.requests["files:preview"] != nil):
 			inspectionPlaceholder(c, lucide.LoaderCircle, i18n.Text("remote.readingFile"))
 		case f.doc().preview == nil:
-			inspectionPlaceholder(c, lucide.Eye, i18n.Text("remote.selectFileToPreview"))
+			w.fileRecentAI(c)
 		default:
 			name := f.doc().name
 			if name == "" {

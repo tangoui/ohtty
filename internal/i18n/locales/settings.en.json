@@ -1,4 +1,6 @@
 {
+  "settings.filesAIMarks": "AI change markers",
+  "settings.filesAIMarksHelp": "Read file paths from local agent session logs to mark changes in Files.",
   "settings.about.docs": "Documentation",
   "settings.about.docsHelp": "Read the user guide",
   "settings.about.openDocs": "Open Docs ↗",

@@ -149,6 +149,7 @@ type GitCommitAISettings struct {
 }
 
 type Settings struct {
+	FilesAIMarks     *bool                              `json:"filesAIMarks,omitempty"`
 	GitCommitAI      GitCommitAISettings                `json:"gitCommitAI,omitzero"`
 	AIConfirmSame    bool                               `json:"aiConfirmSame,omitempty"`
 	AIDenyCross      bool                               `json:"aiDenyCross,omitempty"`
@@ -168,6 +169,10 @@ type Settings struct {
 	Notifications    NotificationSettings               `json:"notifications,omitzero"`
 	Recents          []string                           `json:"recentDirectories,omitempty"`
 	DefaultDir       string                             `json:"defaultDirectory,omitempty"`
+}
+
+func (s Settings) FileAIMarksEnabled() bool {
+	return s.FilesAIMarks == nil || *s.FilesAIMarks
 }
 
 func (s Settings) NewTabBehavior() NewTabAction {
@@ -209,6 +214,9 @@ func NewState() State {
 }
 
 func (s State) Clone() State {
+	if s.Settings.FilesAIMarks != nil {
+		s.Settings.FilesAIMarks = new(*s.Settings.FilesAIMarks)
+	}
 	s.SSHHosts = slices.Clone(s.SSHHosts)
 	for i := range s.SSHHosts {
 		s.SSHHosts[i].ForwardRules = slices.Clone(s.SSHHosts[i].ForwardRules)

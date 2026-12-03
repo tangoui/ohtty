@@ -1,0 +1,3 @@
+{"type":"user","message":{"content":"fake file_path"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"a.go"}},{"type":"tool_use","name":"Write","input":{"file_path":"带 空格.go"}},{"type":"tool_use","name":"MultiEdit","input":{"file_path":"quoted\".go"}},{"type":"tool_use","name":"NotebookEdit","input":{"file_path":"n.ipynb"}},{"type":"tool_use","name":"Read","input":{"file_path":"fake.go"}}]}}
+{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"side.go"}}]}}

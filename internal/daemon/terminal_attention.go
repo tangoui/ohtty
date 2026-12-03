@@ -65,6 +65,7 @@ func (d *Daemon) recordShellAgentLocked(t *terminal, line string, at time.Time) 
 	if t.ssh || pane == nil || pane.Command.Kind != model.Shell || agentcatalog.SessionSupportFor(agentcatalog.ID(provider)).Resume != agentcatalog.Supported {
 		return
 	}
+	d.discardFilesAIPaneLocked(t.paneID)
 	pane.Agent, pane.AgentStartedAt, pane.AgentDirectory = provider, at, t.cwd
 	if filepath.IsAbs(pane.CurrentDir) {
 		pane.AgentDirectory = pane.CurrentDir
@@ -82,6 +83,7 @@ func (d *Daemon) finishShellAgentLocked(t *terminal, at time.Time) {
 		return
 	}
 	pane.AgentStoppedAt = at
+	d.discardFilesAIPaneLocked(t.paneID)
 	if err := d.save(d.state.Clone()); err != nil {
 		return
 	}
@@ -136,6 +138,7 @@ func (d *Daemon) updateDirectoryLocked(t *terminal, directory vt.Directory) {
 	pane.CurrentDir, pane.CurrentDirRemote = dir, remote
 	if d.saveState(next) == nil && !remote {
 		t.cwd = dir
+		d.updateFilesAIDirectoryLocked(t, dir)
 	}
 }
 

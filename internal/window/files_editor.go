@@ -3,6 +3,7 @@ package window
 import (
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -99,6 +100,16 @@ func (w *Window) fileEditorStatus(c *ui.Context, name string) {
 			fileStatusText(c, i18n.Text("fileWorkspace.deleted")).Color(c.Theme.Warning.Text)
 		} else if mark.code != "" {
 			fileStatusText(c, i18n.Text("fileWorkspace.git"+mark.code)).Color(gitStatusColor(c.Theme, mark.code))
+		}
+		if attribution := f.git.index.files[name].attribution; attribution != nil {
+			now := c.Now()
+			if label := fileAIStatusText(attribution, now); label != "" {
+				fileStatusText(c, label).Secondary()
+				if isAIFileMark(attribution) {
+					elapsed := max(0, now.Sub(attribution.At))
+					c.WakeAt(now.Add(time.Minute - elapsed%time.Minute))
+				}
+			}
 		}
 		ui.Div(c, layout.Grow(1))
 		if f.doc().saving {

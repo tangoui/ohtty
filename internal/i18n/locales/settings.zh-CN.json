@@ -1,4 +1,6 @@
 {
+  "settings.filesAIMarks": "AI 改动标记",
+  "settings.filesAIMarksHelp": "读取本地 Agent 会话记录中的文件路径，在文件页标记改动。",
   "settings.about.docs": "项目文档",
   "settings.about.docsHelp": "查看使用说明",
   "settings.about.openDocs": "打开文档 ↗",

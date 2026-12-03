@@ -257,6 +257,9 @@ func (w *Window) queueSettingsSave() {
 	}
 	next.Notifications = w.notificationSettings
 	next.GitCommitAI = w.gitCommitAI
+	if w.hasFilesAICapability() && w.filesAIMarks != next.FileAIMarksEnabled() {
+		next.FilesAIMarks = new(w.filesAIMarks)
+	}
 	next.AgentHookMode = w.agentHookMode
 	next.DisableHistory = !w.saveTerminalHistory
 	next.RestoreCommands = w.restoreCommands
@@ -421,6 +424,14 @@ func (w *Window) settingsContent(c *ui.Context) {
 				}
 			})
 		})
+		if w.hasFilesAICapability() {
+			settingsGroup(c, "", func() {
+				label := i18n.Text("settings.filesAIMarks")
+				settingsRow(c, label, i18n.Text("settings.filesAIMarksHelp"), func() {
+					ui.Switch(c, &w.filesAIMarks).A11yLabel(label).Changed()
+				})
+			})
+		}
 		w.gitCommitAISettings(c)
 		w.terminalRecoverySettings(c)
 	}

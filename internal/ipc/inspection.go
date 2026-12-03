@@ -1,6 +1,11 @@
 package ipc
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/tangoui/ohtty/internal/model"
+)
 
 const (
 	InspectionChunk = 256 << 10
@@ -76,9 +81,16 @@ type FilePreview struct {
 	ReadOnly          string `json:",omitempty"`
 }
 
+type FileAttribution struct {
+	Source string
+	Agent  model.CommandKind `json:",omitempty"`
+	At     time.Time
+}
+
 type GitChange struct {
-	IndexAdded, IndexRemoved       int `json:",omitempty"`
-	WorktreeAdded, WorktreeRemoved int `json:",omitempty"`
+	Attribution                    *FileAttribution `json:",omitempty"`
+	IndexAdded, IndexRemoved       int              `json:",omitempty"`
+	WorktreeAdded, WorktreeRemoved int              `json:",omitempty"`
 	Path, Previous                 []byte
 	Index, Worktree                string
 	Submodule                      string `json:",omitempty"`

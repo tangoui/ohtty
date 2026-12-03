@@ -53,6 +53,7 @@ type terminal struct {
 	ssh                      bool
 	fallbackOnExit           bool
 	aiTerminal               aiTerminalState
+	filesAIPaste             filesAIPaste
 	aiChange                 chan struct{}
 }
 
@@ -273,26 +274,32 @@ func (t *terminal) resize(g ipc.Grid) error {
 }
 
 func (t *terminal) input(peer *ipc.Peer, id uint64, b []byte) error {
+	_, err := t.inputSubmission(peer, id, b)
+	return err
+}
+
+func (t *terminal) inputSubmission(peer *ipc.Peer, id uint64, b []byte) (bool, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.stopped || t.retired {
-		return io.ErrClosedPipe
+		return false, io.ErrClosedPipe
 	}
 	if t.takeover {
-		return nil
+		return false, nil
 	}
 	if err := t.focusLocked(streamKey{peer, id}); err != nil {
-		return err
+		return false, err
 	}
 	select {
 	case t.inputQueue <- b:
 		if !automaticFocusInput(b) {
 			t.aiTerminal.userInput(b)
 			t.signalAIChangeLocked()
+			return filesAITerminalSubmission(&t.filesAIPaste, b), nil
 		}
-		return nil
+		return false, nil
 	default:
-		return errors.New("terminal input queue full")
+		return false, errors.New("terminal input queue full")
 	}
 }
 

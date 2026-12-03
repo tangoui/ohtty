@@ -168,9 +168,10 @@ const WorkspaceSearchV1 uint64 = 1 << 30
 const FileDocumentV1 uint64 = 1 << 31
 const FilesWorkbenchV1 uint64 = 1 << 32
 const FilesWorkbenchTabsV1 uint64 = 1 << 33
+const FilesWorkbenchAIV1 uint64 = 1 << 34
 
 func LocalHello() Hello {
-	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1 | GitPolishV1 | SFTPPolishV1 | AgentToolsV1 | ChatV1 | ChatComposerV1 | RemoteFileChangesV1 | AgentInventoryV1 | GitWriteV1 | SSHGitWriteV1 | AIControlV1 | WorkspaceSearchV1 | FileDocumentV1 | FilesWorkbenchV1 | FilesWorkbenchTabsV1}
+	return Hello{Min: 2, Max: 2, Capabilities: ReplayV1 | AttentionV1 | FilesV1 | GitV1 | SessionTabsV1 | GroupsV1 | FileActionsV1 | FileWritesV1 | FileSearchV1 | TypedTabsV1 | TerminalDisplayV1 | TerminalSSHV1 | GitDiscoveryV1 | RemoteToolsV1 | GitPolishV1 | SFTPPolishV1 | AgentToolsV1 | ChatV1 | ChatComposerV1 | RemoteFileChangesV1 | AgentInventoryV1 | GitWriteV1 | SSHGitWriteV1 | AIControlV1 | WorkspaceSearchV1 | FileDocumentV1 | FilesWorkbenchV1 | FilesWorkbenchTabsV1 | FilesWorkbenchAIV1}
 }
 
 func Negotiate(client, server Hello) (Welcome, error) {

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -214,6 +215,9 @@ func (d *Daemon) inspectWithProgress(ctx context.Context, req ipc.Control, progr
 			} else {
 				file, result.FileConflict, err = saveWorkspaceDocumentIdentity(ctx, root, path, req.Inspect.DocumentRevision, req.Inspect.DocumentData, req.Inspect.DocumentIdentity, identity)
 			}
+			if err == nil && !result.FileConflict {
+				d.recordFilesAIUserSave(ctx, root, path, time.Now())
+			}
 			d.fileSaveMu.Unlock()
 			if err == nil && !result.FileConflict {
 				d.mu.Lock()
@@ -324,7 +328,16 @@ func (d *Daemon) inspectWithProgress(ctx context.Context, req ipc.Control, progr
 		}
 		switch req.Op {
 		case "gitStatus":
+			d.mu.Lock()
+			snapshot := d.filesAI.state.Sequence
+			trackFilesAI := d.state.Settings.FileAIMarksEnabled() && len(d.filesAI.state.Repositories) != 0
+			d.mu.Unlock()
 			status, statusErr := repo.workbenchStatus(ctx)
+			if statusErr == nil && status.Repository && trackFilesAI {
+				if root := filesAIRepoRoot(ctx, repo); root != "" {
+					projectFilesAIStatus(&status, d.reconcileFilesAIStatus(root, repo.prefix, status, snapshot))
+				}
+			}
 			result.Status, err = &status, statusErr
 			if status.Repository {
 				result.GitWriteMode = ipc.GitWriteLocal

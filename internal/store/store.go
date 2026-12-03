@@ -67,7 +67,11 @@ func (s *Store) Save(state model.State) error {
 	if err := state.Validate(); err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.path)
+	return writeStoreJSON(s.path, state)
+}
+
+func writeStoreJSON(path string, value any) error {
+	dir := filepath.Dir(path)
 	file, err := os.CreateTemp(dir, "state-*.tmp")
 	if err != nil {
 		return err
@@ -75,14 +79,14 @@ func (s *Store) Save(state model.State) error {
 	defer os.Remove(file.Name())
 	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
-	err = encoder.Encode(state)
+	err = encoder.Encode(value)
 	if err == nil {
 		err = file.Sync()
 	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), s.path); err != nil {
+	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
 	// Replacement is already visible. Directory syncing is best effort

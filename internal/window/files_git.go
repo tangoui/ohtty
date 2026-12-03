@@ -12,12 +12,14 @@ import (
 )
 
 type fileGitMark struct {
-	code      string
-	selection gitSelection
+	code        string
+	attribution *ipc.FileAttribution
+	selection   gitSelection
 }
 
 type fileGitIndex struct {
 	repository bool
+	recentAI   []string
 	files      map[string]fileGitMark
 	ancestors  map[string]struct{}
 }
@@ -60,7 +62,7 @@ func indexFileGitStatus(status *ipc.GitStatus) fileGitIndex {
 		default:
 			continue
 		}
-		index.files[name] = fileGitMark{code: code, selection: selection}
+		index.files[name] = fileGitMark{code: code, selection: selection, attribution: change.Attribution}
 		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
 			if _, seen := index.ancestors[dir]; seen {
 				break
@@ -68,6 +70,7 @@ func indexFileGitStatus(status *ipc.GitStatus) fileGitIndex {
 			index.ancestors[dir] = struct{}{}
 		}
 	}
+	index.buildRecentAI()
 	return index
 }
 
@@ -117,7 +120,7 @@ func (w *Window) fileGitRefresh(c *ui.Context) {
 	const key = "files:git-status"
 	v := &w.inspection
 	f := &v.files
-	root := f.root.Path
+	root, tab, remote, generation := f.root.Path, v.tab, w.client, w.filesAIGeneration
 	if f.git.due.IsZero() || v.requests[key] != nil || v.page != filesPage || root == "" || !w.hasFileWorkbenchGit() {
 		return
 	}
@@ -127,7 +130,14 @@ func (w *Window) fileGitRefresh(c *ui.Context) {
 	}
 	request := ipc.Control{Op: "gitStatus", TabID: v.tab, Inspect: ipc.InspectionRequest{Root: root}}
 	w.requestInspection(key, request, func(reply inspectionReply) {
-		if v.page == filesPage && f.root.Path == root {
+		if v.page == filesPage && f.root.Path == root && v.tab == tab && w.client == remote {
+			if !w.hasFileWorkbenchAI() || !w.state.Settings.FileAIMarksEnabled() || w.filesAIGeneration != generation {
+				if reply.data != nil && reply.data.Status != nil {
+					for i := range reply.data.Status.Changes {
+						reply.data.Status.Changes[i].Attribution = nil
+					}
+				}
+			}
 			f.applyGitStatus(reply)
 			if !f.changesOnlyAvailable() {
 				w.setFilesChangesOnly(false)

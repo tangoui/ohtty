@@ -136,3 +136,9 @@ func TestFilesWorkbenchTabsCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesWorkbenchAICapability(t *testing.T) {
+	if FilesWorkbenchAIV1 != 1<<34 || LocalHello().Capabilities&FilesWorkbenchAIV1 == 0 {
+		t.Fatal("file attribution capacity is missing")
+	}
+}

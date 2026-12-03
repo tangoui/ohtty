@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,10 +39,26 @@ func openConversationTranscript(conversation model.Conversation) (*os.File, erro
 }
 
 func openCodexRollout(root, id string) (*os.File, error) {
+	name, err := findCodexRollout(context.Background(), root, id)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Open(name)
+}
+
+func findCodexRollout(ctx context.Context, root, id string) (string, error) {
 	var found string
 	for _, folder := range []string{"sessions", "archived_sessions"} {
 		err := filepath.WalkDir(filepath.Join(root, folder), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 			if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "rollout-") &&
@@ -52,13 +69,13 @@ func openCodexRollout(root, id string) (*os.File, error) {
 			return nil
 		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+			return "", err
 		}
 		if found != "" {
-			return os.Open(found)
+			return filepath.Rel(root, found)
 		}
 	}
-	return nil, os.ErrNotExist
+	return "", os.ErrNotExist
 }
 
 type codexTranscriptRecord struct {

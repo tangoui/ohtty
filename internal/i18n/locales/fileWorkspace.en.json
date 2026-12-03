@@ -1,4 +1,8 @@
 {
+  "fileWorkspace.aiChip": "AI",
+  "fileWorkspace.aiAttribution": "AI · {agent} · {minutes} min ago",
+  "fileWorkspace.userAttribution": "User change",
+  "fileWorkspace.recentAI": "Recent AI changes",
   "fileWorkspace.deleted": "File deleted",
   "fileWorkspace.saveAs": "Save As…",
   "fileWorkspace.saveAsPath": "New file path within this folder",

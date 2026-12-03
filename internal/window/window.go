@@ -274,6 +274,8 @@ type Window struct {
 	fileSaveAs                         *workspaceSaveAsPrompt
 	fileLeave                          *fileLeavePrompt
 	gitCommitAI                        model.GitCommitAISettings
+	filesAIMarks                       bool
+	filesAIGeneration                  uint64
 	gitDrafts                          map[string]*gitCommitDraft
 	updateOpen                         bool
 	permissions                        permissionsView
@@ -683,7 +685,13 @@ func (w *Window) update(state model.State) {
 		return
 	}
 	previous := w.view.pane
+	filesAIChanged := w.state.Settings.FileAIMarksEnabled() != state.Settings.FileAIMarksEnabled()
 	w.state, w.known = state, true
+	if filesAIChanged {
+		w.filesAIGeneration++
+		w.inspection.files.git.index.clearAttribution()
+		w.queueFileGitRefresh()
+	}
 	if w.manager != nil && w.manager.app != nil {
 		w.manager.observeLanguage(state)
 	}

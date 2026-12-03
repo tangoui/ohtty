@@ -59,6 +59,12 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	}
 	if report.Prompt {
 		terminal.hookReports.prompt()
+		if bindIdentity && pane.AgentID != d.state.Session(sessionID).Pane(paneID).AgentID {
+			if err := d.save(next); err != nil {
+				return err
+			}
+		}
+		d.startFilesAIRoundLocked(terminal, report.Agent, report.TurnID, time.Now(), true)
 		current := next.Attention.Latest[paneID]
 		if current.Source == string(report.Agent) && (current.Reason == model.Approval || current.Reason == model.Answer) {
 			next.Attention.Forget(paneID)
@@ -117,6 +123,7 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 		return err
 	}
 	if !report.ClearApproval && report.Reason == model.Done {
+		d.finishFilesAIRoundLocked(terminal, report.Agent, report.TurnID, time.Now())
 		d.gitChangedLocked(sessionID)
 	}
 	return nil

@@ -1,4 +1,8 @@
 {
+  "fileWorkspace.aiChip": "AI",
+  "fileWorkspace.aiAttribution": "AI · {agent} · {minutes} 分钟前",
+  "fileWorkspace.userAttribution": "用户改动",
+  "fileWorkspace.recentAI": "最近 AI 改动",
   "fileWorkspace.deleted": "文件已删除",
   "fileWorkspace.saveAs": "另存为…",
   "fileWorkspace.saveAsPath": "当前根目录内的新文件路径",

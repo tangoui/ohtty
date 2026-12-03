@@ -64,6 +64,7 @@ type Daemon struct {
 	externalHooks     hookDedup
 	inspectSlots      chan struct{}
 	fileSaveMu        sync.Mutex
+	filesAI           filesAITurnState
 	gitWatchers       map[*ipc.Peer]struct{}
 	gitVersions       map[string]uint64
 	hosted            bool
@@ -147,6 +148,7 @@ func openDaemon(db *store.Store, start func(pty.Options) (Process, error), profi
 		aiPeers: make(map[*ipc.Peer]aiPrincipal), aiDisabled: make(chan struct{}),
 	}
 	d.aiWrite.audit.clean(db.Directory(), time.Now())
+	d.initFilesAI()
 	return d, nil
 }
 
@@ -359,6 +361,9 @@ func (d *Daemon) handle(conn net.Conn, identity ipc.PeerProcess) {
 				if res.Inspect != nil && welcome.Capabilities&ipc.GitWriteV1 == 0 {
 					res.Inspect.GitWriteMode = ""
 				}
+				if res.Inspect != nil && res.Inspect.Status != nil {
+					stripUnsupportedFilesAI(res.Inspect.Status, welcome.Capabilities)
+				}
 				frames, err := ipc.InspectionFrames(f.ID, chatProjection(res, welcome.Capabilities))
 				if err != nil {
 					frames = []ipc.Frame{ipc.Marshal(ipc.Response, f.ID, 0, 0, fail(err))}
@@ -385,7 +390,7 @@ func (d *Daemon) handle(conn net.Conn, identity ipc.PeerProcess) {
 			if t == nil || len(f.Payload) > 64<<10 {
 				return
 			}
-			err := t.input(p, f.Stream, f.Payload)
+			err := d.filesAITerminalInput(t, streamKey{p, f.Stream}, f.Payload)
 			if err != nil && !errors.Is(err, io.ErrClosedPipe) {
 				return
 			}
@@ -1079,6 +1084,9 @@ func (d *Daemon) mutateLocked(r ipc.Control, directory string, legacy bool) ipc.
 		next.Settings.Language = i18n.Preference(r.Settings.Language)
 	case "settings":
 		next.Settings = r.Settings
+		if next.Settings.FilesAIMarks == nil {
+			next.Settings.FilesAIMarks = d.state.Settings.FilesAIMarks
+		}
 		next.Settings.AIConfirmSame = d.state.Settings.AIConfirmSame
 		next.Settings.AIDenyCross = d.state.Settings.AIDenyCross
 		next.Settings.Language = d.state.Settings.Language
@@ -1207,7 +1215,15 @@ func (d *Daemon) saveState(next model.State) error {
 		close(d.aiDisabled)
 		d.aiDisabled = make(chan struct{})
 	}
+	if d.state.Settings.FileAIMarksEnabled() != next.Settings.FileAIMarksEnabled() {
+		d.filesAISettingsChangedLocked()
+	}
 	d.state = next
+	for id := range d.filesAI.state.Panes {
+		if sessionOwningPane(&next, "", id) == nil {
+			d.discardFilesAIPaneLocked(id)
+		}
+	}
 	for id := range d.gitVersions {
 		if next.Session(id) == nil {
 			delete(d.gitVersions, id)
@@ -1298,6 +1314,9 @@ func (d *Daemon) ShutdownAll(ctx context.Context) error {
 func (d *Daemon) shutdown(endSessions bool) {
 	defer close(d.done)
 	d.inventory.close()
+	d.mu.Lock()
+	d.mu.Unlock()
+	d.filesAI.work.Wait()
 	d.mu.Lock()
 	if d.listener != nil {
 		d.listener.Close()
