@@ -7,14 +7,18 @@ import (
 	"testing"
 )
 
+func testExecutableName() string {
+	if runtime.GOOS == "windows" {
+		return "ohtty.exe"
+	}
+	return "ohtty"
+}
+
 func TestAgentHookStatusAndPreview(t *testing.T) {
 	for _, agent := range []string{"claude", "codex", "qwen-code", "opencode", "opencode2", "kimi", "copilot", "goose"} {
 		t.Run(agent, func(t *testing.T) {
 			home := t.TempDir()
-			program := "ohtty"
-			if runtime.GOOS == "windows" {
-				program += ".exe"
-			}
+			program := testExecutableName()
 			old := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, "Old App's", program), Isolated: true}
 			current := old
 			current.Executable = filepath.Join(home, "New App", program)

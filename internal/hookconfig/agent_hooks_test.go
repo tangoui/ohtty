@@ -115,7 +115,7 @@ func TestEarlierReleaseHooksNeedUpdate(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	home := t.TempDir()
-	c := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, "ohtty")}
+	c := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, testExecutableName())}
 	if err := write(c.Executable, []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
