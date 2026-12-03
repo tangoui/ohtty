@@ -48,7 +48,7 @@ func TestSidebarListCardsAndMixedPresentation(t *testing.T) {
 		for _, expected := range []struct {
 			label   string
 			visible bool
-		}{{"确认候选窗位置", false}, {"刚刚", true}, {"下方细节", false}} {
+		}{{"确认候选窗位置", false}, {"刚刚", true}, {"下方细节", false}, {"等回答", true}, {"需要处理  1", false}} {
 			if _, visible := d.FindText(expected.label); visible != expected.visible {
 				t.Fatalf("visibility of %q = %t, want %t", expected.label, visible, expected.visible)
 			}
@@ -59,8 +59,6 @@ func TestSidebarListCardsAndMixedPresentation(t *testing.T) {
 		}
 	}
 	check(false, true, 32, 32)
-	w.setSidebarAttentionCards(false)
-	check(false, false, 32, 32)
 	w.setSidebarMode(sidebarCards)
 	check(true, false, 32, 32)
 	w.setSidebarDensity(true)

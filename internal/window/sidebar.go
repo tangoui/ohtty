@@ -42,9 +42,17 @@ func (w *Window) sidebar(c *ui.Context) {
 	for _, session := range attention {
 		unreadByGroup[groupID(session)]++
 	}
-	for _, session := range regular {
+	// Sessions stay in their groups; their rows show what needs attention.
+	for _, session := range append(slices.Clone(attention), regular...) {
 		id := groupID(session)
 		groups[id] = append(groups[id], session)
+	}
+	order := make(map[string]int, len(w.state.Sessions))
+	for i, session := range w.state.Sessions {
+		order[session.ID] = i
+	}
+	for id := range groups {
+		slices.SortStableFunc(groups[id], func(a, b model.Session) int { return cmp.Compare(order[a.ID], order[b.ID]) })
 	}
 	w.sidebarTargets = w.sidebarTargets[:0]
 	w.sidebarContext = nil
@@ -61,58 +69,17 @@ func (w *Window) sidebar(c *ui.Context) {
 			if len(w.state.Sessions) == 0 && len(w.state.Groups) == 0 && !test.Unread {
 				w.sidebarEmpty(c)
 			}
-			if len(attention) > 0 || test.Unread {
-				unread := len(w.attention.Unread())
-				if unread == 0 {
-					unread = len(attention)
+			if test.Unread {
+				if ui.Button(c, test.SummaryFor(i18n.Current())).Text().Small().Icon(lucide.Bell).Clicked() {
+					w.acknowledgeHookTest(test)
 				}
-				sidebarSection(c, prefs.cardsFor("attention"), prefs, true, func() {
-					var heading *ui.Box
-					ui.Row(c, func() {
-						var action ui.Interaction
-						ui.Tooltip(c, i18n.Text("sidebar.attentionHint"), func() {
-							heading, action = captionRow(c, i18n.Text("sidebar.attentionCount", "count", unread),
-								i18n.Text("sidebar.attentionDescription", "count", unread), lucide.Bell, text.Semibold, c.Theme.Error.Base)
-						}).Style(layout.Grow(1), layout.MinW(0))
-						if action.Clicked {
-							w.toggleGroup("attention")
-						}
-						if captionButton(c, i18n.Text("sidebar.readAllAttention"), i18n.Text("sidebar.readAllAttention"), nil, text.Regular, c.Theme.TextSecondary) {
-							w.readAllSidebarAttention(attention)
-						}
-					}, layout.Middle(), layout.Gap(4))
-					w.sidebarContextFor(c, heading.ID(), func() ([]ui.MenuItem, func(string)) {
-						label := i18n.Text("sidebar.collapseAttention")
-						if w.collapsedGroups["attention"] {
-							label = i18n.Text("sidebar.expandAttention")
-						}
-						return []ui.MenuItem{{Key: "fold", Label: label}, {Key: "read", Label: i18n.Text("sidebar.readAllAttention"), Icon: lucide.Check}},
-							func(key string) {
-								if key == "read" {
-									w.readAllSidebarAttention(attention)
-								} else {
-									w.toggleGroup("attention")
-								}
-							}
-					})
-					if !w.collapsedGroups["attention"] {
-						if test.Unread {
-							if ui.Button(c, test.SummaryFor(i18n.Current())).Text().Small().Icon(lucide.Bell).Clicked() {
-								w.acknowledgeHookTest(test)
-							}
-						}
-						for _, s := range attention {
-							remember(s, "attention")
-						}
-					}
-				})
 			}
 			ordered := slices.Clone(w.state.Groups)
 			if totals[model.Ungrouped] != 0 {
 				ordered = append(ordered, model.Group{ID: model.Ungrouped, Name: i18n.Text("sidebar.ungrouped")})
 			}
 			for i, group := range ordered {
-				if i != 0 || len(attention) != 0 || test.Unread {
+				if i != 0 || test.Unread {
 					gap := float32(12)
 					if prefs.Compact {
 						gap = 8
@@ -207,8 +174,7 @@ func (w *Window) sidebarHeader(c *ui.Context) {
 		newSession := i18n.Text("sidebar.newSessionWithPlus")
 		sidebarTitleButton(c, size, lucide.Plus, newSession, newSession, w.client == nil || w.busy, w.openCreate)
 		w.sidebarCreateMenu(c, size)
-		notifications := i18n.Text("sidebar.notificationCenter")
-		sidebarTitleButton(c, size, lucide.Bell, notifications, notifications, false, func() { w.paletteAttention, w.paletteOpen = true, true })
+		w.notificationButton(c, size)
 		collapse := i18n.Text("sidebar.collapseSidebar")
 		sidebarTitleButton(c, size, lucide.PanelLeftClose, collapse, collapse, false, w.toggleSidebar)
 	}, layout.H(workspaceTitleHeight), layout.Middle(), layout.Gap(2),
@@ -252,7 +218,7 @@ func hostLabel(host string) string {
 }
 
 func (w *Window) compactSidebar(c *ui.Context) {
-	attention, regular := w.compactSessionGroups()
+	var regular []model.Session
 	ui.Column(c, func() {
 		if w.manager != nil && systemTrafficLights() {
 			ui.Row(c, func() {}, layout.H(workspaceTitleHeight+4))
@@ -268,14 +234,7 @@ func (w *Window) compactSidebar(c *ui.Context) {
 				label := test.SummaryFor(i18n.Current())
 				sidebarTitleButton(c, 28, lucide.Bell, label, label, false, func() { w.acknowledgeHookTest(test) })
 			}
-			for _, session := range attention {
-				w.compactSession(c, session)
-			}
-			if len(attention) != 0 && len(regular) != 0 {
-				ui.Row(c, func() {
-					ui.Row(c, func() {}, layout.Size(20, 1)).Bg(c.Theme.BorderSecondary)
-				}, layout.Size(36, 8), layout.Center())
-			}
+			regular = slices.Clone(w.state.Sessions)
 			groupOrder := make(map[string]int, len(w.state.Groups))
 			for _, group := range w.state.Groups {
 				groupOrder[group.ID] = group.Order
@@ -464,7 +423,11 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 					case w.dirEditID == s.ID:
 						w.sessionDirectoryInput(c, s)
 					default:
-						ui.Text(c, title).Size(titleSize).Weight(text.Weight(560)).NoWrap().Ellipsis().
+						weight := text.Weight(560)
+						if state.attention {
+							weight = text.Bold
+						}
+						ui.Text(c, title).Size(titleSize).Weight(weight).NoWrap().Ellipsis().
 							Layout(layout.Grow(1), layout.MinW(0))
 						if _, active := w.aiActivity("", s.ID); active {
 							ui.Text(c, "AI").Size(11).Color(aiActivityColor(c.Theme.Dark)).NoWrap()
@@ -472,7 +435,9 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 						if w.attention.Latest[model.HookTestKey(s.ID)].Unread {
 							ui.Tag(c, i18n.Text("hooks.testBadge")).Color("secondary").Size(ui.Small)
 						}
-						if meta != "" {
+						if state.attention {
+							statusTag(c, state)
+						} else if meta != "" {
 							ui.Text(c, meta).Size(11).Color(c.Theme.TextTertiary).NoWrap().Layout(layout.Shrink(0))
 						}
 					}
@@ -785,4 +750,34 @@ func middleText(c *ui.Context, value string, width float32) string {
 		}
 	}
 	return string(chars[:lo/2]) + "…" + string(chars[len(chars)-(lo+1)/2:])
+}
+
+// statusTag names what a session waits for, in its status color.
+func statusTag(c *ui.Context, state statusAppearance) {
+	ui.Tag(c, state.label).Icon(state.glyph()).Color(state.tag).Size(ui.Small)
+}
+
+// notificationButton opens the notification center; its badge counts the
+// unread alerts.
+func (w *Window) notificationButton(c *ui.Context, size float32) {
+	unread := len(w.attention.Unread())
+	if unread == 0 {
+		// Screen detection marks sessions without recording an alert.
+		for _, session := range w.state.Sessions {
+			if w.sessionAppearance(session).attention {
+				unread++
+			}
+		}
+	}
+	label := i18n.Text("sidebar.notificationCenter")
+	if unread > 0 {
+		label = i18n.Text("sidebar.attentionDescription", "count", unread)
+	}
+	ui.Tooltip(c, label, func() {
+		ui.Badge(c).Count(unread).Small().Offset(-3, 3).Body(func() {
+			if ui.IconButton(c, lucide.Bell, label).Size(size, 14).Clicked() {
+				w.paletteAttention, w.paletteOpen = true, true
+			}
+		})
+	})
 }

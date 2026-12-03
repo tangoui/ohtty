@@ -47,10 +47,13 @@ func TestAgentHookInstallAndRemove(t *testing.T) {
 		{"grok", ".grok/hooks/ohtty-attention.json", "", []string{"\"StopFailure\"", "notify grok"}},
 		{"pi", ".pi/agent/extensions/ohtty-attention.ts", "", []string{"agent_settled", "\"pi\""}},
 		{"kilo", ".config/kilo/plugin/ohtty-attention.js", "", []string{"session.idle", "\"kilo\""}},
+		{"crush", ".config/crush/crushrc", "# preserve this comment\nhook add TurnEnd --name mine --command existing\nmodel large x\n",
+			[]string{"hook add PermissionRequest --name ohtty-attention", "notify crush' # ohtty-attention", "existing", "preserve this comment"}},
+		{"amp", ".config/amp/plugins/ohtty-attention.ts", "", []string{"agent.end", "\"amp\""}},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			for _, key := range []string{"QWEN_HOME", "COPILOT_HOME", "KIMI_SHARE_DIR", "XDG_CONFIG_HOME", "GEMINI_CLI_HOME",
-				"VIBE_HOME", "HERMES_HOME", "AUTOHAND_HOME", "CLINE_DIR", "PI_CODING_AGENT_DIR"} {
+				"VIBE_HOME", "HERMES_HOME", "CRUSH_GLOBAL_CONFIG", "AUTOHAND_HOME", "CLINE_DIR", "PI_CODING_AGENT_DIR"} {
 				t.Setenv(key, "")
 			}
 			home := t.TempDir()

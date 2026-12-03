@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"time"
@@ -114,6 +115,7 @@ func runDaemon(app *tango.App, profile ipc.Profile, version string, permission *
 		}
 	})
 	systemTheme, _ := theme.System(app)
+	shownCount := 0
 	updateMenu := func(state model.State) {
 		if status == nil {
 			return
@@ -126,7 +128,20 @@ func runDaemon(app *tango.App, profile ipc.Profile, version string, permission *
 		if len(unread) > 0 {
 			count = strconv.Itoa(len(unread))
 		}
+		// The macOS menu bar shows the count beside the icon; other trays
+		// draw it on the icon and name it in the tooltip.
 		status.SetTitle(count)
+		if len(unread) != shownCount {
+			shownCount = len(unread)
+			tooltip := appName
+			if shownCount > 0 {
+				tooltip += " · " + t("tray.requiresAttention", "count", count)
+			}
+			status.SetTooltip(tooltip)
+			if runtime.GOOS != "darwin" {
+				status.SetIcon(trayIconWithCount(trayIcon, shownCount), true)
+			}
+		}
 		if len(unread) > 0 {
 			m.Add(t("tray.requiresAttention", "count", count), nil).SetDisabled(true)
 			for _, event := range unread {

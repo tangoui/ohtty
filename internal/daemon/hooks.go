@@ -24,6 +24,13 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	case terminal.instance != report.Instance:
 		return fmt.Errorf("%w: stale pane instance", ipc.ErrProtocol)
 	}
+	running := terminal.agentKind
+	if running == "" || running == model.Shell {
+		running = terminal.command.agent
+	}
+	if report.Agent == model.Claude && borrowsClaudeHooks[running] {
+		report.Agent = running
+	}
 	item, known := agentcatalog.Lookup(agentcatalog.ID(report.Agent))
 	if !known || !item.HasHooks {
 		return fmt.Errorf("%w: %s has no hooks", ipc.ErrProtocol, report.Agent)
@@ -113,7 +120,7 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 			return ipc.ErrProtocol
 		}
 		current := next.Attention.Latest[paneID]
-		if terminal.hookReports.duplicate(report, time.Now()) {
+		if terminal.hookReports.duplicate(report, time.Now()) || duplicateStatus(current, report, time.Now()) {
 			return nil
 		}
 		if current.Source == string(report.Agent) && report.Event == "Notification" &&
@@ -142,6 +149,23 @@ func (d *Daemon) receiveHook(sessionID, paneID string, report ipc.HookReport) er
 	}
 	return nil
 }
+
+// notifyFromPane turns a hook report without ohtty's environment into one
+// from the pane the hook runs in. Some agents (Muse) clear the environment of
+// their hooks, so the hook process's ancestry finds the pane instead.
+func (d *Daemon) notifyFromPane(pid int, request ipc.Control) ipc.Control {
+	source := resolveAIIdentity(pid, ipc.AIHint{}, d.terminalSources(), ipc.LookupProcess).aiSource
+	if source.pane == "" {
+		return request
+	}
+	request.Op, request.SessionID, request.PaneID = "notifyEvent", source.session, source.pane
+	request.Hook.Instance, request.Hook.TerminalHost = source.instance, model.TerminalHost{}
+	return request
+}
+
+// borrowsClaudeHooks lists agents that run the hooks in Claude Code's
+// settings and report as Claude; the pane tells them apart.
+var borrowsClaudeHooks = map[model.CommandKind]bool{"dsh": true, "continue": true, "cursor": true, "grok": true, "devin": true}
 
 func (d *Daemon) receiveExternalHook(report ipc.HookReport) error {
 	if !d.hosted || d.profile.Scope != "" || report.Instance != "" ||

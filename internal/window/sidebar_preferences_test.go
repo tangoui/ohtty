@@ -19,13 +19,12 @@ func TestSidebarPreferencesPersistAcrossWindows(t *testing.T) {
 	m := NewManager(nil, profile, nil)
 	w, other := &Window{manager: m}, &Window{manager: m}
 	m.windows = []*Window{w, other}
-	if got := w.sidebarPreferences(); got != (sidebarPreferences{Mode: sidebarList}) || !got.cardsFor("attention") || got.cardsFor("project") {
+	if got := w.sidebarPreferences(); got != (sidebarPreferences{Mode: sidebarList}) || got.cardsFor("project") {
 		t.Fatalf("legacy defaults = %+v", got)
 	}
 	w.setSidebarMode(sidebarCards)
 	w.setSidebarDensity(true)
-	w.setSidebarAttentionCards(false)
-	want := sidebarPreferences{Mode: sidebarCards, Compact: true, PlainAttention: true}
+	want := sidebarPreferences{Mode: sidebarCards, Compact: true}
 	if got := other.sidebarPreferences(); got != want || !got.cardsFor("project") {
 		t.Fatalf("other window settings = %+v", got)
 	}
@@ -34,7 +33,7 @@ func TestSidebarPreferencesPersistAcrossWindows(t *testing.T) {
 		t.Fatalf("reopened settings = %+v", got)
 	}
 	reopened.setSidebarMode(sidebarList)
-	if reopened.sidebarPreferences().cardsFor("attention") {
-		t.Fatal("the mixed setting was lost when returning to list mode")
+	if reopened.sidebarPreferences().cardsFor("project") {
+		t.Fatal("list mode still draws cards")
 	}
 }

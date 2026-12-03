@@ -33,16 +33,10 @@ func (w *Window) newAttentionToast(previous, next model.Attention) model.Attenti
 	return newest
 }
 
+// attentionBadge counts the unread alerts for the dock icon or taskbar
+// button.
 func (w *Window) attentionBadge() string {
-	if w.inputFocused {
-		return ""
-	}
-	count := 0
-	for _, event := range w.attention.Latest {
-		if event.Unread && event.NotificationFallback {
-			count++
-		}
-	}
+	count := len(w.attention.Unread())
 	if count == 0 {
 		return ""
 	}

@@ -167,7 +167,7 @@ func TestAttentionPreview(t *testing.T) {
 	d := ui.NewDriver(w.page, ui.DriverOptions{Width: 1140, Height: 720, Theme: theme.AntDesign(theme.Dark()), Accessibility: true})
 	d.Settle()
 	if _, ok := d.A11yFind(a11y.RoleButton, "需要处理 · 2"); !ok {
-		t.Fatal("missing attention group")
+		t.Fatal("the notification center does not count the waiting sessions")
 	}
 	if evidence := os.Getenv("OHTTY_EVIDENCE"); evidence != "" {
 		f, err := os.Create(filepath.Join(evidence, "polish-attention.png"))
@@ -245,14 +245,18 @@ func TestSessionRowsShowMetadataAndSelectedState(t *testing.T) {
 	if !strings.Contains(first.Description, "本机 · "+filepath.Join("~", "workspace", "build")+" · codex") || !strings.Contains(second.Description, "失败 · 退出 7") {
 		t.Fatalf("metadata: %s / %s", first.Description, second.Description)
 	}
-	if _, ok := d.FindText("需要处理"); ok {
-		t.Fatal("empty attention group visible")
+	if _, ok := d.A11yFind(a11y.RoleButton, "提醒中心"); !ok {
+		t.Fatal("the notification center shows a count with nothing to handle")
 	}
 	w.activities = map[string]activityState{"A": activityApproval}
 	d.Settle()
-	pending, ok := d.A11yFind(a11y.RoleButton, "需要处理 · 1")
-	if !ok || pending.Bounds.Y >= first.Bounds.Y {
-		t.Fatalf("attention group not above host: %+v", pending)
+	if _, ok := d.A11yFind(a11y.RoleButton, "需要处理 · 1"); !ok {
+		t.Fatal("the notification center does not count the pending approval")
+	}
+	// The session stays in place and names what it waits for.
+	pending, ok := d.A11yFind(a11y.RoleButton, "构建服务")
+	if _, tagged := d.FindText("等审批"); !ok || !tagged || pending.Bounds.Y >= second.Bounds.Y {
+		t.Fatalf("pending session moved or untagged: %+v, tag %v", pending, tagged)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 
 func (d *Daemon) trackTerminal(term *terminal) {
 	term.onEvents = d.handleTerminalEvents
+	term.onStatus = d.handleProgramStatus
 	d.terminals[term.paneID] = term
 	go term.run(func(code int) { d.finished(term.sessionID, term.paneID, term, code) })
 	go d.watchApproval(term)

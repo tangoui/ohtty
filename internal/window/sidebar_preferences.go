@@ -14,13 +14,12 @@ const (
 )
 
 type sidebarPreferences struct {
-	Mode           sidebarMode `json:"mode,omitempty"`
-	Compact        bool        `json:"compact,omitempty"`
-	PlainAttention bool        `json:"plainAttention,omitempty"`
+	Mode    sidebarMode `json:"mode,omitempty"`
+	Compact bool        `json:"compact,omitempty"`
 }
 
 func (p sidebarPreferences) cardsFor(group string) bool {
-	return p.Mode == sidebarCards || group == "attention" && !p.PlainAttention
+	return p.Mode == sidebarCards
 }
 
 func (w *Window) sidebarPreferences() sidebarPreferences {
@@ -59,12 +58,6 @@ func (w *Window) setSidebarMode(mode sidebarMode) {
 func (w *Window) setSidebarDensity(compact bool) {
 	prefs := w.sidebarPreferences()
 	prefs.Compact = compact
-	w.updateSidebarPreferences(prefs)
-}
-
-func (w *Window) setSidebarAttentionCards(cards bool) {
-	prefs := w.sidebarPreferences()
-	prefs.PlainAttention = !cards
 	w.updateSidebarPreferences(prefs)
 }
 

@@ -211,6 +211,10 @@ func (w *Window) hookBadges(c *ui.Context, id agent.ID, compact bool) {
 	managed := agenthook.TestPayload(string(id)) != ""
 	alerts, _ := agenthook.HookAlerts(string(id))
 	approval, answer := managed && alerts.Approval, alerts.Answer
+	status := agenthook.ReportsStatus(string(id))
+	if status {
+		managed, approval, answer = true, true, true
+	}
 	ui.Row(c, func() {
 		for _, badge := range []struct {
 			key, detail string
@@ -228,6 +232,8 @@ func (w *Window) hookBadges(c *ui.Context, id agent.ID, compact bool) {
 					badge.detail = "hooks.noApprovalHook"
 				}
 				tip += " · " + i18n.Text(badge.detail)
+			} else if status {
+				tip += " · " + i18n.Text("hooks.statusSequence")
 			} else if id == "codex" && badge.key == "hooks.approvalBadge" {
 				tip += " · " + i18n.Text("hooks.codexApproval")
 			}
@@ -252,6 +258,9 @@ func (w *Window) hookSources(c *ui.Context, id agent.ID, managed bool, state hoo
 	}
 	if managed && (state == hookconfig.HookInstalled || state == hookconfig.HookNeedsUpdate || state == hookconfig.HookMissingTarget) {
 		sources = append(sources, "settings.hooks.global")
+	}
+	if agenthook.ReportsStatus(string(id)) {
+		sources = append(sources, "hooks.statusSource")
 	}
 	if acp.Supports(id) {
 		sources = append(sources, "hooks.acp")

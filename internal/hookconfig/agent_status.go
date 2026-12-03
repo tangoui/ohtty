@@ -202,10 +202,14 @@ func (c Config) previousTarget(agent string, files hookSnapshot) (string, []Chan
 				value = document
 			}
 		case "":
-			// Cline's hook scripts end in `exec <command>`.
+			// Cline's hook scripts end in `exec <command>`; crushrc lines
+			// pass it as `--command '<command>'`.
 			for _, line := range strings.Split(string(file.Before), "\n") {
 				if _, command, ok := strings.Cut(line, " exec "); ok {
 					hookTargets(command, agent, add)
+				}
+				if _, argument, ok := strings.Cut(strings.TrimSuffix(line, " # "+marker), " --command "); ok {
+					hookTargets(shellUnquote(argument), agent, add)
 				}
 			}
 		case ".js", ".ts", ".cjs":
@@ -285,4 +289,12 @@ func (c Config) earlierRelease(agent string, files hookSnapshot) bool {
 		}
 	}
 	return true
+}
+
+// shellUnquote reverses shellQuote.
+func shellUnquote(word string) string {
+	if len(word) < 2 || word[0] != '\'' || word[len(word)-1] != '\'' {
+		return ""
+	}
+	return strings.ReplaceAll(word[1:len(word)-1], "'\\''", "'")
 }

@@ -21,7 +21,7 @@ func TestAttentionFallbackPresentation(t *testing.T) {
 	if got := w.newAttentionToast(next, next); got.Sequence != 0 {
 		t.Fatalf("repeated snapshot produced a toast: %+v", got)
 	}
-	if got := w.attentionBadge(); got != "" {
+	if got := w.attentionBadge(); got != "2" {
 		t.Fatalf("foreground badge = %q", got)
 	}
 	w.inputFocused = false

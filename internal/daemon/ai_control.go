@@ -102,7 +102,14 @@ func (d *Daemon) aiPrincipalAliveLocked(p aiPrincipal) bool {
 }
 
 func (d *Daemon) identifyAI(conn net.Conn, hint ipc.AIHint) aiPrincipal {
+	return resolveAIIdentity(ipc.ConnectionPID(conn), hint, d.terminalSources(), ipc.LookupProcess)
+}
+
+// terminalSources lists the pty hosts of local panes, the ancestors that tie
+// a process to the pane it runs in.
+func (d *Daemon) terminalSources() []aiSource {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	sources := make([]aiSource, 0, len(d.terminals))
 	for _, session := range d.state.Sessions {
 		for _, pane := range session.AllPanes() {
@@ -112,8 +119,7 @@ func (d *Daemon) identifyAI(conn net.Conn, hint ipc.AIHint) aiPrincipal {
 			}
 		}
 	}
-	d.mu.Unlock()
-	return resolveAIIdentity(ipc.ConnectionPID(conn), hint, sources, ipc.LookupProcess)
+	return sources
 }
 
 func (d *Daemon) aiConnections() []ipc.AIConnection {

@@ -41,6 +41,8 @@ var hookAlerts = map[string]Alerts{
 	"mimo-code":    {Done: true, Approval: true, Answer: true, Failure: true},
 	"kilo":         {Done: true, Approval: true, Answer: true, Failure: true},
 	"zcode":        {Done: true, Approval: true},
+	"crush":        {Done: true, Approval: true, Failure: true},
+	"amp":          {Done: true, Failure: true},
 }
 
 // HookAlerts reports what an agent's ohtty hooks cover, and whether ohtty
@@ -49,3 +51,10 @@ func HookAlerts(agent string) (Alerts, bool) {
 	alerts, ok := hookAlerts[agent]
 	return alerts, ok
 }
+
+// statusReporters send OSC 7501 status sequences: turn ends, failures,
+// approvals and questions reach ohtty with no configuration.
+var statusReporters = map[string]bool{"muse": true, "ante": true, "dsh": true}
+
+// ReportsStatus reports whether an agent tells the terminal its status.
+func ReportsStatus(agent string) bool { return statusReporters[agent] }

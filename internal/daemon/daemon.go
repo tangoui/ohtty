@@ -282,6 +282,11 @@ func (d *Daemon) handle(conn net.Conn, identity ipc.PeerProcess) {
 				}
 				continue
 			}
+			if role == desktopNotify && request.Op == "notifyExternalEvent" {
+				if process, ok := identity.Current(); ok {
+					request = d.notifyFromPane(process.PID, request)
+				}
+			}
 			if role == desktopHostNotify && !d.authenticatedHostNotify(ipc.ConnectionPID(conn), request) {
 				if !p.Send(ipc.Marshal(ipc.Response, f.ID, 0, 0, fail(ipc.ErrProtocol))) {
 					return

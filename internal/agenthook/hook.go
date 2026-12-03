@@ -378,9 +378,9 @@ func Run(args []string, in io.Reader, env func(string) (string, bool), host mode
 	if p := report.Event; p == "notify" {
 		report.Origin = "notify"
 	}
-	if external && ((report.Agent != model.Claude && report.Agent != model.Codex) || report.Reason == "") {
-		return
-	}
+	// Reports without ohtty's environment still reach the daemon: it finds
+	// the pane from the hook's processes, or alerts for Claude and Codex in
+	// other terminals.
 	profile, err := ipc.OpenHookProfile(endpoint)
 	if err != nil {
 		debug("open profile: %v", err)

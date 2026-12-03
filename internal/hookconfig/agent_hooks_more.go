@@ -22,6 +22,9 @@ var agentExtension []byte
 //go:embed server_plugin.js
 var serverPlugin []byte
 
+//go:embed amp_plugin.ts
+var ampPlugin []byte
+
 // marker labels configuration ohtty adds to files it shares with the user.
 const marker = "ohtty-attention"
 
@@ -42,6 +45,7 @@ var (
 	jcodeEvents       = []string{"turn_end", "turn_start", "session_start", "post_tool"}
 	clineEvents       = []string{"TaskComplete", "TaskError", "TaskStart", "UserPromptSubmit"}
 	antigravityEvents = []string{"Stop", "SessionStart"}
+	crushEvents       = []string{"TurnEnd", "StopFailure", "PermissionRequest", "PermissionResult", "SessionStart", "TurnStart"}
 	zcodeEvents       = []string{"Stop", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "SessionStart", "UserPromptSubmit"}
 )
 
@@ -179,6 +183,21 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
 			dir = env
 		}
 		return managed(filepath.Join(dir, "extensions", marker+".ts"), template(agentExtension, c.Executable, agent))
+	case "crush":
+		dir := filepath.Join(c.agentConfigDir("XDG_CONFIG_HOME", filepath.Join(c.Home, ".config")), "crush")
+		if env := os.Getenv("CRUSH_GLOBAL_CONFIG"); !c.Isolated && filepath.IsAbs(env) {
+			dir = env
+		}
+		var lines []string
+		for _, event := range crushEvents {
+			lines = append(lines, fmt.Sprintf("hook add %s --name %s --timeout 10 --command %s", event, marker, shellQuote(command)))
+		}
+		return change(filepath.Join(dir, "crushrc"), func(before []byte) ([]byte, error) {
+			return editMarkedLines(before, lines, undo), nil
+		})
+	case "amp":
+		dir := filepath.Join(c.agentConfigDir("XDG_CONFIG_HOME", filepath.Join(c.Home, ".config")), "amp", "plugins")
+		return managed(filepath.Join(dir, marker+".ts"), template(ampPlugin, c.Executable, agent))
 	case "mimo-code", "kilo":
 		dir := filepath.Join(c.agentConfigDir("XDG_CONFIG_HOME", filepath.Join(c.Home, ".config")), "mimocode", "plugins")
 		if agent == "kilo" {
@@ -424,4 +443,33 @@ func editJcodeHooks(data []byte, command string, undo bool) ([]byte, error) {
 		return data, nil
 	}
 	return []byte(next), nil
+}
+
+func shellQuote(word string) string {
+	return "'" + strings.ReplaceAll(word, "'", "'\\''") + "'"
+}
+
+// editMarkedLines replaces the lines ohtty added to a line-oriented file,
+// each ending in a marker comment, with lines; undo only removes them.
+func editMarkedLines(data []byte, lines []string, undo bool) []byte {
+	suffix := " # " + marker
+	var kept []string
+	for _, line := range strings.SplitAfter(string(data), "\n") {
+		if line != "" && !strings.HasSuffix(strings.TrimRight(line, "\r\n"), suffix) {
+			kept = append(kept, line)
+		}
+	}
+	next := strings.Join(kept, "")
+	if !undo {
+		if next != "" && !strings.HasSuffix(next, "\n") {
+			next += "\n"
+		}
+		for _, line := range lines {
+			next += line + suffix + "\n"
+		}
+	}
+	if next == string(data) {
+		return data
+	}
+	return []byte(next)
 }

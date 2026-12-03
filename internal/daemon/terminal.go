@@ -48,6 +48,8 @@ type terminal struct {
 	lastOutput               time.Time
 	events                   []vt.Event
 	onEvents                 func(*terminal, []vt.Event)
+	onStatus                 func(*terminal, []programStatus)
+	statusScan               statusScanner
 	recordOutput             func([]byte)
 	host                     *remoteHost
 	ssh                      bool
@@ -128,6 +130,10 @@ func (t *terminal) output(b []byte) {
 		t.mu.Unlock()
 		return
 	}
+	statuses, probed := t.statusScan.scan(b)
+	if probed && t.host == nil {
+		t.replies = append(t.replies, []byte(statusReply))
+	}
 	t.emulator.Write(b)
 	if t.recordOutput != nil {
 		t.recordOutput(b)
@@ -148,6 +154,9 @@ func (t *terminal) output(b []byte) {
 	t.mu.Unlock()
 	if t.onEvents != nil {
 		t.onEvents(t, events)
+	}
+	if len(statuses) > 0 && t.onStatus != nil {
+		t.onStatus(t, statuses)
 	}
 }
 

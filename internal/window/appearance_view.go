@@ -318,7 +318,7 @@ func (w *Window) terminalAppearanceControls(c *ui.Context) {
 }
 func (w *Window) appearanceSidebarSettings(c *ui.Context) {
 	prefs := w.sidebarPreferences()
-	mode, density, attentionCards := string(prefs.Mode), "standard", !prefs.PlainAttention
+	mode, density := string(prefs.Mode), "standard"
 	if prefs.Compact {
 		density = "compact"
 	}
@@ -340,13 +340,6 @@ func (w *Window) appearanceSidebarSettings(c *ui.Context) {
 					return ui.Select(c, &density, options).A11yLabel(i18n.Text("appearance.sessionDensityLabel"))
 				}) {
 					w.setSidebarDensity(density == "compact")
-				}
-			})
-		},
-		func() {
-			settingsRow(c, i18n.Text("appearance.attentionCards"), i18n.Text("appearance.attentionCardsHelp"), func() {
-				if ui.Switch(c, &attentionCards).A11yLabel(i18n.Text("appearance.attentionCards")).Changed() {
-					w.setSidebarAttentionCards(attentionCards)
 				}
 			})
 		},

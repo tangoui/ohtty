@@ -13,6 +13,8 @@
   "hooks.doneBadge": "Done",
   "hooks.noAgents": "No local agents detected",
   "hooks.noApprovalHook": "This agent has no hook for a pending approval; ohtty watches its screen and bell instead.",
+  "hooks.statusSequence": "This agent reports its status to the terminal (OSC 7501), so ohtty recognizes it without any configuration.",
+  "hooks.statusSource": "Terminal status",
   "hooks.noAnswer": "No answer-waiting event in the supported hooks.",
   "hooks.noGlobalHook": "Unavailable",
   "hooks.other": "Other Agents",

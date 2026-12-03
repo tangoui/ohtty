@@ -17,7 +17,7 @@ func testExecutableName() string {
 func TestAgentHookStatusAndPreview(t *testing.T) {
 	for _, agent := range []string{"claude", "codex", "qwen-code", "opencode", "opencode2", "kimi", "copilot", "goose", "gemini", "cursor",
 		"openclaude", "codebuddy", "qoder", "qoder-cn", "command-code", "aug", "devin", "droid", "grok", "kiro", "antigravity",
-		"autohand", "hermes", "aider", "mistral-vibe", "jcode", "cline", "pi", "omp", "mimo-code", "kilo", "zcode"} {
+		"autohand", "hermes", "aider", "mistral-vibe", "jcode", "cline", "pi", "omp", "mimo-code", "kilo", "zcode", "crush", "amp"} {
 		t.Run(agent, func(t *testing.T) {
 			home := t.TempDir()
 			program := testExecutableName()

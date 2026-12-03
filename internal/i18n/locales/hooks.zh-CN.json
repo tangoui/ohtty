@@ -13,6 +13,8 @@
   "hooks.doneBadge": "完成",
   "hooks.noAgents": "未检测到本机 Agent",
   "hooks.noApprovalHook": "这个 agent 没有「等待审批」的钩子，ohtty 改为识别它的终端输出和响铃。",
+  "hooks.statusSequence": "这个 agent 会主动向终端报告状态（OSC 7501），ohtty 不用写配置就能识别。",
+  "hooks.statusSource": "终端状态序列",
   "hooks.noAnswer": "当前支持的钩子没有等待回答事件。",
   "hooks.noGlobalHook": "无全局钩子",
   "hooks.other": "其他 Agent",
