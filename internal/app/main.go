@@ -329,6 +329,16 @@ func Main() {
 			}
 			agenthook.Run(os.Args[2:], os.Stdin, os.LookupEnv, host)
 			return
+		case "notify-launch":
+			// notify from a per-launch hook. Codex on Windows runs its hook
+			// commands in PowerShell or cmd, which set no variable alike.
+			agenthook.Run(os.Args[2:], os.Stdin, func(key string) (string, bool) {
+				if key == "OHTTY_HOOK_SOURCE" {
+					return "launch", true
+				}
+				return os.LookupEnv(key)
+			}, host)
+			return
 		case "notify-chain":
 			os.Exit(notifyChain(os.Args[2:], host))
 		}

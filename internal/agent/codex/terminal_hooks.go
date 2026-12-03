@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -32,7 +33,10 @@ type TerminalHook struct {
 }
 
 func terminalHookCommands(executable string) []TerminalHook {
-	command := "OHTTY_HOOK_SOURCE=launch '" + strings.ReplaceAll(executable, "'", "'\\''") + "' notify codex"
+	command := terminalHookCommand(executable)
+	if command == "" {
+		return nil
+	}
 	return []TerminalHook{
 		localHook("sessionStart", "session_start", command),
 		localHook("stop", "stop", command),
@@ -43,8 +47,14 @@ func terminalHookCommands(executable string) []TerminalHook {
 }
 
 func localHook(event, key, command string) TerminalHook {
-	return TerminalHook{Event: event, Key: "/<session-flags>/config.toml:" + key + ":0:0",
-		Source: "sessionFlags", SourcePath: "/<session-flags>/config.toml", Command: command,
+	// Codex names the file of hooks given with -c flags this way, on drive
+	// C: on Windows.
+	path := "/<session-flags>/config.toml"
+	if runtime.GOOS == "windows" {
+		path = `C:\<session-flags>\config.toml`
+	}
+	return TerminalHook{Event: event, Key: path + ":" + key + ":0:0",
+		Source: "sessionFlags", SourcePath: path, Command: command,
 		HandlerType: "command", Timeout: 2, Enabled: true}
 }
 
@@ -151,6 +161,9 @@ func tomlString(value string) string {
 
 func TerminalHookPreview(ctx context.Context, request agent.StartRequest, executable string) ([]TerminalHook, error) {
 	want := terminalHookCommands(executable)
+	if len(want) == 0 {
+		return nil, errors.New("Codex hook commands cannot name ohtty's path")
+	}
 	var result struct {
 		Data []struct {
 			CWD    string

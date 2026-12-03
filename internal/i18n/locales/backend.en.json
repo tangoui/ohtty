@@ -60,7 +60,6 @@
   "backend.codexEffortInvalid": "Invalid Codex reasoning effort.",
   "backend.codexFullAccess": "Full access · No approvals",
   "backend.codexHookChanged": "The Codex notification hook definition changed. Preview it again.",
-  "backend.codexHookUsesNotify": "This platform uses the Codex notification chain.",
   "backend.codexIdentityProblem": "Could not identify the Codex conversation. No single saved record matched.",
   "backend.codexModelsUnavailable": "The Codex model list is temporarily unavailable.",
   "backend.codexOriginalBusy": "The original conversation is still running. Wait for the current turn to finish before taking over.",

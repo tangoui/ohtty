@@ -77,7 +77,7 @@ func fixtureDescendant(process, runner ipc.ProcessIdentity) bool {
 
 func fixtureRole(argument string) desktopRole {
 	switch argument {
-	case "notify", "notify-chain":
+	case "notify", "notify-launch", "notify-chain":
 		return desktopNotify
 	case "apply-update", "install-compat", "wait-daemon":
 		return desktopMigration
@@ -104,7 +104,7 @@ func verifyDesktopRole(executable string, process ipc.ProcessIdentity) desktopRo
 		return desktopUnknown
 	}
 	switch process.FirstArg {
-	case "notify", "notify-chain":
+	case "notify", "notify-launch", "notify-chain":
 		return desktopNotify
 	case "install-compat", "apply-update", "wait-daemon":
 		return desktopMigration

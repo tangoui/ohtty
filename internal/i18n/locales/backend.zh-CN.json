@@ -60,7 +60,6 @@
   "backend.codexEffortInvalid": "Codex 推理强度无效",
   "backend.codexFullAccess": "完全访问 · 无审批",
   "backend.codexHookChanged": "Codex 提醒钩子声明有变化，请重新预览",
-  "backend.codexHookUsesNotify": "当前平台使用 Codex 通知链",
   "backend.codexIdentityProblem": "无法确定 Codex 对话。没有找到唯一匹配的已保存记录。",
   "backend.codexModelsUnavailable": "Codex 模型列表暂不可用",
   "backend.codexOriginalBusy": "原对话还在运行，请等这一轮结束后再接管",

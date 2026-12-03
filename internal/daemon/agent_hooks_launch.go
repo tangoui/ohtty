@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sync"
 	"time"
 
@@ -71,9 +69,6 @@ func (d *Daemon) prepareAgentHooks(provider model.CommandKind, options *pty.Opti
 	}
 	switch provider {
 	case model.Claude:
-		if runtime.GOOS == "windows" {
-			return ""
-		}
 		plugin, err := agenthook.ClaudePlugin(d.store.Directory())
 		if err != nil {
 			return ""
@@ -92,7 +87,7 @@ func (d *Daemon) prepareAgentHooks(provider model.CommandKind, options *pty.Opti
 		}
 		ctx := context.Background()
 		request := terminalCodexRequest(*options)
-		if consent := d.state.Settings.CodexHookConsent; consent != "" && runtime.GOOS != "windows" {
+		if consent := d.state.Settings.CodexHookConsent; consent != "" {
 			hooks, err := codex.TerminalHookPreview(ctx, request, executable)
 			if err == nil {
 				if flags := codex.TrustedTerminalArgs(hooks, executable, consent); len(flags) > 0 {
@@ -112,9 +107,6 @@ func (d *Daemon) codexHookControl(request ipc.Control) ipc.Result {
 	}
 	if request.Op == "codexHookTrust" && request.Name == "" {
 		return d.saveCodexHookConsent("")
-	}
-	if runtime.GOOS == "windows" {
-		return fail(i18n.NewError("backend.codexHookUsesNotify"))
 	}
 	dir, err := sessionDirectory(request.Dir)
 	if err != nil {
@@ -163,9 +155,6 @@ func (d *Daemon) saveCodexHookConsent(fingerprint string) ipc.Result {
 var qwenJSONFileCache sync.Map
 
 func qwenJSONFileSupported(options pty.Options) bool {
-	if runtime.GOOS == "windows" {
-		return false
-	}
 	info, err := os.Stat(options.Path)
 	if err != nil {
 		return false
@@ -176,8 +165,7 @@ func qwenJSONFileSupported(options pty.Options) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := childproc.Background(exec.CommandContext(ctx, options.Path, "--help"))
-	cmd.Env = envscrub.Filter(options.Env)
+	cmd := childproc.CommandContext(ctx, envscrub.Filter(options.Env), options.Path, "--help")
 	cmd.WaitDelay = time.Second
 	output, err := cmd.Output()
 	if err != nil {

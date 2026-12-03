@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 
@@ -248,8 +247,7 @@ func (w *Window) hookBadges(c *ui.Context, id agent.ID, compact bool) {
 func (w *Window) hookSources(c *ui.Context, id agent.ID, managed bool, state hookconfig.AgentHookState) {
 	var sources []string
 	switch {
-	case (id == "claude" || id == "codex") && w.agentHookMode == model.AgentHooksPerLaunch &&
-		(id == "codex" || runtime.GOOS != "windows"):
+	case (id == "claude" || id == "codex") && w.agentHookMode == model.AgentHooksPerLaunch:
 		sources = append(sources, "hooks.perLaunch")
 	}
 	if managed && (state == hookconfig.HookInstalled || state == hookconfig.HookNeedsUpdate || state == hookconfig.HookMissingTarget) {
