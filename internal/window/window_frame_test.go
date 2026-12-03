@@ -53,6 +53,21 @@ func (f *framedWindow) button(names ...string) (a11y.Rect, bool) {
 	return found.Bounds, true
 }
 
+// node returns the bounds of the node with role and name.
+func (f *framedWindow) node(role a11y.Role, name string) (a11y.Rect, bool) {
+	var found *a11y.Node
+	f.tree.Walk(func(n *a11y.Node, _ int) bool {
+		if found == nil && n.Role == role && n.Name == name {
+			found = n
+		}
+		return found == nil
+	})
+	if found == nil {
+		return a11y.Rect{}, false
+	}
+	return found.Bounds, true
+}
+
 func runFramed(t *testing.T, f *framedWindow, page func(*ui.Context)) *ui.Runner {
 	t.Helper()
 	r := ui.NewRunner(page, ui.RunnerOptions{})
@@ -132,13 +147,49 @@ func TestTitleRowsOfFramelessWindow(t *testing.T) {
 	}
 }
 
-// The sidebar's header moves the window from its empty part.
+// The sidebar's header shows the app's brand on a frameless window, where
+// macOS has its traffic lights, and moves the window from it.
 func TestSidebarHeaderMovesFramelessWindow(t *testing.T) {
 	w := &Window{}
 	f := &framedWindow{w: 300, h: 200}
 	r := runFramed(t, f, w.sidebarHeader)
-	press(t, r, geom.Pt(40, 19))
+	logo, ok := f.node(a11y.RoleImage, "ohtty")
+	if !ok || logo.X < ui.ResizeBorder || logo.X+logo.W > 120 || logo.Y+logo.H/2 != 19 {
+		t.Fatalf("app icon %+v, %v", logo, ok)
+	}
+	press(t, r, geom.Pt(logo.X+logo.W/2, logo.Y+logo.H/2))
 	if f.moves != 1 {
+		t.Fatalf("pressing the app icon moved the window %d times", f.moves)
+	}
+	press(t, r, geom.Pt(150, 19))
+	if f.moves != 2 {
 		t.Fatalf("moves = %d", f.moves)
+	}
+
+	mac := &framedWindow{w: 300, h: 200, info: ui.WindowFrameInfo{SystemButtons: true}}
+	runFramed(t, mac, w.sidebarHeader)
+	if b, ok := mac.node(a11y.RoleImage, "ohtty"); ok {
+		t.Fatalf("app icon under the traffic lights: %+v", b)
+	}
+}
+
+// The collapsed sidebar keeps the app's icon, centered and level with the
+// tab bar, and moves the window from it.
+func TestCollapsedSidebarShowsAppIcon(t *testing.T) {
+	w := &Window{sidebarCollapsed: true}
+	f := &framedWindow{w: 44, h: 300}
+	r := runFramed(t, f, w.compactSidebar)
+	logo, ok := f.node(a11y.RoleImage, "ohtty")
+	if !ok || logo.X+logo.W/2 != 22 || logo.Y+logo.H/2 != 19 {
+		t.Fatalf("app icon %+v, %v", logo, ok)
+	}
+	press(t, r, geom.Pt(22, 19))
+	if f.moves != 1 {
+		t.Fatalf("pressing the app icon moved the window %d times", f.moves)
+	}
+	mac := &framedWindow{w: 44, h: 300, info: ui.WindowFrameInfo{SystemButtons: true}}
+	runFramed(t, mac, w.compactSidebar)
+	if b, ok := mac.node(a11y.RoleImage, "ohtty"); ok {
+		t.Fatalf("app icon in the collapsed sidebar on macOS: %+v", b)
 	}
 }

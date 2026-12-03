@@ -178,7 +178,11 @@ func (w *Window) sidebarHeader(c *ui.Context) {
 		if w.manager != nil && systemTrafficLights() {
 			ui.Row(c, func() {}, layout.W(66), layout.Shrink(0))
 		}
-		titleDragArea(c, workspaceTitleHeight-titleControlBottomInset())
+		var brand func()
+		if drawsWindowControls(c) {
+			brand = func() { appBrand(c, w.sidebarPixels() >= 240, 14) }
+		}
+		titleDragAreaWith(c, workspaceTitleHeight-titleControlBottomInset(), brand)
 		size := float32(24)
 		if w.sidebarPixels() < 220 {
 			size = 18
@@ -236,6 +240,12 @@ func (w *Window) compactSidebar(c *ui.Context) {
 	ui.Column(c, func() {
 		if w.manager != nil && systemTrafficLights() {
 			ui.Row(c, func() {}, layout.H(workspaceTitleHeight+4))
+		} else if drawsWindowControls(c) {
+			// The collapsed sidebar keeps the app's icon, centered in its
+			// 36-point column, in a row level with the tab bar.
+			ui.Row(c, func() {
+				titleDragAreaWith(c, workspaceTitleHeight, func() { appBrand(c, false, 8) })
+			}, layout.H(workspaceTitleHeight), layout.Margin(geom.Insets{Bottom: 4}))
 		}
 		ui.Scroll(c, func() {
 			if test := w.attention.Latest[model.HookTestKey("")]; test.Unread {
