@@ -82,7 +82,12 @@ func (m *Manager) writeSidebar() {
 	}
 }
 
-func (w *Window) toggleSidebar() { w.sidebarCollapsed = !w.sidebarCollapsed; w.persistSidebar() }
+func (w *Window) toggleSidebar() {
+	w.notificationCenterOpen = false
+	w.sidebarCollapsed = !w.sidebarCollapsed
+	w.persistSidebar()
+}
+
 func (w *Window) toggleGroup(group string) {
 	if w.collapsedGroups == nil {
 		w.collapsedGroups = make(map[string]bool)

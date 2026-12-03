@@ -5,6 +5,7 @@ import (
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
+	"github.com/tangoui/tango/ui/geom"
 	"github.com/tangoui/tango/ui/icon/lucide"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/paint"
@@ -42,6 +43,24 @@ func (w *Window) workspaceTabIcon(c *ui.Context, entry conversationTab, brand ag
 	default:
 		glyphBadge(c, tabKindIcon(entry.tab.Kind), workspaceAgentIconSize)
 	}
+}
+
+// badgeStatusDot draws an icon badge with a red dot on its top-right corner
+// while anything under the row waits for the user or failed, so a session
+// row shows it whether or not its tabs are unfolded.
+func badgeStatusDot(c *ui.Context, status statusAppearance, badge func()) {
+	box := ui.Div(c, layout.Size(workspaceAgentIconSize, workspaceAgentIconSize), layout.Shrink(0)).A11yHidden()
+	box.Body(badge)
+	if !status.sidebarProblem() {
+		return
+	}
+	box.PaintOver(func(list *paint.List, r geom.Rect) {
+		const dot, ring = float32(7), float32(1.5)
+		outer := geom.R(r.Right()-dot+ring, r.Y-ring, dot+ring*2, dot+ring*2)
+		list.Fill(outer, geom.Rad(outer.W/2), c.Theme.BgContainer)
+		inner := outer.Inset(geom.All(ring))
+		list.Fill(inner, geom.Rad(inner.W/2), c.Theme.Error.Base)
+	})
 }
 
 func (a statusAppearance) sidebarProblem() bool {

@@ -153,3 +153,34 @@ func TestAgentBellAlertsOnlyForAgentsWithoutFreshAttention(t *testing.T) {
 		t.Fatalf("a bell over ssh raised an alert: %+v", got)
 	}
 }
+
+func TestBackgroundCodexBellReportsCompletionAfterComposerReturns(t *testing.T) {
+	for _, tc := range []struct {
+		name, redraw string
+		want         model.Reason
+	}{
+		{"completed", "› \x1b[2mAsk Codex to do anything\x1b[0m\x1b[1;3H", model.Done},
+		{"approval", "Would you like to run the following command?\r\n1. Yes, proceed (y)\r\n2. No, tell Codex what to do differently (esc)", model.TerminalNotice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			db, err := store.Open(filepath.Join(root, "state.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := model.NewState()
+			state.Sessions = []model.Session{{ID: "s", Name: "Fixture", Dir: root, HostID: "local",
+				Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running, Command: model.Command{Kind: model.Codex}}}}}
+			term := &terminal{sessionID: "s", paneID: "p", agentKind: model.Codex,
+				emulator: vt.New(vt.Options{Cols: 80, Rows: 12}), lastOutput: time.Now()}
+			d := &Daemon{store: db, state: state, terminals: map[string]*terminal{"p": term}}
+			term.emulator.Write([]byte("Working (esc to interrupt)"))
+			d.agentBellLocked(term, "s", time.Now().Add(-time.Second))
+			term.emulator.Write([]byte("\x1b[2J\x1b[H" + tc.redraw))
+			d.scanApproval(term)
+			if got := d.Attention().Latest["p"]; got.Reason != tc.want || !got.Unread || got.Source != "codex" {
+				t.Fatalf("background Codex alert = %+v, want unread %s", got, tc.want)
+			}
+		})
+	}
+}

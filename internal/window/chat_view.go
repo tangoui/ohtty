@@ -357,6 +357,7 @@ func (w *Window) chatFooter(c *ui.Context, conversation model.Conversation, view
 	}
 	w.chatComposer(c, conversation, view, provider, paneID, narrow)
 	w.composerModelPicker(c, conversation, view)
+	w.composerPermissionPicker(c, conversation, view)
 	if paneID == "" {
 		w.composerStatus(c, conversation)
 	}

@@ -180,6 +180,9 @@ func (d *Daemon) scanApproval(t *terminal) {
 	if _, ok := agentcatalog.Lookup(agentcatalog.ID(agent)); !ok {
 		return
 	}
+	if agent == model.Codex {
+		d.resolveCodexBellLocked(t, owner.ID, time.Now())
+	}
 	settings := d.state.Settings.Notifications
 	idle := settings.Idle()
 	if agent == model.Claude {
@@ -316,7 +319,39 @@ func (d *Daemon) agentBellLocked(t *terminal, sessionID string, now time.Time) {
 	if now.Sub(current.At) < 3*time.Second || current.Reason == model.Approval || current.Reason == model.Answer {
 		return
 	}
+	if agent == model.Codex {
+		// Codex can ring for completion, approval or a question. It writes
+		// the bell before redrawing the corresponding screen.
+		t.codexBell = now
+		return
+	}
+	d.publishAgentBellLocked(t, sessionID, agent, model.TerminalNotice, now)
+}
+
+func (d *Daemon) resolveCodexBellLocked(t *terminal, sessionID string, now time.Time) {
+	at := t.codexBell
+	if at.IsZero() || now.Sub(at) < 150*time.Millisecond {
+		return
+	}
+	t.codexBell = time.Time{}
+	if current := d.state.Attention.Latest[t.paneID]; !current.At.Before(at) {
+		return
+	}
+	t.mu.Lock()
+	idle := t.takeoverPromptLocked(model.Codex, "")
+	t.mu.Unlock()
+	reason := model.TerminalNotice
+	if idle {
+		reason = model.Done
+	}
+	d.publishAgentBellLocked(t, sessionID, model.Codex, reason, at)
+}
+
+func (d *Daemon) publishAgentBellLocked(t *terminal, sessionID string, agent model.CommandKind, reason model.Reason, at time.Time) {
+	var summary string
+	if reason == model.TerminalNotice {
+		summary = i18n.T(d.state.Settings.Language, "backend.agentBell")
+	}
 	_ = d.publishAttentionLocked(model.AttentionEvent{SessionID: sessionID, PaneID: t.paneID,
-		Reason: model.TerminalNotice, Source: string(agent),
-		Summary: i18n.T(d.state.Settings.Language, "backend.agentBell"), At: now})
+		Reason: reason, Source: string(agent), Summary: summary, At: at})
 }

@@ -85,6 +85,29 @@ func (d *Daemon) readAttention(pane string, seq uint64) error {
 	return d.saveAttention(next, true)
 }
 
+func (d *Daemon) updateNotifications(through uint64, clear bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if through > d.state.Attention.Sequence {
+		return ipc.ErrProtocol
+	}
+	next := d.state.Clone()
+	changed := false
+	for key, event := range next.Attention.Latest {
+		if event.Sequence <= through && next.Attention.Read(key, event.Sequence) {
+			changed = true
+		}
+	}
+	if clear && through > next.Attention.ClearedThrough {
+		next.Attention.ClearedThrough = through
+		changed = true
+	}
+	if changed {
+		return d.saveAttention(next, true)
+	}
+	return nil
+}
+
 func (d *Daemon) setAttentionFocus(key streamKey, t *terminal, active, preserveUnread bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -152,6 +175,11 @@ func (d *Daemon) attentionControl(p *ipc.Peer, streams map[uint64]*terminal, r i
 		return ipc.Result{}
 	case "attentionRead":
 		return fail(d.readAttention(r.PaneID, r.Sequence))
+	case "attentionReadAll", "attentionClear":
+		return fail(d.updateNotifications(r.Sequence, r.Op == "attentionClear"))
+	case "attentionOpen":
+		session, tab, pane := d.OpenAttention(r.SessionID, r.TabID, r.PaneID, r.Sequence)
+		return ipc.Result{SessionID: session, TabID: tab, PaneID: pane}
 	case "attentionFocus":
 		t := streams[r.StreamID]
 		if t == nil {

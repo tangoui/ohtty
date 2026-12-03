@@ -16,6 +16,7 @@ import (
 )
 
 func (w *Window) openSettings() {
+	w.notificationCenterOpen = false
 	w.settingsOpen = true
 	w.notificationSettings = w.state.Clone().Settings.Notifications
 	w.agentHookMode = w.state.Settings.HookMode()
@@ -169,6 +170,9 @@ func (w *Window) appearance(pane model.Pane) statusAppearance {
 		state := paneAppearance(pane, map[model.Reason]activityState{model.Approval: activityApproval, model.Answer: activityAnswer, model.Inferred: activityInferred, model.Done: activityDone}[e.Reason])
 		if e.Reason == model.Failure {
 			state = paneAppearance(model.Pane{Status: model.Exited, ExitCode: e.ExitCode}, 0)
+		}
+		if e.Reason == model.TerminalNotice {
+			state = statusAppearance{label: e.Reason.Label(), tag: "default"}
 		}
 		if e.Guessed && e.Reason != model.Inferred {
 			state.label = i18n.Text("hooks.inferredStatus", "status", state.label)

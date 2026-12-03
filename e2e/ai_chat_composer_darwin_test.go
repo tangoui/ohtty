@@ -38,13 +38,13 @@ func checkE2EChatComposer(t *testing.T, window *automation.Window, appearance st
 	window.Press("Escape")
 	search.WaitGone()
 
-	full := window.Find(a11y.RoleMenuItem, "完全访问 · 无审批")
+	full := window.Find(a11y.RoleButton, "完全访问")
 	model.Click()
 	search.Wait()
 	window.Click(shieldBounds.X+shieldBounds.W/2, shieldBounds.Y+shieldBounds.H/2)
 	search.WaitGone()
 	if full.Count() != 0 {
-		t.Fatal("dismissing the model panel opened the permission menu")
+		t.Fatal("dismissing the model panel opened the permission panel")
 	}
 
 	shield.Click()

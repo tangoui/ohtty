@@ -109,3 +109,39 @@ func TestOpenAttentionResolvesTargetIndependentlyOfReadState(t *testing.T) {
 		})
 	}
 }
+
+func TestNotificationReadAndClearPreserveNewerEvents(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := model.NewState()
+	state.Sessions = []model.Session{{ID: "s", Name: "Session", HostID: "local", Dir: dir,
+		Root: &model.Node{ID: "split", Direction: model.Across, Ratio: .5,
+			First: &model.Node{PaneID: "p"}, Second: &model.Node{PaneID: "q"}},
+		Panes: []model.Pane{
+			{ID: "p", Command: model.Command{Kind: model.Codex}, Status: model.Running},
+			{ID: "q", Command: model.Command{Kind: model.Codex}, Status: model.Running},
+		}}}
+	state.Attention.Publish(model.AttentionEvent{SessionID: "s", PaneID: "p", Reason: model.Done}, false)
+	state.Attention.Publish(model.AttentionEvent{SessionID: "s", PaneID: "q", Reason: model.Answer}, false)
+	d := &Daemon{store: db, state: state}
+	if err := d.updateNotifications(1, false); err != nil {
+		t.Fatal(err)
+	}
+	alerts := d.Attention()
+	if list := alerts.Notifications(); len(list) != 2 || list[0].PaneID != "q" || !list[0].Unread || list[1].Unread {
+		t.Fatalf("after mark all read: %+v", list)
+	}
+	if err := d.updateNotifications(1, true); err != nil {
+		t.Fatal(err)
+	}
+	alerts = d.Attention()
+	if list := alerts.Notifications(); len(list) != 1 || list[0].PaneID != "q" || !list[0].Unread {
+		t.Fatalf("after clearing existing notifications: %+v", list)
+	}
+	if event := alerts.Latest["p"]; event.Reason != model.Done || event.Unread {
+		t.Fatalf("clear discarded the completed pane status: %+v", event)
+	}
+}

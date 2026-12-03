@@ -1,4 +1,10 @@
 {
+  "attention.title": "Notifications",
+  "attention.readAll": "Mark all as read",
+  "attention.clear": "Clear",
+  "attention.empty": "No new notifications",
+  "attention.screenInferred": "Screen detection: Waiting for you",
+  "attention.commandFailed": "Command failed · exit code {code}",
   "attention.externalTitle": "External terminal · {source}",
   "attention.reason.answer": "Waiting for an Answer",
   "attention.reason.approval": "Waiting for Approval",

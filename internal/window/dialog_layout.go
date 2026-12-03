@@ -13,13 +13,14 @@ type panelWidth struct {
 }
 
 var (
-	chooserWidth    = panelWidth{0.58, 520, 960}
-	confirmWidth    = panelWidth{0.38, 350, 560}
-	detailWidth     = panelWidth{0.60, 520, 1040}
-	modelWidth      = panelWidth{0.38, 376, 640}
-	permissionWidth = panelWidth{0.26, 240, 420}
-	drawerWidth     = panelWidth{0.42, 420, 780}
-	settingsWidth   = panelWidth{0.68, 680, 1120}
+	chooserWidth      = panelWidth{0.58, 520, 960}
+	confirmWidth      = panelWidth{0.38, 350, 560}
+	detailWidth       = panelWidth{0.60, 520, 1040}
+	modelWidth        = panelWidth{0.38, 376, 640}
+	permissionWidth   = panelWidth{0.32, 320, 400}
+	notificationWidth = panelWidth{0.30, 348, 400}
+	drawerWidth       = panelWidth{0.42, 420, 780}
+	settingsWidth     = panelWidth{0.68, 680, 1120}
 )
 
 func (p panelWidth) fit(viewport float32) float32 {

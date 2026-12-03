@@ -562,7 +562,7 @@ func (d *Daemon) control(p *ipc.Peer, streams map[uint64]*terminal, caps uint64,
 			return fail(ipc.ErrProtocol)
 		}
 		return fail(d.receiveExternalHook(r.Hook))
-	case "attentionSync", "attentionAck", "attentionRead", "attentionFocus":
+	case "attentionSync", "attentionAck", "attentionRead", "attentionReadAll", "attentionClear", "attentionOpen", "attentionFocus":
 		if caps&ipc.AttentionV1 == 0 {
 			return fail(ipc.ErrProtocol)
 		}

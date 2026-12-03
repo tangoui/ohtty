@@ -11,6 +11,7 @@ import (
 
 	"github.com/tangoui/ohtty/internal/agent"
 	"github.com/tangoui/ohtty/internal/client"
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -139,25 +140,43 @@ func TestChatComposerAppearance(t *testing.T) {
 			if view.composer.modelsOpen {
 				t.Fatal("outside click did not close the model panel")
 			}
-			const fullAccess = "完全访问 · 无审批"
-			if _, ok := driver.A11yFind(a11y.RoleMenuItem, fullAccess); ok {
-				t.Fatal("dismissing the model panel opened the permission menu")
+			const fullAccess = "完全访问"
+			if _, ok := driver.A11yFind(a11y.RoleButton, fullAccess); ok {
+				t.Fatal("dismissing the model panel opened the permission panel")
 			}
 			click(a11y.RoleButton, "权限模式")
 			capture("permissions")
+			if _, ok := driver.A11yFind(a11y.RoleDialog, "权限模式"); !ok {
+				t.Fatal("the permission picker should open as a panel")
+			}
+			if row, ok := driver.A11yFind(a11y.RoleButton, "CLI 默认"); !ok || row.States&a11y.Selected == 0 {
+				t.Fatal("CLI default should be the selected permission")
+			}
+			for _, title := range []string{"只读", "工作区写入", fullAccess} {
+				if _, ok := driver.A11yFind(a11y.RoleButton, title); !ok {
+					t.Fatalf("permission panel is missing %q", title)
+				}
+			}
+			if _, ok := driver.A11yFind(a11y.RoleButton, "只读 · 按需审批"); ok {
+				t.Fatal("permission titles should not repeat the approval suffix")
+			}
 			driver.Click(geom.Pt(15, 40))
-			if _, ok := driver.A11yFind(a11y.RoleMenuItem, fullAccess); ok {
-				t.Fatal("outside click did not close the permission menu")
+			if _, ok := driver.A11yFind(a11y.RoleButton, fullAccess); ok {
+				t.Fatal("outside click did not close the permission panel")
 			}
 			click(a11y.RoleButton, "权限模式")
 			driver.Key(input.KeyEscape, 0)
-			if _, ok := driver.A11yFind(a11y.RoleMenuItem, fullAccess); ok {
-				t.Fatal("Escape did not close the permission menu")
+			driver.Settle()
+			if _, ok := driver.A11yFind(a11y.RoleButton, fullAccess); ok {
+				t.Fatal("Escape did not close the permission panel")
 			}
 			click(a11y.RoleButton, "权限模式")
-			click(a11y.RoleMenuItem, fullAccess)
+			click(a11y.RoleButton, fullAccess)
 			if _, ok := driver.A11yFind(a11y.RoleDialog, "确认更改对话权限"); !ok {
 				t.Fatal("missing permission confirmation")
+			}
+			if _, ok := driver.A11yFind(a11y.RoleButton, "工作区写入"); ok {
+				t.Fatal("choosing a permission should close the panel")
 			}
 			capture("confirmation")
 			driver.Click(geom.Pt(15, 40))
@@ -165,7 +184,7 @@ func TestChatComposerAppearance(t *testing.T) {
 				t.Fatal("outside click did not cancel the permission confirmation")
 			}
 			click(a11y.RoleButton, "权限模式")
-			click(a11y.RoleMenuItem, fullAccess)
+			click(a11y.RoleButton, fullAccess)
 			driver.Key(input.KeyEscape, 0)
 			if view.composer.confirmOpen {
 				t.Fatal("Escape did not cancel the permission confirmation")
@@ -271,5 +290,25 @@ func TestChatResponsiveLayout(t *testing.T) {
 				t.Fatalf("welcome cards %v / %v do not follow composer %v", first, last, card)
 			}
 		})
+	}
+}
+
+func TestPermissionText(t *testing.T) {
+	for _, tc := range []struct {
+		option        agent.ComposerOption
+		title, detail string
+	}{
+		{agent.ComposerOption{ID: "read-only", Label: "只读 · 按需审批"}, "只读", "只读文件，改动或联网前先问你"},
+		{agent.ComposerOption{ID: "full-access", Label: "完全访问 · 无审批", Dangerous: true}, "完全访问", "不再询问，可改任何文件、运行任何命令"},
+		{agent.ComposerOption{ID: "acceptEdits", Label: "自动接受文件编辑"}, "自动接受文件编辑", "直接改文件，运行命令前仍会询问"},
+		{agent.ComposerOption{ID: "plan", Label: "Plan", Detail: "Agent-reported detail"}, "Plan", "Agent-reported detail"},
+		{agent.ComposerOption{ID: "custom", Label: "Custom · Asks first"}, "Custom", "Asks first"},
+	} {
+		if title, detail := permissionText(tc.option); title != tc.title || detail != tc.detail {
+			t.Errorf("%s: got %q / %q, want %q / %q", tc.option.ID, title, detail, tc.title, tc.detail)
+		}
+	}
+	if got := i18n.Text("chat.permissionFollowsCLI", "mode", "只读"); got != "跟随 CLI 设置 · 现在是只读" {
+		t.Errorf("CLI default detail = %q", got)
 	}
 }

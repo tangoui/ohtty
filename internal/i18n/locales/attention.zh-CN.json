@@ -1,4 +1,10 @@
 {
+  "attention.title": "通知",
+  "attention.readAll": "全部已读",
+  "attention.clear": "清空",
+  "attention.empty": "没有新通知",
+  "attention.screenInferred": "屏幕识别：等你处理",
+  "attention.commandFailed": "命令失败 · 退出码 {code}",
   "attention.externalTitle": "外部终端 · {source}",
   "attention.reason.answer": "等回答",
   "attention.reason.approval": "等审批",

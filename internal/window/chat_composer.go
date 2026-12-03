@@ -24,14 +24,17 @@ import (
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/paint"
+	"github.com/tangoui/tango/ui/text"
 	"github.com/tangoui/tango/ui/theme"
 )
 
 type composerView struct {
 	modelsOpen, confirmOpen bool
+	permissionsOpen         bool
 	search, permission      string
 	searchIndex             int
 	modelTrigger            ui.ID
+	permissionTrigger       ui.ID
 	focusSearch             bool
 }
 
@@ -148,6 +151,7 @@ func (w *Window) composerModels(c *ui.Context, view *chatView, state *agent.Comp
 	}
 	if button.Clicked() {
 		view.composer.modelsOpen = !view.composer.modelsOpen
+		view.composer.permissionsOpen = false
 		view.composer.search, view.composer.searchIndex = "", -1
 		view.composer.focusSearch = view.composer.modelsOpen
 		c.Invalidate()
@@ -426,36 +430,28 @@ func (w *Window) composerSpeed(c *ui.Context, conversation model.Conversation, v
 
 func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversation, view *chatView, state *agent.ComposerState) {
 	selection := conversation.Composer
-	check := func(id string) *icon.Icon {
-		if selection.Permission == id {
-			return lucide.Check
+	effective := selection.Permission
+	if effective == "" {
+		effective = state.Current.Permission
+	}
+	glyph := lucide.Shield
+	if option, ok := agent.ComposerOptionByID(state.Permissions, effective); ok && option.Dangerous {
+		glyph = lucide.ShieldAlert
+	}
+	name := i18n.Text("chat.permissionMode")
+	trigger := ui.Div(c, layout.Shrink(0))
+	trigger.Body(func() {
+		button := ui.IconButton(c, glyph, name).Size(30, 16)
+		if glyph == lucide.ShieldAlert {
+			button.Color(c.Theme.Error.Base)
 		}
-		return nil
-	}
-	items := []ui.MenuItem{{Key: "default", Label: i18n.Text("chat.cliDefault"), Icon: check(""), Disabled: view.sending}}
-	for _, option := range state.Permissions {
-		items = append(items, ui.MenuItem{Key: "mode-" + option.ID, Label: option.Label, Danger: option.Dangerous,
-			Icon: check(option.ID), Disabled: view.sending})
-	}
-	if option, ok := agent.ComposerOptionByID(state.Permissions, state.Current.Permission); ok {
-		items = []ui.MenuItem{{Label: i18n.Text("chat.currentPermission", "mode", option.Label), Group: true, Children: items}}
-	}
-	choice := dismissibleDropdown(c, ui.Dropdown(c, items).Trigger(ui.TriggerClick).Placement(ui.TopStart).
-		MinWidth(permissionWidth.fit(c.Size().W)).MaxHeight(panelBodyHeight(c.Size().H, 0)), func() {
-		ui.IconButton(c, lucide.Shield, i18n.Text("chat.permissionMode")).Size(30, 16)
-	}).Clicked()
-	if choice == "default" {
-		selection.Permission = ""
-		w.saveComposer(conversation, view, selection, false)
-	} else if option, ok := agent.ComposerOptionByID(state.Permissions, strings.TrimPrefix(choice, "mode-")); choice != "" && ok {
-		if option.Dangerous {
-			view.composer.permission = option.ID
-			view.composer.confirmOpen = true
-		} else {
-			selection.Permission = option.ID
-			w.saveComposer(conversation, view, selection, false)
+		if button.Clicked() {
+			view.composer.permissionsOpen = !view.composer.permissionsOpen
+			view.composer.modelsOpen = false
+			c.Invalidate()
 		}
-	}
+	})
+	view.composer.permissionTrigger = trigger.ID()
 	if view.composer.confirmOpen {
 		option, _ := agent.ComposerOptionByID(state.Permissions, view.composer.permission)
 		dialog := adaptiveModal(c, &view.composer.confirmOpen, i18n.Text("chat.confirmPermission"), confirmWidth).OkText(i18n.Text("chat.confirmSwitch")).CancelText(i18n.Text("chat.cancel")).Danger()
@@ -467,6 +463,148 @@ func (w *Window) composerPermissions(c *ui.Context, conversation model.Conversat
 			w.saveComposer(conversation, view, selection, true)
 		}
 	}
+}
+
+// composerPermissionPicker draws the permission choices as a panel of
+// two-line rows, matching the model picker.
+func (w *Window) composerPermissionPicker(c *ui.Context, conversation model.Conversation, view *chatView) {
+	state := w.composerState(view)
+	if !view.composer.permissionsOpen || state == nil || len(state.Permissions) == 0 {
+		view.composer.permissionsOpen = false
+		return
+	}
+	label := i18n.Text("chat.permissionMode")
+	trigger := view.composer.permissionTrigger
+	anchor, _ := c.RectOf(trigger)
+	popupBackdrop(c, anchor)
+	selection := conversation.Composer
+	choose := func(id string) {
+		view.composer.permissionsOpen = false
+		option, ok := agent.ComposerOptionByID(state.Permissions, id)
+		switch {
+		case id != "" && !ok:
+		case ok && option.Dangerous:
+			view.composer.permission = option.ID
+			view.composer.confirmOpen = true
+		default:
+			selection.Permission = id
+			w.saveComposer(conversation, view, selection, false)
+		}
+		c.Invalidate()
+	}
+	panel := ui.Overlay(c, ui.OverlayOptions{Anchor: trigger, Place: ui.TopStart, Offset: 6}, func() {
+		ui.Scroll(c, func() {
+			ui.Column(c, func() {
+				ui.Row(c, func() {
+					ui.Text(c, label).Size(12).Weight(text.Medium).Secondary().NoWrap()
+				}, layout.H(26), layout.Middle(), layout.PadVH(0, 8))
+				ui.Disabled(c, view.sending, func() {
+					detail := i18n.Text("chat.useCLISettings")
+					if current, ok := agent.ComposerOptionByID(state.Permissions, state.Current.Permission); ok {
+						title, _ := permissionText(current)
+						detail = i18n.Text("chat.permissionFollowsCLI", "mode", title)
+					}
+					ui.Key(c, "permission-default", func() {
+						if composerPermissionRow(c, lucide.SquareTerminal, i18n.Text("chat.cliDefault"), detail, selection.Permission == "", false) {
+							choose("")
+						}
+					})
+					for _, option := range state.Permissions {
+						ui.Key(c, "permission-"+option.ID, func() {
+							title, detail := permissionText(option)
+							if composerPermissionRow(c, permissionGlyph(option), title, detail, selection.Permission == option.ID, option.Dangerous) {
+								choose(option.ID)
+							}
+						})
+					}
+				})
+			}, layout.Fill(), layout.PadVH(6, 6), layout.Gap(2))
+		}, layout.W(permissionWidth.fit(c.Size().W)), layout.MaxH(panelBodyHeight(c.Size().H, 0)))
+	})
+	panel.Bg(c.Theme.BgElevated).Radius(10).Border(1, c.Theme.BorderSecondary).
+		Shadow([]paint.Shadow{{Y: 9, Blur: 24, Color: color.NRGBA{A: 40}}}).
+		Semantics(a11y.RoleDialog, label)
+	escape := c.EscapeAt(panel.ID())
+	if escape || c.PressedOutside(panel.ID(), trigger) {
+		view.composer.permissionsOpen = false
+		if escape {
+			c.SetFocus(trigger)
+		}
+		c.Invalidate()
+	}
+}
+
+// permissionText splits a permission into a short title and a one-line
+// explanation. Built-in Codex and Claude modes get a plain description;
+// other agents keep the detail they report.
+func permissionText(option agent.ComposerOption) (title, detail string) {
+	title, suffix, _ := strings.Cut(option.Label, " · ")
+	switch {
+	case option.Detail != "":
+		return title, option.Detail
+	case option.ID == "read-only":
+		return title, i18n.Text("chat.permissionReadOnlyDetail")
+	case option.ID == "workspace-write":
+		return title, i18n.Text("chat.permissionWorkspaceDetail")
+	case option.ID == "full-access":
+		return title, i18n.Text("chat.permissionFullAccessDetail")
+	case option.ID == "default":
+		return title, i18n.Text("chat.permissionConfirmDetail")
+	case option.ID == "acceptEdits":
+		return title, i18n.Text("chat.permissionAcceptEditsDetail")
+	case option.ID == "plan":
+		return title, i18n.Text("chat.permissionPlanDetail")
+	case option.ID == "bypassPermissions":
+		return title, i18n.Text("chat.permissionBypassDetail")
+	}
+	return title, suffix
+}
+
+func permissionGlyph(option agent.ComposerOption) *icon.Icon {
+	switch {
+	case option.Dangerous:
+		return lucide.ShieldAlert
+	case option.ID == "read-only" || option.ID == "plan":
+		return lucide.Eye
+	case option.ID == "workspace-write" || option.ID == "acceptEdits":
+		return lucide.PencilLine
+	case option.ID == "default":
+		return lucide.ShieldCheck
+	}
+	return lucide.Shield
+}
+
+const composerPermissionRowHeight = 46
+
+func composerPermissionRow(c *ui.Context, glyph *icon.Icon, title, detail string, selected, danger bool) bool {
+	iconColor, tile := c.Theme.TextSecondary, theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.06)
+	if danger {
+		iconColor, tile = c.Theme.Error.Base, theme.Mix(c.Theme.BgElevated, c.Theme.Error.Base, 0.12)
+	}
+	row := ui.Row(c, func() {
+		ui.Row(c, func() {
+			ui.Icon(c, glyph).Size(15).Color(iconColor)
+		}, layout.W(28), layout.H(28), layout.Shrink(0), layout.Middle(), layout.Center()).Bg(tile).Radius(7)
+		ui.Column(c, func() {
+			ui.Text(c, title).Size(13).NoWrap().Ellipsis()
+			if detail != "" {
+				ui.Text(c, detail).Secondary().Size(11).NoWrap().Ellipsis()
+			}
+		}, layout.Grow(1), layout.MinW(0), layout.Gap(1))
+		if selected {
+			ui.Icon(c, lucide.Check).Size(14).Color(c.Theme.TextSecondary)
+		}
+	}, layout.Fill(), layout.H(composerPermissionRowHeight), layout.Middle(), layout.PadVH(0, 8), layout.Gap(10)).
+		Radius(7).Semantics(a11y.RoleButton, title)
+	interaction := row.Focusable(input.CursorPointer)
+	switch {
+	case selected:
+		row.A11yState(a11y.Selected)
+		row.Bg(theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.08))
+	case interaction.Hovered || interaction.FocusVisible:
+		row.Bg(theme.Mix(c.Theme.BgElevated, c.Theme.Text, 0.05))
+	}
+	return interaction.Clicked
 }
 
 func (w *Window) saveComposer(conversation model.Conversation, view *chatView, selection agent.ComposerSelection, confirmed bool) {

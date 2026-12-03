@@ -412,6 +412,8 @@ type Window struct {
 	groupDeleteID                      string
 	paletteOpen                        bool
 	paletteAttention                   bool
+	notificationCenterOpen             bool
+	readScreenNotifications            map[string]activityState
 	commandPaletteState                paletteState
 	lastPanes                          map[string]string
 	windowTitle                        string

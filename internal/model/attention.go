@@ -158,10 +158,11 @@ func (e AttentionEvent) AttentionKey() string {
 }
 
 type Attention struct {
-	Sequence uint64                    `json:",omitempty"`
-	Revision uint64                    `json:",omitempty"`
-	Latest   map[string]AttentionEvent `json:",omitempty"`
-	Withdraw []string                  `json:",omitempty"`
+	Sequence       uint64                    `json:",omitempty"`
+	Revision       uint64                    `json:",omitempty"`
+	ClearedThrough uint64                    `json:",omitempty"`
+	Latest         map[string]AttentionEvent `json:",omitempty"`
+	Withdraw       []string                  `json:",omitempty"`
 }
 
 func (a Attention) Clone() Attention {
@@ -217,6 +218,24 @@ func (a Attention) Unread() []AttentionEvent {
 			events = append(events, event)
 		}
 	}
+	SortAttention(events)
+	return events
+}
+
+// Notifications returns the latest alert for each target, including read alerts.
+func (a Attention) Notifications() []AttentionEvent {
+	events := make([]AttentionEvent, 0, len(a.Latest))
+	for _, event := range a.Latest {
+		if event.Sequence > a.ClearedThrough {
+			events = append(events, event)
+		}
+	}
+	SortAttention(events)
+	return events
+}
+
+// SortAttention orders alerts newest first.
+func SortAttention(events []AttentionEvent) {
 	slices.SortFunc(events, func(a, b AttentionEvent) int {
 		if a.At.Equal(b.At) {
 			if a.Sequence > b.Sequence {
@@ -229,7 +248,6 @@ func (a Attention) Unread() []AttentionEvent {
 		}
 		return b.At.Compare(a.At)
 	})
-	return events
 }
 
 // SafeSummary limits notifications to one line of terminal-safe text.

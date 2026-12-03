@@ -207,6 +207,7 @@ func (w *Window) sidebarSearchButton(c *ui.Context, size float32) {
 }
 
 func (w *Window) openSidebarSearch() {
+	w.notificationCenterOpen = false
 	w.paletteAttention, w.paletteOpen = false, true
 }
 
@@ -411,11 +412,11 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 				ui.Row(c, func() {
 					switch {
 					case identity.brand != "":
-						agentBadge(c, identity.brand, workspaceAgentIconSize)
+						badgeStatusDot(c, state, func() { agentBadge(c, identity.brand, workspaceAgentIconSize) })
 					case len(s.Tabs) == 0 || s.Tabs[0].IsTerminal():
 						w.terminalStatusDot(c, state, w.sessionSSHHost(s))
 					default:
-						glyphBadge(c, identity.glyph, workspaceAgentIconSize)
+						badgeStatusDot(c, state, func() { glyphBadge(c, identity.glyph, workspaceAgentIconSize) })
 					}
 					switch {
 					case w.renameID == s.ID:
@@ -481,7 +482,7 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 				}
 			}
 		}).Placement("right").Style(layout.Stretch(), layout.MinW(0))
-		if len(s.Tabs) != 0 && w.sessionExpanded(s.ID) {
+		if sidebarHasChildren(s) && w.sessionExpanded(s.ID) {
 			titles := w.visibleTabTitles(s, entries, true)
 			ui.Column(c, func() {
 				for _, entry := range entries {
@@ -493,8 +494,14 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 	return rect
 }
 
+// sidebarHasChildren reports whether the session row can unfold. A session
+// with one unsplit tab has nothing to list beneath it, so its row shows the
+// tab's status itself.
 func sidebarHasChildren(s model.Session) bool {
-	return len(s.Tabs) != 0
+	if len(s.Tabs) > 1 {
+		return true
+	}
+	return len(s.Tabs) == 1 && s.Tabs[0].Root != nil && len(s.Tabs[0].Root.Leaves()) > 1
 }
 
 func (w *Window) sidebarTreeToggle(c *ui.Context, s model.Session, title string, count int) {
@@ -755,29 +762,4 @@ func middleText(c *ui.Context, value string, width float32) string {
 // statusTag names what a session waits for, in its status color.
 func statusTag(c *ui.Context, state statusAppearance) {
 	ui.Tag(c, state.label).Icon(state.glyph()).Color(state.tag).Size(ui.Small)
-}
-
-// notificationButton opens the notification center; its badge counts the
-// unread alerts.
-func (w *Window) notificationButton(c *ui.Context, size float32) {
-	unread := len(w.attention.Unread())
-	if unread == 0 {
-		// Screen detection marks sessions without recording an alert.
-		for _, session := range w.state.Sessions {
-			if w.sessionAppearance(session).attention {
-				unread++
-			}
-		}
-	}
-	label := i18n.Text("sidebar.notificationCenter")
-	if unread > 0 {
-		label = i18n.Text("sidebar.attentionDescription", "count", unread)
-	}
-	ui.Tooltip(c, label, func() {
-		ui.Badge(c).Count(unread).Small().Offset(-3, 3).Body(func() {
-			if ui.IconButton(c, lucide.Bell, label).Size(size, 14).Clicked() {
-				w.paletteAttention, w.paletteOpen = true, true
-			}
-		})
-	})
 }

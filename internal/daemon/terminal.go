@@ -44,6 +44,7 @@ type terminal struct {
 	agentKind                model.CommandKind
 	command                  commandTracker
 	lastApproval             string
+	codexBell                time.Time
 	hookReports              hookDedup
 	lastOutput               time.Time
 	events                   []vt.Event

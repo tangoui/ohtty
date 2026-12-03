@@ -127,6 +127,8 @@ func (a statusAppearance) glyph() *icon.Icon {
 		return lucide.X
 	case a.tag == "processing":
 		return lucide.LoaderCircle
+	case a.tag == "default":
+		return lucide.Bell
 	default:
 		return lucide.Circle
 	}
