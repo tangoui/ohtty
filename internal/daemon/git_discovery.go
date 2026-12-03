@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +20,20 @@ const (
 
 var ignoredRepositoryDirectories = []string{"node_modules", "vendor", "build", "dist", "target", "__pycache__"}
 
+// protectedHomeDirectories are macOS folders guarded by privacy prompts
+// (TCC). A background repository scan that walks into them makes the system
+// ask for access every time, so discovery skips them when it starts at the
+// home directory; opening such a folder directly still works.
+var protectedHomeDirectories = []string{
+	"Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public",
+	"Applications", "Mobile Documents",
+}
+
 func discoverRepositories(ctx context.Context, root *os.Root, ignored []string, progress func(ipc.GitRepositoryEntry)) ipc.GitDiscovery {
+	return discoverRepositoriesSkipping(ctx, root, ignored, nil, progress)
+}
+
+func discoverRepositoriesSkipping(ctx context.Context, root *os.Root, ignored, topLevel []string, progress func(ipc.GitRepositoryEntry)) ipc.GitDiscovery {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var result ipc.GitDiscovery
@@ -54,6 +68,9 @@ scan:
 			}
 			for _, item := range items {
 				name := item.Name()
+				if depth == 0 && slices.Contains(topLevel, name) {
+					continue
+				}
 				if item.IsDir() && !strings.HasPrefix(name, ".") &&
 					!slices.Contains(ignoredRepositoryDirectories, name) && !slices.Contains(ignored, name) {
 					if len(next) >= 12000 {
@@ -164,4 +181,27 @@ func listWorktrees(ctx context.Context, repo gitRepository, root *os.Root) ([]ip
 		}
 	}
 	return result, nil
+}
+
+// discoveryTopLevelSkips returns the top-level folders a scan rooted at dir
+// leaves alone: the privacy-protected home folders when dir is the home
+// directory on macOS.
+func discoveryTopLevelSkips(dir string) []string {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	if a, err := filepath.EvalSymlinks(home); err == nil {
+		home = a
+	}
+	if b, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = b
+	}
+	if filepath.Clean(dir) != filepath.Clean(home) {
+		return nil
+	}
+	return protectedHomeDirectories
 }

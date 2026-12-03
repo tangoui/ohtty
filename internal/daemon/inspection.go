@@ -136,7 +136,7 @@ func (d *Daemon) inspectWithProgress(ctx context.Context, req ipc.Control, progr
 		result.Root.Path = dir
 		return d.openInspectionTab(req, result)
 	case "discoverGit":
-		found := discoverRepositories(ctx, root, req.Inspect.GitIgnoreDirectories, progress)
+		found := discoverRepositoriesSkipping(ctx, root, req.Inspect.GitIgnoreDirectories, discoveryTopLevelSkips(info.Path), progress)
 		result.Repositories = &found
 	case "gitWorktrees", "openGitWorktree":
 		directory := info.Path

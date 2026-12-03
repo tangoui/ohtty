@@ -2,6 +2,8 @@ package window
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"math"
 	"testing"
 
@@ -61,11 +63,68 @@ func TestGitListHeaderRowsMatchCommitRows(t *testing.T) {
 	if allText.H != commitText.H {
 		t.Fatalf("all changes text %+v is not the commit row size %+v", allText, commitText)
 	}
-	history, ok := d.FindText("提交历史")
-	if !ok || history.H >= commitText.H {
-		t.Fatalf("commit history header %+v should be a smaller section label than %+v", history, commitText)
-	}
 	if _, ok := d.A11yFind(a11y.RoleButton, "加载更多提交"); ok {
 		t.Fatal("history still uses a load more button instead of loading on scroll")
 	}
+	count, ok := d.FindText("3")
+	if !ok || count.X <= all.Bounds.X+all.Bounds.W/2 || count.Y < all.Bounds.Y || count.Y+count.H > all.Bounds.Y+all.Bounds.H {
+		t.Fatalf("missing the right-aligned change count in row %+v, got %+v", all.Bounds, count)
+	}
+	g.count = 0
+	d.Settle()
+	if all, ok := d.A11yFind(a11y.RoleButton, "全部改动"); !ok || all.States&a11y.Disabled == 0 {
+		t.Fatal("all changes should be disabled at zero changes")
+	}
+}
+
+func TestGitListTopRowsAlign(t *testing.T) {
+	w := Window{client: &client.Client{Welcome: ipc.Welcome{Capabilities: ipc.GitV1}}}
+	w.inspection.git.count = 3
+	th := theme.Shadcn()
+	tuneWindowTheme(th)
+	// A distinct color lets the offscreen frame identify the decorative icons.
+	ink := color.RGBA{R: 255, B: 255, A: 255}
+	th.TextSecondary = theme.Color(ink)
+	th.TextTertiary = theme.Color(ink)
+	d := ui.NewDriver(func(c *ui.Context) { ui.Column(c, func() { w.gitList(c) }, layout.Fill()) },
+		ui.DriverOptions{Width: 420, Height: 180, Theme: th, Accessibility: true})
+	frame := d.Settle()
+	measure := func(label string) (rowHeight, textX, textHeight, iconX float32) {
+		row, hasRow := d.A11yFind(a11y.RoleButton, label)
+		name, hasName := d.FindText(label)
+		if !hasRow || !hasName {
+			t.Fatalf("missing button or text for %q", label)
+		}
+		return row.Bounds.H, name.X, name.H, gitListIconCenterX(t, frame, row.Bounds, name.X, ink)
+	}
+	allHeight, allTextX, allTextHeight, allIconX := measure("全部改动")
+	historyHeight, historyTextX, historyTextHeight, historyIconX := measure("提交历史")
+	if allHeight != historyHeight {
+		t.Errorf("row heights differ: all changes %g, commit history %g", allHeight, historyHeight)
+	}
+	if math.Abs(float64(allTextX-historyTextX)) > 1 {
+		t.Errorf("text left edges differ: all changes %g, commit history %g", allTextX, historyTextX)
+	}
+	if allTextHeight != historyTextHeight {
+		t.Errorf("text heights differ: all changes %g, commit history %g", allTextHeight, historyTextHeight)
+	}
+	if math.Abs(float64(allIconX-historyIconX)) > 1 {
+		t.Errorf("icon centers differ: all changes %g, commit history %g", allIconX, historyIconX)
+	}
+}
+
+func gitListIconCenterX(t *testing.T, frame *image.RGBA, row a11y.Rect, textX float32, ink color.RGBA) float32 {
+	t.Helper()
+	left, right := int(textX), -1
+	for y := int(row.Y); y < int(row.Y+row.H); y++ {
+		for x := int(row.X); x < int(textX); x++ {
+			if frame.RGBAAt(x, y) == ink {
+				left, right = min(left, x), max(right, x)
+			}
+		}
+	}
+	if right < left {
+		t.Fatalf("no icon pixels found before text at x=%g in row %+v", textX, row)
+	}
+	return float32(left+right+1) / 2
 }

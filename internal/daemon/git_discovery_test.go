@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -110,5 +113,33 @@ func TestGitDiscoveryWorktreesAndSubmodules(t *testing.T) {
 	entries, err := listWorktrees(t.Context(), repo, root)
 	if err != nil || len(entries) != 2 || string(entries[1].Path) != "linked" {
 		t.Fatalf("scoped worktrees = %+v, %v", entries, err)
+	}
+}
+
+func TestDiscoverySkipsProtectedHomeFolders(t *testing.T) {
+	dir := t.TempDir()
+	for _, repo := range []string{"Downloads/inside", "projects/app"} {
+		if err := os.MkdirAll(filepath.Join(dir, repo, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	found := discoverRepositoriesSkipping(context.Background(), root, nil, protectedHomeDirectories, nil)
+	var paths []string
+	for _, entry := range found.Entries {
+		paths = append(paths, string(entry.Path))
+	}
+	if slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(p, "Downloads") }) {
+		t.Fatalf("scanned a protected folder: %v", paths)
+	}
+	if !slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(p, "projects") }) {
+		t.Fatalf("missed an ordinary repository: %v", paths)
+	}
+	if skips := discoveryTopLevelSkips(filepath.Join(dir, "projects")); skips != nil {
+		t.Fatalf("skips outside the home directory: %v", skips)
 	}
 }
