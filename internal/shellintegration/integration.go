@@ -15,12 +15,23 @@ import (
 //go:embed scripts/*
 var scripts embed.FS
 
+// Prepare adds ohtty's shell integration. On macOS the shell also starts as
+// a login shell, as Terminal and iTerm do: an app opened from the Dock only
+// inherits launchd's minimal PATH, and tools such as Homebrew add themselves
+// in the login profile (~/.zprofile).
 func Prepare(root string, opts *pty.Options) error {
+	return prepare(root, opts, runtime.GOOS == "darwin")
+}
+
+func prepare(root string, opts *pty.Options, login bool) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
 	name := filepath.Base(opts.Path)
 	if name != "zsh" && name != "bash" && name != "fish" {
+		if login && len(opts.Args) != 0 {
+			opts.Args[0] = "-" + name
+		}
 		return nil
 	}
 	env := opts.Env
@@ -34,10 +45,10 @@ func Prepare(root string, opts *pty.Options) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	for _, file := range []string{"zshenv", "zshrc", "bashrc", "fish.fish"} {
+	for _, file := range []string{"zshenv", "zprofile", "zshrc", "bashrc", "fish.fish"} {
 		body, _ := scripts.ReadFile("scripts/" + file)
 		target := filepath.Join(dir, file)
-		if file == "zshrc" || file == "zshenv" {
+		if strings.HasPrefix(file, "z") {
 			target = filepath.Join(dir, "."+file)
 		}
 		if err := os.WriteFile(target, body, 0600); err != nil {
@@ -51,11 +62,22 @@ func Prepare(root string, opts *pty.Options) error {
 			original = envValue(env, "HOME")
 		}
 		env = append(env, "OHTTY_ORIGINAL_ZDOTDIR="+original, "ZDOTDIR="+dir)
+		if login {
+			opts.Args[0] = "-zsh"
+		}
 	case "bash":
+		// A login bash ignores --rcfile, so the wrapper reads the login
+		// profile itself instead of ~/.bashrc.
 		opts.Args = append(opts.Args[:1], "--rcfile", filepath.Join(dir, "bashrc"), "-i")
+		if login {
+			env = append(env, "OHTTY_LOGIN_SHELL=1")
+		}
 	case "fish":
 		path := strings.ReplaceAll(filepath.Join(dir, "fish.fish"), "'", "\\'")
 		opts.Args = append(opts.Args[:1], "-i", "-C", "source '"+path+"'")
+		if login {
+			opts.Args = append(opts.Args, "-l")
+		}
 	}
 	opts.Env = append(env, "OHTTY_SHELL_INTEGRATED=1")
 	return nil

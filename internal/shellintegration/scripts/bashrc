@@ -1,4 +1,13 @@
-[[ -r ~/.bashrc ]] && source ~/.bashrc
+if [[ $OHTTY_LOGIN_SHELL == 1 ]]; then
+  unset OHTTY_LOGIN_SHELL
+  [[ -r /etc/profile ]] && source /etc/profile
+  if [[ -r ~/.bash_profile ]]; then source ~/.bash_profile
+  elif [[ -r ~/.bash_login ]]; then source ~/.bash_login
+  elif [[ -r ~/.profile ]]; then source ~/.profile
+  fi
+else
+  [[ -r ~/.bashrc ]] && source ~/.bashrc
+fi
 _ohtty_running=0
 _ohtty_ready=0
 _ohtty_prompt_command=$(declare -p PROMPT_COMMAND 2>/dev/null)

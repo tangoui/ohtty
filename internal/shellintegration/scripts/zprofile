@@ -1,0 +1,6 @@
+_ohtty_wrapper_zdotdir=$ZDOTDIR
+export ZDOTDIR="${OHTTY_ORIGINAL_ZDOTDIR-${OHSSH_ORIGINAL_ZDOTDIR-}}"
+[[ -r "$ZDOTDIR/.zprofile" ]] && source "$ZDOTDIR/.zprofile"
+export OHTTY_ORIGINAL_ZDOTDIR="$ZDOTDIR"
+export ZDOTDIR="$_ohtty_wrapper_zdotdir"
+unset _ohtty_wrapper_zdotdir
