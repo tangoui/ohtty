@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/tango/sys/pty"
 )
 
@@ -78,6 +79,53 @@ func TestLaunchableKeepsOtherCommands(t *testing.T) {
 		if got := launchable(o); got.Path != o.Path || !slices.Equal(got.Args, o.Args) {
 			t.Errorf("launchable(%q) = %q %q", o.Path, got.Path, got.Args)
 		}
+		if err := launchProblem(o); err != nil {
+			t.Errorf("launchProblem(%q) = %v", o.Path, err)
+		}
+	}
+}
+
+// claudeLauncher is the launcher npm writes for Claude Code, which ships a
+// native executable instead of a script.
+const claudeLauncher = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n" +
+	"\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n"
+
+func TestLaunchableRunsNativeProgramOfNpmLauncher(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{"claude": "#!/bin/sh\n", "claude.cmd": claudeLauncher} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program := filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+	stored := filepath.Join(dir, "claude")
+	o := pty.Options{Path: stored, Args: []string{stored, "--model", `say="a & b"`}}
+
+	// An interrupted update renamed the executable away: say so before a
+	// terminal opens on cmd.exe's message.
+	err := launchProblem(o)
+	if err == nil || !strings.Contains(err.Error(), program) || !strings.Contains(err.Error(), "claude") {
+		t.Fatalf("missing program: %v", err)
+	}
+	for _, language := range []i18n.Language{i18n.Chinese, i18n.English} {
+		if text := i18n.T(language, "backend.launcherTargetMissing", "program", "claude", "path", program); text == "backend.launcherTargetMissing" || !strings.Contains(text, program) {
+			t.Errorf("%s message = %q", language, text)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(program), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := launchProblem(o); err != nil {
+		t.Fatalf("installed program: %v", err)
+	}
+	got := launchable(o)
+	want := []string{program, "--model", `say="a & b"`}
+	if got.Path != program || !slices.Equal(got.Args, want) {
+		t.Fatalf("launch = %q %q, want %q", got.Path, got.Args, want)
 	}
 }
 

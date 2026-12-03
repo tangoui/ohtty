@@ -139,6 +139,9 @@ func (d *Daemon) startPreparedAgentPane(sessionID string, command model.Command,
 		pane.Agent, pane.AgentStartedAt, pane.AgentDirectory = provider, now, dir
 		pane.AgentProfile, _ = chatIdentity(agent.ID(provider))
 	}
+	if err := launchProblem(options); err != nil {
+		return model.Pane{}, nil, err
+	}
 	if d.hosted {
 		if sessionName == "" {
 			if session := d.state.Session(sessionID); session != nil {

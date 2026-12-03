@@ -145,6 +145,7 @@
   "backend.keychainLegacyPrompt": "Allow ohtty to read the previous SSH credentials in the macOS Keychain prompt.",
   "backend.knownHostsLockFailed": "Could not lock the known hosts file.",
   "backend.knownHostsTypeInvalid": "Invalid known hosts file type.",
+  "backend.launcherTargetMissing": "{program} is not fully installed: {path} is missing. Reinstall it.",
   "backend.localAIForkRequired": "Fork from a local AI session.",
   "backend.localAgentPaneRequired": "Choose a local agent pane.",
   "backend.localDirectoryOnly": "This operation is available for local directories only.",

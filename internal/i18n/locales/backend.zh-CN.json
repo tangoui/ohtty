@@ -145,6 +145,7 @@
   "backend.keychainLegacyPrompt": "请在 macOS 钥匙串提示中允许 ohtty 读取旧 SSH 凭据",
   "backend.knownHostsLockFailed": "无法锁定已知主机文件",
   "backend.knownHostsTypeInvalid": "已知主机文件类型无效",
+  "backend.launcherTargetMissing": "{program} 安装不完整：找不到 {path}，请重新安装",
   "backend.localAIForkRequired": "请从本地 AI 会话分叉",
   "backend.localAgentPaneRequired": "请选择本机 Agent 分屏",
   "backend.localDirectoryOnly": "此操作仅适用于本机目录",
