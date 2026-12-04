@@ -34,12 +34,12 @@ func (d *Daemon) setWorkingLocked(t *terminal, working bool) {
 // trackWorkingLocked follows the agent's busy line ("esc to interrupt"). It
 // starts the working state for agents without prompt hooks and ends it when
 // the agent was interrupted, which sends no Stop hook.
-func (d *Daemon) trackWorkingLocked(t *terminal, pane *model.Pane, latest model.AttentionEvent, screen string, lastOutput time.Time) {
+func (d *Daemon) trackWorkingLocked(t *terminal, pane *model.Pane, latest model.AttentionEvent, busy bool, lastOutput time.Time) {
 	if pane == nil {
 		return
 	}
 	switch {
-	case screenShowsBusy(screen):
+	case busy:
 		t.turnSawBusy = true
 		if !pane.Working && latest.Reason != model.Approval && latest.Reason != model.Answer {
 			d.setWorkingLocked(t, true)

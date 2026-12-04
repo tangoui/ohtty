@@ -19,11 +19,13 @@ func hookFixture(t *testing.T, kind model.CommandKind) (*Daemon, *terminal) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := Open(db, nil)
+	// Hook tests do not need a background scan of installed agents.
+	d, err := openDaemon(db, nil, ipc.Profile{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.inventory.close)
+	t.Cleanup(d.filesAI.work.Wait)
 	d.state.Sessions = []model.Session{{ID: "s", Name: "Fixture", HostID: "local", Dir: root,
 		Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running, Command: model.Command{Kind: model.Shell}}}}}
 	term := &terminal{sessionID: "s", paneID: "p", instance: "i", agentKind: kind}

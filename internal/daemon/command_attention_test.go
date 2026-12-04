@@ -81,7 +81,8 @@ func TestClaudeScreenGuessClearsOnInputAndDoesNotReturnUntilMenuDisappears(t *te
 		emulator: vt.New(vt.Options{Cols: 80, Rows: 24}), lastOutput: time.Now().Add(-2 * time.Second)}
 	d.terminals["p"] = term
 	menu := []byte("Choose an option\r\n❯ 1. Light\r\n2. Dark\r\nEnter to select · ↑/↓ to navigate · Esc to cancel")
-	term.emulator.Write(menu)
+	write := func(b []byte) { term.output(b); term.lastOutput = time.Now().Add(-2 * time.Second) }
+	write(menu)
 	d.scanApproval(term)
 	if got := d.Attention().Latest["p"]; got.Reason != model.Answer || !got.Guessed {
 		t.Fatalf("screen guess was not published: %+v", got)
@@ -98,11 +99,11 @@ func TestClaudeScreenGuessClearsOnInputAndDoesNotReturnUntilMenuDisappears(t *te
 	if got := d.Attention().Latest["p"]; got.Reason != "" {
 		t.Fatalf("dismissed screen was published again: %+v", got)
 	}
-	term.emulator.Write([]byte("\x1b[2J\x1b[H"))
+	write([]byte("\x1b[2J\x1b[H"))
 	d.scanApproval(term)
-	term.emulator.Write(menu)
+	write(menu)
 	d.scanApproval(term)
-	term.emulator.Write([]byte("\x1b[2J\x1b[H"))
+	write([]byte("\x1b[2J\x1b[H"))
 	d.scanApproval(term)
 	if got := d.Attention().Latest["p"]; got.Reason != "" {
 		t.Fatalf("disappeared screen remained published: %+v", got)
@@ -182,5 +183,27 @@ func TestBackgroundCodexBellReportsCompletionAfterComposerReturns(t *testing.T) 
 				t.Fatalf("background Codex alert = %+v, want unread %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func idleApprovalFixture() (*Daemon, *terminal) {
+	term := &terminal{sessionID: "s", paneID: "p", agentKind: model.Claude, emulator: vt.New(vt.Options{Cols: 160, Rows: 48}), lastOutput: time.Now().Add(-time.Hour)}
+	d := &Daemon{terminals: map[string]*terminal{"p": term}}
+	d.state.Sessions = []model.Session{{ID: "s", Panes: []model.Pane{{ID: "p"}}}}
+	return d, term
+}
+func BenchmarkIdleApprovalScan(b *testing.B) {
+	d, term := idleApprovalFixture()
+	d.scanApproval(term)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		d.scanApproval(term)
+	}
+}
+func TestIdleApprovalScanAllocations(t *testing.T) {
+	d, term := idleApprovalFixture()
+	if n := testing.AllocsPerRun(10, func() { d.scanApproval(term) }); n > 1 {
+		t.Fatalf("unchanged screen allocated %.0f times", n)
 	}
 }

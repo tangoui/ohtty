@@ -71,13 +71,13 @@ func TestProgramStatusWorkingSpins(t *testing.T) {
 func TestScreenSettlesTheWorkingState(t *testing.T) {
 	d, term := hookFixture(t, model.Claude)
 	term.emulator = vt.New(vt.Options{Cols: 80, Rows: 10})
-	term.emulator.Write([]byte("✻ Cogitating… (3s · esc to interrupt)\r\n❯ "))
+	term.output([]byte("✻ Cogitating… (3s · esc to interrupt)\r\n❯ "))
 	term.lastOutput = time.Now()
 	d.scanApproval(term)
 	if !paneWorking(d) {
 		t.Fatal("the agent's busy line did not mark the pane working")
 	}
-	term.emulator.Write([]byte("\x1b[2J\x1b[H⎿ Interrupted · What should Claude do instead?\r\n❯ "))
+	term.output([]byte("\x1b[2J\x1b[H⎿ Interrupted · What should Claude do instead?\r\n❯ "))
 	term.lastOutput = time.Now()
 	d.scanApproval(term)
 	if !paneWorking(d) {

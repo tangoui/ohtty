@@ -44,6 +44,7 @@ type terminal struct {
 	agentKind                model.CommandKind
 	command                  commandTracker
 	lastApproval             string
+	approvalScan             approvalScan
 	turnSawBusy              bool // the current turn drew the agent's busy line (guarded by Daemon.mu)
 	codexBell                time.Time
 	hookReports              hookDedup

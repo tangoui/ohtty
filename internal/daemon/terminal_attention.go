@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -200,35 +201,27 @@ func (d *Daemon) scanApproval(t *terminal) {
 		t.mu.Unlock()
 		return
 	}
-	var text strings.Builder
-	screen := t.emulator.Screen()
-	_, rows := screen.Size()
-	for row := 0; row < rows; row++ {
-		for _, cell := range screen.BufferLine(screen.ScrollbackLen() + row).Cells {
-			if cell.Rune == 0 {
-				if cell.Width != 0 {
-					text.WriteByte(' ')
-				}
-			} else {
-				text.WriteRune(cell.Rune)
-			}
-		}
-		text.WriteByte('\n')
+	r := &t.approvalScan
+	if !r.valid || r.sequence != t.sequence {
+		current := approvalScreenText(t.emulator.Screen())
+		*r = approvalScan{valid: true, sequence: t.sequence, text: current, busy: screenShowsBusy(current)}
 	}
 	t.mu.Unlock()
-	d.trackWorkingLocked(t, owner.Pane(t.paneID), latest, text.String(), lastOutput)
+	d.trackWorkingLocked(t, owner.Pane(t.paneID), latest, r.busy, lastOutput)
 	if !quiet && !latest.Guessed && latest.Reason != model.Inferred {
 		return
 	}
-	current := text.String()
-	var reason model.Reason
-	var key string
-	if agent == model.Claude {
-		reason = claudeScreenReason(current)
-		key = string(reason) // Ignore redraws of a highlighted choice in the same menu.
-	} else if approvalScreen(current, settings.ApprovalPatterns) {
-		reason, key = model.Inferred, current
+	if r.agent != agent || !slices.Equal(r.patterns, settings.ApprovalPatterns) {
+		r.agent, r.patterns = agent, slices.Clone(settings.ApprovalPatterns)
+		r.reason, r.key = "", ""
+		if agent == model.Claude {
+			r.reason = claudeScreenReason(r.text)
+			r.key = string(r.reason)
+		} else if approvalScreen(r.text, r.patterns) {
+			r.reason, r.key = model.Inferred, r.text
+		}
 	}
+	reason, key := r.reason, r.key
 	if reason == "" {
 		t.lastApproval = ""
 		if latest.Guessed || latest.Reason == model.Inferred {
@@ -247,6 +240,35 @@ func (d *Daemon) scanApproval(t *terminal) {
 		SessionID: owner.ID, PaneID: t.paneID, Reason: reason, Source: string(agent),
 		Guessed: true,
 	})
+}
+
+// Output and grid resize frames both advance sequence under terminal.mu.
+// Cache only screen-derived facts; notification state and deadlines remain live.
+type approvalScan struct {
+	valid, busy bool
+	sequence    uint64
+	text, key   string
+	agent       model.CommandKind
+	patterns    []string
+	reason      model.Reason
+}
+
+func approvalScreenText(screen *vt.Screen) string {
+	var text strings.Builder
+	_, rows := screen.Size()
+	for row := 0; row < rows; row++ {
+		for _, cell := range screen.BufferLine(screen.ScrollbackLen() + row).Cells {
+			if cell.Rune == 0 {
+				if cell.Width != 0 {
+					text.WriteByte(' ')
+				}
+			} else {
+				text.WriteRune(cell.Rune)
+			}
+		}
+		text.WriteByte('\n')
+	}
+	return text.String()
 }
 
 func claudeScreenReason(screen string) model.Reason {
