@@ -6,115 +6,36 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/sys/clipboard"
-	"github.com/tangoui/tango/sys/pty"
 	"github.com/tangoui/tango/ui/terminal"
 )
 
-type pathShell int
-
-const (
-	posixShell pathShell = iota
-	powershell
-	cmdShell
-	gitBashShell
-	wslShell
-	windowsAgent
-)
-
-func identifyPathShell(program string, windows bool) (pathShell, bool) {
-	name := program[strings.LastIndexAny(program, `/\`)+1:]
-	switch strings.TrimSuffix(strings.ToLower(name), ".exe") {
-	case "pwsh", "powershell":
-		return powershell, true
-	case "cmd":
-		return cmdShell, true
-	case "wsl":
-		return wslShell, true
-	case "bash", "sh", "zsh", "dash", "ksh", "fish", "git-bash":
-		if windows {
-			return gitBashShell, true
-		}
-		return posixShell, true
-	}
-	return posixShell, false
-}
-
-func (w *Window) acceptsLocalPaths(id string) bool {
-	if w.paneSSHHost(id) != "" {
-		return false
-	}
-	p := w.state.Session(w.view.session).Pane(id)
-	return p != nil && !p.CurrentDirRemote && !strings.EqualFold(p.Foreground, "ssh") && !strings.EqualFold(p.Foreground, "ssh.exe")
-}
-
-// Foreground is the most recent shell-integration observation. LastCommand
-// on a shell pane is the executable name recorded by the daemon at launch.
-func (w *Window) panePathShell(id string) pathShell {
-	windows := runtime.GOOS == "windows"
-	if p := w.state.Session(w.view.session).Pane(id); p != nil {
-		if shell, ok := identifyPathShell(p.Foreground, windows); ok {
-			return shell
-		}
-		if p.Command.Kind == model.Shell {
-			if shell, ok := identifyPathShell(p.LastCommand, windows); ok {
-				return shell
-			}
-		} else if windows && p.Command.Kind != "" {
-			return windowsAgent
-		}
-	}
-	shell, _ := pty.DefaultShell()
-	result, _ := identifyPathShell(shell, windows)
-	return result
-}
-
-func pastePaths(paths []string, shell pathShell) string {
+// pastePaths turns local files into terminal input as other terminals do
+// on a drop: each path quoted for the shell, separated by spaces. Agents
+// such as Codex and Claude Code attach an image whose path is pasted.
+func pastePaths(paths []string, windows bool) string {
 	quoted := make([]string, 0, len(paths))
 	for _, path := range paths {
-		// Control bytes are terminal input, even if they are legal filename bytes.
-		if strings.IndexFunc(path, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0 {
-			return ""
-		}
 		if path != "" {
-			quoted = append(quoted, shellPath(path, shell))
+			quoted = append(quoted, shellPath(path, windows))
 		}
 	}
 	return strings.Join(quoted, " ")
 }
 
-var psApostrophes = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
-
-func shellPath(path string, shell pathShell) string {
-	switch shell {
-	case powershell:
-		return "'" + psApostrophes.Replace(path) + "'"
-	case cmdShell, windowsAgent:
-		if strings.ContainsAny(path, " &()[]{}^=;!'+,`~%$") {
-			if shell == cmdShell {
-				// Interactive cmd expands %NAME% inside quotes. After each percent,
-				// expand a zero-length substring of CD to separate it from its name.
-				path = strings.ReplaceAll(path, "%", "%%CD:~0,0%")
-			}
-			// Leave trailing slashes outside the quotes for native argv parsers.
-			prefix := strings.TrimRight(path, `\`)
-			return `"` + prefix + `"` + path[len(prefix):]
+func shellPath(path string, windows bool) string {
+	if windows {
+		if strings.ContainsAny(path, " &()[]{}^=;!'+,`~%") {
+			return `"` + path + `"`
 		}
 		return path
-	case gitBashShell, wslShell:
-		path = strings.ReplaceAll(path, `\`, "/")
-		if shell == wslShell && len(path) >= 3 && path[1:3] == ":/" {
-			path = "/mnt/" + strings.ToLower(path[:1]) + path[2:]
-		}
 	}
 	var b strings.Builder
-	for i := 0; i < len(path); i++ {
-		c := path[i]
-		if c < 0x80 && !isPlainPathByte(c) {
+	for _, r := range path {
+		if r < 0x80 && !isPlainPathByte(byte(r)) {
 			b.WriteByte('\\')
 		}
-		b.WriteByte(c)
+		b.WriteRune(r)
 	}
 	return b.String()
 }
@@ -128,12 +49,12 @@ func isPlainPathByte(c byte) bool {
 // temporary PNG. Local paths mean nothing to a remote shell, so SSH panes
 // paste nothing.
 func (w *Window) pasteClipboardFiles(pane string, widget *terminal.ViewW) bool {
-	if !w.acceptsLocalPaths(pane) {
+	if w.paneSSHHost(pane) != "" {
 		return false
 	}
 	app := w.manager.app
 	if files, err := clipboard.ReadFiles(app); err == nil && len(files) != 0 {
-		widget.Paste(pastePaths(files, w.panePathShell(pane)))
+		widget.Paste(pastePaths(files, runtime.GOOS == "windows"))
 		return true
 	}
 	image, err := clipboard.ReadImage(app)
@@ -145,7 +66,7 @@ func (w *Window) pasteClipboardFiles(pane string, widget *terminal.ViewW) bool {
 		w.fileActionError(err)
 		return false
 	}
-	widget.Paste(pastePaths([]string{path}, w.panePathShell(pane)))
+	widget.Paste(pastePaths([]string{path}, runtime.GOOS == "windows"))
 	return true
 }
 

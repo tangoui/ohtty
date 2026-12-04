@@ -489,11 +489,17 @@ func (w *Window) sessionRow(c *ui.Context, s model.Session, group string, prefs 
 		}).Placement("right").Style(layout.Stretch(), layout.MinW(0))
 		if sidebarHasChildren(s) && w.sessionExpanded(s.ID) {
 			titles := w.visibleTabTitles(s, entries, true)
+			// Tabs sit under the session's title, joined to its icon by a
+			// guide line, so they read as its children rather than peers.
 			ui.Column(c, func() {
 				for _, entry := range entries {
 					w.sidebarTabRow(c, s, entry, titles[entry.id], prefs)
 				}
-			}, layout.Stretch(), layout.MinW(0))
+			}, layout.Stretch(), layout.MinW(0), layout.Padding(geom.Insets{Left: sidebarTreeIndent})).
+				Paint(func(list *paint.List, r geom.Rect) {
+					x := r.X + sidebarTreeGuide
+					list.Fill(geom.R(x, r.Y+2, 1, r.H-sidebarChildHeight/2-2), geom.Rad(0), c.Theme.BorderSecondary)
+				})
 		}
 	})
 	return rect

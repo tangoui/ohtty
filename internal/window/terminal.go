@@ -3,6 +3,7 @@ package window
 import (
 	"errors"
 	"io"
+	"runtime"
 
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -93,7 +94,7 @@ func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 			FontSize(float32(w.terminalFontSize())).FontFamily(prefs.FontFamily).Cursor(prefs.Cursor, false).
 			Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
 	}
-	if !w.acceptsLocalPaths(id) {
+	if host != "" {
 		build() // local paths mean nothing to a remote shell
 	} else {
 		// Files dropped on a local terminal paste their paths, as in other
@@ -103,7 +104,7 @@ func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 		if dropped := drop.Dropped(); len(dropped) != 0 {
 			w.setPane(id)
 			c.SetFocus(widget.Box().ID())
-			widget.Paste(pastePaths(dropped, w.panePathShell(id)))
+			widget.Paste(pastePaths(dropped, runtime.GOOS == "windows"))
 		}
 	}
 	widget.OnPasteImage(func() bool { return w.pasteClipboardFiles(id, widget) })

@@ -15,8 +15,12 @@ import (
 const (
 	sidebarSessionHeight = 32
 	sidebarChildHeight   = 28
-	sidebarGroupHeight   = 28
-	workspaceDotSize     = 6
+	// sidebarTreeIndent puts a tab row's icon under its session's title;
+	// sidebarTreeGuide is the session icon's centre, where the guide runs.
+	sidebarTreeIndent  = 24
+	sidebarTreeGuide   = 15.5
+	sidebarGroupHeight = 28
+	workspaceDotSize   = 6
 )
 
 func (w *Window) tabVisualAgent(session model.Session, entry conversationTab) agent.ID {

@@ -49,3 +49,29 @@ func TestTabRowsNameUnreadAlerts(t *testing.T) {
 		t.Fatal("a read alert still shows its tag")
 	}
 }
+
+// Unfolded tabs sit indented under their session's title, so they read as
+// its children rather than as more sessions.
+func TestTabRowsIndentUnderSession(t *testing.T) {
+	s := model.Session{ID: "s", Name: "主目录", Dir: "/tmp", ActiveTab: "a", Tabs: []model.Tab{
+		{ID: "a", Name: "gemini", Kind: model.TerminalTab, Root: &model.Node{PaneID: "c"},
+			Panes: []model.Pane{{ID: "c", Name: "gemini", Status: model.Running, Command: model.Command{Kind: model.Shell}}}},
+		{ID: "b", Name: "claude", Kind: model.TerminalTab, Root: &model.Node{PaneID: "x"},
+			Panes: []model.Pane{{ID: "x", Name: "claude", Status: model.Running, Command: model.Command{Kind: model.Claude}}}},
+	}}
+	w := &Window{state: model.State{Sessions: []model.Session{s}}, view: selection{session: "s", tab: "a", pane: "c"},
+		expanded: map[string]bool{"s": true}}
+	d := ui.NewDriver(w.sidebar, ui.DriverOptions{Width: 300, Height: 400, Accessibility: true})
+	d.Settle()
+	session, ok := d.A11yFind(a11y.RoleButton, "主目录")
+	if !ok {
+		t.Fatal("missing the session row")
+	}
+	tab, ok := d.A11yFind(a11y.RoleButton, "标签页 claude")
+	if !ok {
+		t.Fatal("missing the tab row")
+	}
+	if indent := tab.Bounds.X - session.Bounds.X; indent < sidebarTreeIndent {
+		t.Fatalf("tab row indented %v px under its session, want at least %d", indent, sidebarTreeIndent)
+	}
+}
