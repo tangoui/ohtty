@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -18,17 +16,20 @@ import (
 
 func TestPastePathsQuoteForTheShell(t *testing.T) {
 	for _, tc := range []struct {
-		paths   []string
-		windows bool
-		want    string
+		paths []string
+		shell pathShell
+		want  string
 	}{
-		{[]string{"/tmp/a.png"}, false, "/tmp/a.png"},
-		{[]string{"/Users/me/My Shot (1).png", "/tmp/截图.png"}, false, `/Users/me/My\ Shot\ \(1\).png /tmp/截图.png`},
-		{[]string{"/tmp/it's"}, false, `/tmp/it\'s`},
-		{[]string{`C:\Users\me\a b.png`, `C:\x.png`}, true, `"C:\Users\me\a b.png" C:\x.png`},
+		{[]string{`C:\Users\me\My Shot.png`}, gitBashShell, `C:/Users/me/My\ Shot.png`},
+		{[]string{`D:\My Shot.png`}, wslShell, `/mnt/d/My\ Shot.png`},
+		{[]string{"/tmp/good", "/tmp/line\nbreak"}, posixShell, ""},
+		{[]string{"/tmp/a.png"}, posixShell, "/tmp/a.png"},
+		{[]string{"/Users/me/My Shot (1).png", "/tmp/截图.png"}, posixShell, `/Users/me/My\ Shot\ \(1\).png /tmp/截图.png`},
+		{[]string{"/tmp/it's"}, posixShell, `/tmp/it\'s`},
+		{[]string{`C:\Users\me\a b.png`, `C:\x.png`}, cmdShell, `"C:\Users\me\a b.png" C:\x.png`},
 	} {
-		if got := pastePaths(tc.paths, tc.windows); got != tc.want {
-			t.Errorf("pastePaths(%q, %v) = %q, want %q", tc.paths, tc.windows, got, tc.want)
+		if got := pastePaths(tc.paths, tc.shell); got != tc.want {
+			t.Errorf("pastePaths(%q, %v) = %q, want %q", tc.paths, tc.shell, got, tc.want)
 		}
 	}
 }
@@ -48,17 +49,21 @@ func TestSaveClipboardImage(t *testing.T) {
 // SSH pane takes no drop, since local paths mean nothing remotely.
 func TestDroppedFilesPasteIntoLocalTerminal(t *testing.T) {
 	for _, tc := range []struct {
-		name, host, want string
+		name, host, launched, foreground, want string
 	}{
-		{"local", "", pastePaths([]string{"/tmp/My Shot.png"}, runtime.GOOS == "windows")},
-		{"ssh", "server", ""},
+		{"local", "", "zsh", "", `/tmp/My\ Shot.png`},
+		{"pwsh", "", "pwsh.exe", "", `'/tmp/My Shot.png'`},
+		{"cmd inside pwsh", "", "pwsh.exe", "cmd.exe", `"/tmp/My Shot.png"`},
+		{"bash inside cmd", "", "cmd.exe", "bash.exe", `/tmp/My\ Shot.png`},
+		{"ssh inside shell", "", "zsh", "ssh", ""},
+		{"ssh", "server", "pwsh.exe", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			conn := &recordingConn{done: make(chan struct{})}
+			conn := &recordingConn{done: make(chan struct{}), drained: make(chan struct{})}
 			term := terminal.New(terminal.Options{Conn: conn})
 			t.Cleanup(func() { _ = term.Close() })
 			s := model.Session{ID: "s", Tabs: []model.Tab{{ID: "t", HostID: tc.host, Kind: model.TerminalTab,
-				Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running}}}}}
+				Root: &model.Node{PaneID: "p"}, Panes: []model.Pane{{ID: "p", Status: model.Running, Command: model.Command{Kind: model.Shell}, LastCommand: tc.launched, Foreground: tc.foreground}}}}}
 			w := &Window{state: model.State{Sessions: []model.Session{s}}, view: selection{session: "s", tab: "t", pane: "p"}}
 			view := &paneView{term: term, source: newPaneSource(t.Context(), "p")}
 			w.terms = map[string]*paneView{"p": view}
@@ -66,15 +71,13 @@ func TestDroppedFilesPasteIntoLocalTerminal(t *testing.T) {
 			d.Settle()
 			d.DropFiles(geom.Pt(200, 100), "/tmp/My Shot.png")
 			d.Settle()
-			// The terminal writes its input on its own goroutine.
-			deadline := time.Now().Add(2 * time.Second)
-			for tc.want != "" && !strings.Contains(conn.written(), tc.want) && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
+			// Settle drains UI events, but terminal writes use a separate FIFO.
+			// A marker also proves the SSH case has no pending paste.
+			if term.SendInput([]byte{0}).AcceptedBytes != 1 {
+				t.Fatal("terminal rejected marker")
 			}
-			if tc.want == "" {
-				time.Sleep(50 * time.Millisecond)
-			}
-			if got := conn.written(); !strings.Contains(got, tc.want) || tc.want == "" && got != "" {
+			<-conn.drained
+			if got := strings.TrimSuffix(conn.written(), "\x00"); got != tc.want {
 				t.Fatalf("terminal received %q, want %q", got, tc.want)
 			}
 		})
@@ -82,17 +85,22 @@ func TestDroppedFilesPasteIntoLocalTerminal(t *testing.T) {
 }
 
 type recordingConn struct {
-	done chan struct{}
-	once sync.Once
-	mu   sync.Mutex
-	in   bytes.Buffer
+	done    chan struct{}
+	drained chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	in      bytes.Buffer
 }
 
 func (*recordingConn) Resize(int, int, int, int) error { return nil }
 func (c *recordingConn) Write(b []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.in.Write(b)
+	n, err := c.in.Write(b)
+	if bytes.IndexByte(b, 0) >= 0 {
+		close(c.drained)
+	}
+	return n, err
 }
 func (c *recordingConn) Read([]byte) (int, error) {
 	<-c.done
