@@ -17,8 +17,15 @@ import (
 //go:embed opencode_attention.js
 var openCodeAttention []byte
 
-// openCodeAttentionV1 is the plugin the previous release installed, which
-// reported no session errors; an installed copy is offered an update.
+// openCodeAttentionV2 is the plugin the previous release installed. It
+// listened for session.idle, which OpenCode 2.1 no longer sends, so turns
+// ended without an alert; an installed copy is offered an update.
+//
+//go:embed opencode_attention_v2.js
+var openCodeAttentionV2 []byte
+
+// openCodeAttentionV1 is the first release's plugin, which reported no
+// session errors.
 //
 //go:embed opencode_attention_v1.js
 var openCodeAttentionV1 []byte
@@ -127,11 +134,11 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 		if err != nil {
 			return nil, err
 		}
-		script, previous := template(openCodeAttention, c.Executable, agent), template(openCodeAttentionV1, c.Executable, agent)
+		script, previous := template(openCodeAttention, c.Executable, agent), template(openCodeAttentionV2, c.Executable, agent)
 		if c.earlier {
 			script = previous
 		}
-		module, err := managed(filepath.Join(plugin, "tui.js"), script, previous)
+		module, err := managed(filepath.Join(plugin, "tui.js"), script, previous, template(openCodeAttentionV1, c.Executable, agent))
 		if err != nil {
 			return nil, err
 		}

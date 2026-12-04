@@ -24,15 +24,28 @@ export default Plugin.define({
       }));
     };
 
-    const stop = context.data.on("session.idle", (event) => report("Stop", event.data));
-    const ask = context.data.on("permission.asked", (event) => report("PermissionRequest", event.data));
-    const reply = context.data.on("permission.replied", (event) => report("PostToolUse", event.data));
-    const failed = context.data.on("session.error", (event) => report("StopFailure", event.data));
-    return () => {
-      stop();
-      ask();
-      reply();
-      failed();
+    // OpenCode 2.1 ends a turn with session.execution.*; earlier releases
+    // sent session.idle and session.error. A turn reports once either way.
+    const ended = new Set();
+    const finish = (name) => (event) => {
+      const id = event.data?.sessionID;
+      if (ended.has(id)) return;
+      ended.add(id);
+      report(name, event.data);
     };
+    const subscriptions = [
+      context.data.on("session.execution.started", (event) => {
+        ended.delete(event.data?.sessionID);
+        report("UserPromptSubmit", event.data);
+      }),
+      context.data.on("session.execution.succeeded", finish("Stop")),
+      context.data.on("session.execution.interrupted", finish("Stop")),
+      context.data.on("session.execution.failed", finish("StopFailure")),
+      context.data.on("session.idle", finish("Stop")),
+      context.data.on("session.error", finish("StopFailure")),
+      context.data.on("permission.asked", (event) => report("PermissionRequest", event.data)),
+      context.data.on("permission.replied", (event) => report("PostToolUse", event.data)),
+    ];
+    return () => subscriptions.reverse().forEach((off) => off());
   },
 });

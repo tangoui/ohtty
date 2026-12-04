@@ -175,3 +175,37 @@ func TestEarlierReleaseHooksNeedUpdate(t *testing.T) {
 		}
 	}
 }
+
+// OpenCode 2.1 ends turns with session.execution.* and no longer sends
+// session.idle; a plugin installed by an earlier release is upgraded.
+func TestOpenCodePluginFollowsExecutionEvents(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	for _, earlier := range [][]byte{openCodeAttentionV2, openCodeAttentionV1} {
+		home := t.TempDir()
+		c := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, "ohtty")}
+		path := filepath.Join(home, ".config", "opencode", "ohtty-attention", "tui.js")
+		if err := write(path, template(earlier, c.Executable, "opencode"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if state := c.AgentStatus("opencode").State; state == HookRewritten || state == HookCheckFailed {
+			t.Fatalf("an earlier ohtty plugin was treated as foreign: %s", state)
+		}
+		changes, err := c.PreviewAgent("opencode", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Apply(changes); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range []string{"session.execution.succeeded", "session.execution.interrupted",
+			"session.execution.failed", "session.execution.started", "session.idle", "permission.asked"} {
+			if !bytes.Contains(data, []byte(`"`+event+`"`)) {
+				t.Errorf("upgraded plugin does not listen for %s", event)
+			}
+		}
+	}
+}
