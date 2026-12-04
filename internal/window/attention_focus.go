@@ -18,6 +18,7 @@ func (w *Window) attentionWindowChanged(checkVisibility bool) {
 		w.setAttentionPane("")
 	}
 	w.manager.updateAttentionBadge()
+	w.watchHiddenTrim()
 	w.invalidate()
 }
 

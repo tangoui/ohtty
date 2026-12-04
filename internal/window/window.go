@@ -190,6 +190,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	})
 	surface.OnClosed(func() {
 		stopWatching()
+		w.hiddenTrim.cancel()
 		w.cancel()
 		m.flushSidebar()
 		w.inspection.closeFileGroups()
@@ -294,6 +295,7 @@ type Window struct {
 	sftpBadgePoll                      time.Time
 	manager                            *Manager
 	runner                             *ui.Runner
+	hiddenTrim                         hiddenTrim
 	surface                            *tango.Surface
 	minimumWindowSize                  [2]int
 	ctx                                context.Context

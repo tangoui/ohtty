@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -26,6 +27,7 @@ func (d *Daemon) recoverTerminals() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	next := d.state.Clone()
+	d.sweepStaleHostLocks()
 	d.reconcileOrphanHosts()
 	changed := false
 	var connected []*terminal
@@ -358,4 +360,42 @@ func (d *Daemon) removeTerminalFiles(pane string) {
 	}
 	_ = os.Remove(historyFile(d.profile, pane))
 	_ = os.Remove(hostStatusPath(d.profile, pane))
+}
+
+// sweepStaleHostLocks removes host lock files left by hosts that exited.
+// A host keeps its lock open for its whole life, so a lock that can be
+// taken, with no socket or credential beside it, belongs to nobody. Runs
+// before the daemon starts any host.
+func (d *Daemon) sweepStaleHostLocks() {
+	items, err := os.ReadDir(d.profile.Root)
+	if err != nil {
+		return
+	}
+	for _, item := range items {
+		name := item.Name()
+		socket, ok := strings.CutSuffix(name, ".lock")
+		if !ok || !strings.HasSuffix(socket, ".sock") || !(strings.HasPrefix(name, "p-") || strings.HasPrefix(name, "c-")) || !item.Type().IsRegular() {
+			continue
+		}
+		if fileExists(filepath.Join(d.profile.Root, socket)) || fileExists(filepath.Join(d.profile.Root, socket+".key")) {
+			continue
+		}
+		path := filepath.Join(d.profile.Root, name)
+		release, err := lockHostFile(path, false)
+		if err != nil {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			release() // Windows cannot delete a file that is still open.
+			_ = os.Remove(path)
+		} else {
+			_ = os.Remove(path)
+			release()
+		}
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
