@@ -61,7 +61,7 @@ func TestFileWorkbenchToolbarLayout(t *testing.T) {
 		last := find(d, a11y.RoleButton, "会话目录")
 		filter := find(d, a11y.RoleTextbox, "按文件名筛选")
 		// Tango's textbox excludes the search glyph and input padding.
-		if filter.W < 87 || filter.W > 189 || width >= 1100 && filter.W < 187 || width == 495 && filter.W >= 187 {
+		if filter.W < 87 || filter.W > 171 || width >= 1100 && filter.W < 167 || width == 495 && filter.W >= 167 {
 			t.Fatalf("width %d filter bounds %+v", width, filter)
 		}
 		for _, next := range []a11y.Rect{filter, find(d, a11y.RoleButton, "仅改动"),
@@ -267,5 +267,25 @@ func TestFileWorkbenchNavigationKeepsDraftOnCancel(t *testing.T) {
 		if f.doc().leave != nil || f.root.Path != root || f.doc().text != state || !f.editorDirty() {
 			t.Fatal("cancelling changed the draft or root")
 		}
+	}
+}
+
+func TestFileFilterMatchesHeaderHeight(t *testing.T) {
+	var state workspaceSearchQuery
+	label := i18n.Text("fileWorkspace.filter")
+	d := ui.NewDriver(func(c *ui.Context) {
+		ui.Row(c, func() {
+			ui.Row(c, func() {
+				compactFilter(c, func() { workspaceNameField(c, label, &state, layout.W(200), layout.Shrink(1), layout.MinW(120)) })
+			}).Semantics(a11y.RoleGroup, "filter frame")
+		})
+	}, ui.DriverOptions{Width: 600, Height: 100, Accessibility: true})
+	d.Settle()
+	node, ok := d.A11yFind(a11y.RoleGroup, "filter frame")
+	if !ok {
+		t.Fatalf("missing filter in %s", d.AccessibilityTree().Dump())
+	}
+	if node.Bounds.H != workspaceFilterHeight || node.Bounds.W > 200 {
+		t.Fatalf("filter is %vx%v, want height %d and at most 200 wide", node.Bounds.W, node.Bounds.H, workspaceFilterHeight)
 	}
 }

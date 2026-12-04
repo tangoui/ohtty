@@ -123,9 +123,22 @@ func (w *Window) updateWorkspaceNameSearch(c *ui.Context, key string, state *wor
 	}
 }
 
+// workspaceFilterHeight matches the 28 pt "View" trigger and icon buttons of
+// the files header, so the filter does not stand taller than its row.
+const workspaceFilterHeight = 28
+
 func workspaceNameField(c *ui.Context, label string, state *workspaceSearchQuery, opts ...layout.Option) *ui.InputW {
 	return ui.Input(c, &state.query).Prefix(lucide.Search).Size(ui.Small).Placeholder(label).
 		A11yLabel(label).Layout(opts...)
+}
+
+// compactFilter draws body with inputs at the header's control height and
+// the small UI font.
+func compactFilter(c *ui.Context, body func()) {
+	th := *c.Theme
+	th.ControlHeightSM = workspaceFilterHeight
+	th.Components.Input.InputFontSizeSM = c.Theme.FontSizeSM
+	ui.ConfigProvider(c).Theme(&th).Body(body)
 }
 
 func (s *workspaceSearchQuery) resetMatches() {
@@ -152,7 +165,11 @@ func (w *Window) workspaceFileFilterInput(c *ui.Context) {
 	}
 	state := &f.workspaceSearch.filter
 	label := i18n.Text("fileWorkspace.filter")
-	opts := []layout.Option{layout.W(220), layout.Shrink(1), layout.MinW(120)}
+	opts := []layout.Option{layout.W(200), layout.Shrink(1), layout.MinW(120)}
+	compactFilter(c, func() { w.drawWorkspaceFileFilter(c, f, state, label, opts) })
+}
+
+func (w *Window) drawWorkspaceFileFilter(c *ui.Context, f *fileInspection, state *workspaceSearchQuery, label string, opts []layout.Option) {
 	if f.showingOnlyChanges() {
 		if workspaceNameField(c, label, state, opts...).Submitted() {
 			for _, row := range f.changedFileRows(state.query) {
