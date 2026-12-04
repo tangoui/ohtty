@@ -43,6 +43,7 @@ type payload struct {
 	ErrorContext     any    `json:"error_context"`
 	ErrorMessage     string `json:"error_message"`
 	Error            any    `json:"error"`
+	Recoverable      bool   `json:"recoverable"`
 	ToolInput        struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
@@ -135,6 +136,8 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 			}
 		case "sessionStart", "SessionStart":
 			report.Identity = true
+		case "beforeSubmitPrompt", "UserPromptSubmit":
+			report.Prompt = true
 		}
 	case "claude":
 		if p.AgentType != "" && strings.HasPrefix(p.AgentType, "teammate") {
@@ -208,7 +211,10 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 		case "PostToolUse", "PostToolUseFailure":
 			report.ClearApproval = true
 		case "ErrorOccurred":
-			report.Reason, report.Summary = model.Failure, p.errorText()
+			// Copilot retries a recoverable error itself; the turn goes on.
+			if !p.Recoverable {
+				report.Reason, report.Summary = model.Failure, p.errorText()
+			}
 		case "SessionStart":
 			report.Identity = true
 		case "UserPromptSubmit":
@@ -236,8 +242,11 @@ func Decode(agent string, b []byte) (ipc.HookReport, error) {
 			}
 		case "Notification":
 			// idle_prompt follows Stop, which already reported completion.
-			if p.NotificationType == "permission_prompt" {
+			switch p.NotificationType {
+			case "permission_prompt":
 				report.Reason, report.Summary = model.Approval, p.Message
+			case "elicitation_dialog":
+				report.Reason, report.Summary = model.Answer, p.Message
 			}
 		case "PostToolUse", "PostToolUseFailure", "PermissionDenied":
 			report.ClearApproval = true

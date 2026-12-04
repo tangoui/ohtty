@@ -180,3 +180,30 @@ func TestEventNameOverride(t *testing.T) {
 		t.Fatalf("report = %+v, %v", report, err)
 	}
 }
+
+// TestOrcaParityPayloads covers events Orca's per-agent parsers handle that
+// ohtty used to drop or misread.
+func TestOrcaParityPayloads(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent, input string
+		reason             model.Reason
+		prompt             bool
+		clear              bool
+		summary            string
+	}{
+		{"cursor prompt", "cursor", `{"hook_event_name":"beforeSubmitPrompt","session_id":"c","prompt":"hi"}`, "", true, false, ""},
+		{"cursor via claude settings prompt", "claude", `{"hook_event_name":"UserPromptSubmit","session_id":"c","cursor_version":"1.0.0"}`, "", true, false, ""},
+		{"copilot recoverable error", "copilot", `{"hook_event_name":"ErrorOccurred","session_id":"s","recoverable":true,"error_context":{"message":"retrying"}}`, "", false, false, ""},
+		{"copilot fatal error", "copilot", `{"hook_event_name":"ErrorOccurred","session_id":"s","recoverable":false,"error_context":{"message":"model call failed"}}`, model.Failure, false, false, "model call failed"},
+		{"qwen elicitation", "qwen-code", `{"hook_event_name":"Notification","session_id":"q","notification_type":"elicitation_dialog","message":"Pick a file"}`, model.Answer, false, false, "Pick a file"},
+		{"kiro camel prompt", "kiro", `{"hook_event_name":"userPromptSubmit","session_id":"k"}`, "", true, false, ""},
+		{"kiro camel tool end", "kiro", `{"hook_event_name":"postToolUse","session_id":"k"}`, "", false, true, ""},
+		{"kiro reply text", "kiro", `{"hook_event_name":"stop","session_id":"k","assistant_response":"All done"}`, model.Done, false, false, "All done"},
+		{"grok failure details", "grok", `{"hook_event_name":"StopFailure","hookEventName":"stop_failure","sessionId":"g","error":"rate_limit","errorDetails":"429 Too Many Requests"}`, model.Failure, false, false, "429 Too Many Requests"},
+	} {
+		report, err := Decode(tc.agent, []byte(tc.input))
+		if err != nil || report.Reason != tc.reason || report.Prompt != tc.prompt || report.ClearApproval != tc.clear || report.Summary != tc.summary {
+			t.Errorf("%s: %+v, %v", tc.name, report, err)
+		}
+	}
+}

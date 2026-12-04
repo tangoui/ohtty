@@ -57,14 +57,14 @@ var genericEvents = map[string]string{
 	"PostToolUse": "clear", "PostToolUseFailure": "clear", "PermissionDenied": "clear", "PermissionResult": "clear",
 	"post-tool": "clear", "permission-denied": "clear", "on_tool_end": "clear", "post_approval_response": "clear",
 	"on_human_input_resolved": "clear", "ElicitationResult": "clear", "QuestionAnswered": "clear",
-	"tool_approval_resolved": "clear", "post_tool": "clear",
+	"tool_approval_resolved": "clear", "post_tool": "clear", "postToolUse": "clear", "postToolUseFailure": "clear",
 	// The session started; its id identifies the conversation in the pane.
 	"SessionStart": "session", "session-start": "session", "session_start": "session", "on_session_start": "session",
-	"TaskStart": "session",
+	"TaskStart": "session", "agentSpawn": "session",
 	// The user submitted a prompt, so earlier alerts are stale.
 	"UserPromptSubmit": "prompt", "PromptSubmit": "prompt", "pre-prompt": "prompt", "TurnStart": "prompt",
 	"turn_start": "prompt", "on_user_prompt": "prompt", "pre_llm_call": "prompt", "pre_agent": "prompt",
-	"input": "prompt",
+	"input": "prompt", "userPromptSubmit": "prompt",
 }
 
 // decodeGeneric reports a payload from an agent whose hooks ohtty installs
@@ -82,7 +82,7 @@ func decodeGeneric(agent string, f fields) (ipc.HookReport, error) {
 		return ipc.HookReport{}, nil
 	}
 	summary := f.text("last_assistant_message", "lastAssistantMessage", "prompt_response", "response_text",
-		"last_assistant_text", "turn.outputText")
+		"last_assistant_text", "turn.outputText", "assistant_response")
 	tool := f.text("tool_name", "toolName", "tool_call.name")
 	kind := genericEvents[event]
 	switch event {
@@ -120,7 +120,7 @@ func decodeGeneric(agent string, f fields) (ipc.HookReport, error) {
 	case "done":
 		report.Reason, report.Summary = model.Done, summary
 	case "failure":
-		report.Reason, report.Summary = model.Failure, f.text("error_message", "error", "finalError", "error.message", "message")
+		report.Reason, report.Summary = model.Failure, f.text("error_message", "errorDetails", "error", "finalError", "error.message", "message")
 	case "approval":
 		report.Reason, report.Summary = model.Approval, tool
 		if command := f.text("tool_input.command"); command != "" {

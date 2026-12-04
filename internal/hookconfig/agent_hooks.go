@@ -106,7 +106,7 @@ func (c Config) previewAgent(agent string, undo bool, readConfig configReader) (
 		// Cursor Agent has no approval or question event; stop reports the
 		// end of a turn with status completed, aborted or error.
 		return change(filepath.Join(c.Home, ".cursor", "hooks.json"), func(before []byte) ([]byte, error) {
-			return editCursorHooks(before, command, undo)
+			return editCursorHooks(before, command, undo, c.earlier)
 		})
 	case "kimi":
 		path := filepath.Join(c.agentConfigDir("KIMI_SHARE_DIR", filepath.Join(c.Home, ".kimi")), "config.toml")
@@ -201,9 +201,11 @@ func editKimiHooks(data []byte, command string, undo, earlier bool) ([]byte, err
 	return next, nil
 }
 
-var cursorHookEvents = []string{"stop", "sessionStart"}
+// cursorHookEvents lists Cursor's events; beforeSubmitPrompt clears the
+// alerts of the previous turn. Earlier releases installed the first two.
+var cursorHookEvents = []string{"stop", "sessionStart", "beforeSubmitPrompt"}
 
-func editCursorHooks(data []byte, command string, undo bool) ([]byte, error) {
+func editCursorHooks(data []byte, command string, undo, earlier bool) ([]byte, error) {
 	if len(data) == 0 {
 		if undo {
 			return data, nil
@@ -236,10 +238,18 @@ func editCursorHooks(data []byte, command string, undo bool) ([]byte, error) {
 		patch = append(patch, operation{"add", "/hooks", map[string]any{}})
 	}
 	entry := map[string]any{"command": command, "timeout": 5}
-	for _, event := range cursorHookEvents {
+	events := cursorHookEvents
+	if earlier && !undo {
+		events = events[:2]
+	}
+	for _, event := range events {
 		path := "/hooks/" + event
 		index := slices.IndexFunc(config.Hooks[event], func(hook struct{ Command string }) bool { return hook.Command == command })
 		switch {
+		case undo && index >= 0 && len(config.Hooks[event]) == 1:
+			// Drop the event ohtty alone used, so a reinstall writes the
+			// same bytes and an earlier release is recognised.
+			patch = append(patch, operation{"remove", path, nil})
 		case undo && index >= 0:
 			patch = append(patch, operation{"remove", fmt.Sprintf("%s/%d", path, index), nil})
 		case !undo && config.Hooks[event] == nil:

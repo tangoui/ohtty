@@ -264,6 +264,9 @@ func hookTargets(value any, agent string, add func(string)) {
 // release installed: removing the hooks and installing that release's set
 // reproduces every file.
 func (c Config) earlierRelease(agent string, files hookSnapshot) bool {
+	if agent == "cursor" {
+		return c.cursorEarlierRelease(files)
+	}
 	removed, err := c.previewFor(agent, true, files.read)
 	if err != nil || len(removed) == 0 {
 		return false
@@ -297,4 +300,33 @@ func shellUnquote(word string) string {
 		return ""
 	}
 	return strings.ReplaceAll(word[1:len(word)-1], "'\\''", "'")
+}
+
+// cursorEarlierRelease reports hooks.json files where ohtty's command sits
+// only under the events earlier releases installed. Other tools append their
+// own entries around ohtty's, so the bytes cannot be compared.
+func (c Config) cursorEarlierRelease(files hookSnapshot) bool {
+	data, _, exists, err := files.read(filepath.Join(c.Home, ".cursor", "hooks.json"))
+	if err != nil || !exists {
+		return false
+	}
+	value, err := hujson.Parse(data)
+	if err != nil {
+		return false
+	}
+	value.Standardize()
+	var config struct {
+		Hooks map[string][]struct{ Command string }
+	}
+	if json.Unmarshal(value.Pack(), &config) != nil {
+		return false
+	}
+	command := c.notifyCommand("cursor")
+	for i, event := range cursorHookEvents {
+		ours := slices.ContainsFunc(config.Hooks[event], func(hook struct{ Command string }) bool { return hook.Command == command })
+		if ours != (i < 2) {
+			return false
+		}
+	}
+	return true
 }

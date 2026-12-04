@@ -150,7 +150,13 @@ func TestEarlierReleaseHooksNeedUpdate(t *testing.T) {
 		"copilot": hookJSON(map[string]any{"version": 1, "hooks": map[string]any{"Stop": []any{entry}, "Notification": []any{entry}}}),
 		"kimi":    fmt.Appendf(nil, "\n# ohtty-attention\n[[hooks]]\nevent = \"Stop\"\ncommand = %s\ntimeout = 2\n", jsonString(c.notifyCommand("kimi"))),
 	}
-	files := map[string]string{"copilot": ".copilot/hooks/ohtty-attention.json", "kimi": ".kimi/config.toml"}
+	// Releases before beforeSubmitPrompt installed only stop and sessionStart.
+	cursorEarlier, err := editCursorHooks(nil, c.notifyCommand("cursor"), false, true)
+	if err != nil || bytes.Contains(cursorEarlier, []byte("beforeSubmitPrompt")) {
+		t.Fatalf("earlier cursor hooks %s %v", cursorEarlier, err)
+	}
+	earlier["cursor"] = cursorEarlier
+	files := map[string]string{"copilot": ".copilot/hooks/ohtty-attention.json", "kimi": ".kimi/config.toml", "cursor": ".cursor/hooks.json"}
 	for agent, content := range earlier {
 		path := filepath.Join(home, filepath.FromSlash(files[agent]))
 		if err := write(path, content, 0600); err != nil {
@@ -207,5 +213,44 @@ func TestOpenCodePluginFollowsExecutionEvents(t *testing.T) {
 				t.Errorf("upgraded plugin does not listen for %s", event)
 			}
 		}
+	}
+}
+
+// TestCursorEarlierInstallBesideOtherToolsNeedsUpdate covers a hooks.json
+// where another tool appended entries after ohtty's earlier install.
+func TestCursorEarlierInstallBesideOtherToolsNeedsUpdate(t *testing.T) {
+	home := t.TempDir()
+	c := Config{Home: home, Root: t.TempDir(), Executable: filepath.Join(home, testExecutableName())}
+	if err := write(c.Executable, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ours := map[string]any{"command": c.notifyCommand("cursor"), "timeout": 5}
+	other := map[string]any{"command": "other-tool"}
+	path := filepath.Join(home, ".cursor", "hooks.json")
+	content := hookJSON(map[string]any{"version": 1, "hooks": map[string]any{
+		"beforeSubmitPrompt": []any{other}, "stop": []any{ours, other}, "sessionStart": []any{ours},
+	}})
+	if err := write(path, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(c.agentReceipt("cursor"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status := c.AgentStatus("cursor"); status.State != HookNeedsUpdate {
+		t.Fatalf("status %+v", status)
+	}
+	changes, err := c.PreviewAgentChange("cursor", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ApplyAgentChange("cursor", changes, false); err != nil {
+		t.Fatal(err)
+	}
+	if status := c.AgentStatus("cursor"); status.State != HookInstalled {
+		t.Fatalf("after update %+v", status)
+	}
+	data, _ := os.ReadFile(path)
+	if bytes.Count(data, []byte("other-tool")) != 2 || bytes.Count(data, []byte(" notify cursor")) != 3 {
+		t.Fatalf("updated %s", data)
 	}
 }
