@@ -99,8 +99,9 @@ Claude Code 可以报告等待审批、等待回答和回合完成。Codex 可�
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
-| macOS（Apple 芯片和 Intel） | `ohtty-<版本>-macos-universal.dmg` | 把 ohtty 拖进「应用程序」。之后的新版本可在应用内安装。 |
-| Windows（x64） | `ohtty-<版本>-windows-amd64-setup.exe` | 为当前用户安装。安装包未签名，SmartScreen 可能提示风险，点「更多信息 → 仍要运行」。 |
+| macOS（Apple 芯片） | `ohtty-<版本>-macos-arm64.dmg` | 把 ohtty 拖进「应用程序」。之后的新版本可在应用内安装。 |
+| macOS（Intel） | `ohtty-<版本>-macos-amd64.dmg` | 同上。 |
+| Windows（x64、arm64） | `ohtty-<版本>-windows-<架构>-setup.exe` | 为当前用户安装。安装包未签名，SmartScreen 可能提示风险，点「更多信息 → 仍要运行」。 |
 | Debian 和 Ubuntu（x64、arm64） | `ohtty-<版本>-linux-<架构>.deb` | 用 `sudo apt install ./ohtty-<版本>-linux-<架构>.deb` 安装，会同时装好 GTK 3 和 WebKitGTK 4.1。 |
 | 其他 Linux（x64、arm64） | `ohtty-<版本>-linux-<架构>.tar.gz` | 解压后运行 `./install.sh`，装到 `~/.local`。需要 GTK 3 和 WebKitGTK 4.1。 |
 

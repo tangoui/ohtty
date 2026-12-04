@@ -99,8 +99,9 @@ Download the latest build from [GitHub Releases](https://github.com/tangoui/ohtt
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| macOS (Apple silicon and Intel) | `ohtty-<version>-macos-universal.dmg` | Drag ohtty into Applications. Later versions install from inside the app. |
-| Windows (x64) | `ohtty-<version>-windows-amd64-setup.exe` | Installs for the current user. The installer is unsigned, so SmartScreen may warn: choose **More info → Run anyway**. |
+| macOS on Apple silicon | `ohtty-<version>-macos-arm64.dmg` | Drag ohtty into Applications. Later versions install from inside the app. |
+| macOS on Intel | `ohtty-<version>-macos-amd64.dmg` | As above. |
+| Windows (x64, arm64) | `ohtty-<version>-windows-<arch>-setup.exe` | Installs for the current user. The installer is unsigned, so SmartScreen may warn: choose **More info → Run anyway**. |
 | Debian and Ubuntu (x64, arm64) | `ohtty-<version>-linux-<arch>.deb` | `sudo apt install ./ohtty-<version>-linux-<arch>.deb` also installs GTK 3 and WebKitGTK 4.1. |
 | Other Linux (x64, arm64) | `ohtty-<version>-linux-<arch>.tar.gz` | Unpack it and run `./install.sh`, which installs to `~/.local`. Needs GTK 3 and WebKitGTK 4.1. |
 

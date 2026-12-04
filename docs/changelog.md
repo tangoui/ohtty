@@ -4,6 +4,7 @@
 
 ## 2026-12-04
 
+- 0.1.1 起安装包按系统和芯片分开提供：macOS 分 Apple 芯片和 Intel，新增 Windows arm64。
 - 发布首个正式版本 0.1.0，提供 macOS、Windows 和 Linux（deb、tar.gz）安装包。
 - 各家 Agent 的提醒钩子对照实际事件补齐，Cursor、Copilot、Qwen Code、Kiro 和 Grok 的完成、提问与出错提醒更准确。
 

@@ -4,6 +4,7 @@ Development milestones drawn from Git history. Downloadable versions are listed 
 
 ## 2026-12-04
 
+- From 0.1.1, packages are split by system and chip: separate Apple silicon and Intel macOS builds, plus a new Windows arm64 installer.
 - Released the first version, 0.1.0, with macOS, Windows, and Linux (deb and tar.gz) packages.
 - Aligned agent alert hooks with each agent's real events, making completion, question, and error alerts more accurate for Cursor, Copilot, Qwen Code, Kiro, and Grok.
 

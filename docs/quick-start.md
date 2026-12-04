@@ -2,7 +2,7 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/tangoui/ohtty/releases) 下载对应平台的安装包：macOS 用 `.dmg`（Apple 芯片和 Intel 通用），Windows 用 `-setup.exe`，Debian 和 Ubuntu 用 `.deb`（`sudo apt install ./文件名.deb`），其他 Linux 用 `.tar.gz`（解压后运行 `./install.sh`）。Windows 安装包未签名，SmartScreen 提示时点「更多信息 → 仍要运行」。应用内更新目前只支持 macOS。也可以按[构建与开发](./development)从源码构建。
+从 [GitHub Releases](https://github.com/tangoui/ohtty/releases) 下载对应平台的安装包：macOS 用 `.dmg`（Apple 芯片选 `arm64`，Intel 选 `amd64`），Windows 用 `-setup.exe`（x64 选 `amd64`，ARM 设备选 `arm64`），Debian 和 Ubuntu 用 `.deb`（`sudo apt install ./文件名.deb`），其他 Linux 用 `.tar.gz`（解压后运行 `./install.sh`）。Windows 安装包未签名，SmartScreen 提示时点「更多信息 → 仍要运行」。应用内更新目前只支持 macOS。也可以按[构建与开发](./development)从源码构建。
 
 ## 第一次打开
 

@@ -25,29 +25,35 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME"
           test -s "docs/releases/$version.md"
           echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Build and check the ad-hoc signature
+      - name: Build and check the ad-hoc signatures
         run: |
           tango_version=$(go list -m -f '{{.Version}}' github.com/tangoui/tango)
           go install "github.com/tangoui/tango/cmd/tan@$tango_version"
-          "$(go env GOPATH)/bin/tan" build -platform darwin/universal -o build
-          app=build/darwin-universal/ohtty.app
-          codesign --verify --deep --strict "$app"
-          for file in "$app/Contents/MacOS/ohtty" \
-            "$app/Contents/Helpers/ohtty.app/Contents/MacOS/ohtty" \
-            "$app/Contents/Frameworks/libtango-app.dylib"; do
-            archs=" $(lipo -archs "$file") "
-            [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
+          "$(go env GOPATH)/bin/tan" build -platform darwin/arm64,darwin/amd64 -o build
+          for arch in arm64 amd64; do
+            app="build/darwin-$arch/ohtty.app"
+            want=$arch; [ "$arch" = amd64 ] && want=x86_64
+            codesign --verify --deep --strict "$app"
+            for file in "$app/Contents/MacOS/ohtty" \
+              "$app/Contents/Helpers/ohtty.app/Contents/MacOS/ohtty" \
+              "$app/Contents/Frameworks/libtango-app.dylib"; do
+              test "$(lipo -archs "$file")" = "$want"
+            done
           done
       - name: Package macOS
         run: |
-          app=build/darwin-universal/ohtty.app
-          name="ohtty-$VERSION-macos-universal"
-          mkdir -p release "$RUNNER_TEMP/ohtty-dmg"
-          ditto -c -k --norsrc --keepParent "$app" "release/$name.zip"
-          ditto "$app" "$RUNNER_TEMP/ohtty-dmg/ohtty.app"
-          ln -s /Applications "$RUNNER_TEMP/ohtty-dmg/Applications"
-          hdiutil create -quiet -fs HFS+ -format UDZO -volname ohtty \
-            -srcfolder "$RUNNER_TEMP/ohtty-dmg" "release/$name.dmg"
+          mkdir -p release
+          for arch in arm64 amd64; do
+            app="build/darwin-$arch/ohtty.app"
+            name="ohtty-$VERSION-macos-$arch"
+            dmg="$RUNNER_TEMP/ohtty-dmg-$arch"
+            mkdir -p "$dmg"
+            ditto -c -k --norsrc --keepParent "$app" "release/$name.zip"
+            ditto "$app" "$dmg/ohtty.app"
+            ln -s /Applications "$dmg/Applications"
+            hdiutil create -quiet -fs HFS+ -format UDZO -volname ohtty \
+              -srcfolder "$dmg" "release/$name.dmg"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos
@@ -56,7 +62,7 @@ jobs:
 
   windows-linux:
     # ohtty uses cgo only in its macOS entry, so one Linux runner cross-builds
-    # the Windows installer and the Linux packages with cgo off.
+    # the Windows installers and the Linux packages with cgo off.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -75,12 +81,15 @@ jobs:
         run: |
           version=$(jq -er .version tan.json)
           tan="$(go env GOPATH)/bin/tan"
-          "$tan" package -platform windows/amd64 -o build
+          "$tan" package -platform windows/amd64,windows/arm64 -o build
           "$tan" package -platform linux/amd64,linux/arm64 -format tar,deb -o build
           mkdir release
-          mv "build/ohtty-$version-windows-amd64-setup.exe" release/
-          7z x -o"$RUNNER_TEMP/setup" release/*-setup.exe ohtty.exe
-          cmp build/windows-amd64/ohtty.exe "$RUNNER_TEMP/setup/ohtty.exe"
+          for arch in amd64 arm64; do
+            setup="ohtty-$version-windows-$arch-setup.exe"
+            mv "build/$setup" release/
+            7z x -o"$RUNNER_TEMP/setup-$arch" "release/$setup" ohtty.exe
+            cmp "build/windows-$arch/ohtty.exe" "$RUNNER_TEMP/setup-$arch/ohtty.exe"
+          done
           for arch in amd64 arm64; do
             base="ohtty-$version-linux-$arch"
             mv "build/$base.tar.gz" "build/$base.deb" release/
@@ -124,12 +133,15 @@ jobs:
           TANGO_UPDATE_KEY: ${{ secrets.TANGO_UPDATE_KEY }}
         run: |
           version=$(jq -er .version tan.json)
-          archive="release/ohtty-$version-macos-universal.zip"
-          mkdir signed-app
-          ditto -x -k "$archive" signed-app
-          codesign --verify --deep --strict signed-app/ohtty.app
-          go run ./internal/update/releasecmd -version "$version" \
-            -zip "$archive" -bundle signed-app/ohtty.app \
+          args=()
+          for arch in arm64 amd64; do
+            archive="release/ohtty-$version-macos-$arch.zip"
+            mkdir "signed-$arch"
+            ditto -x -k "$archive" "signed-$arch"
+            codesign --verify --deep --strict "signed-$arch/ohtty.app"
+            args+=(-zip-$arch "$archive" -bundle-$arch "signed-$arch/ohtty.app")
+          done
+          go run ./internal/update/releasecmd -version "$version" "${args[@]}" \
             -notes "docs/releases/$version.md" -out release/latest.json \
             -base "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
       - name: Publish GitHub Release
