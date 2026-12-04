@@ -13,7 +13,7 @@ ohtty 不绑定任何一家 AI：Claude Code、Codex、Gemini CLI、OpenCode 等
 [![中文文档](https://img.shields.io/badge/docs-简体中文-blue)](https://tangoui.github.io/ohtty/)
 [⭐ 在 GitHub 点 Star](https://github.com/tangoui/ohtty/stargazers)
 
-桌面界面目前使用中文。项目以 macOS 为主要开发平台，Linux 和 Windows 已可构建，实机验证在路线图中。
+桌面界面支持中文和英文。项目以 macOS 为主要开发平台。每个版本都会构建 Windows 和 Linux 安装包，并在真机上完成安装和运行检查后再发布。应用内更新目前只支持 macOS。
 
 ## 目录
 
@@ -95,7 +95,18 @@ Claude Code 可以报告等待审批、等待回答和回合完成。Codex 可�
 
 ## 安装
 
-在发布页查看可下载的构建。如果暂无下载，用 Go 1.27 和下方指定版本的 Tango CLI 从源码构建。更早的 `tan` 读不懂 `tan.json` 里的 `macos.sharedExecutablePackage`（让主程序和后台助手共用一份 Go 程序库）。[GitHub Releases](https://github.com/tangoui/ohtty/releases)
+从 [GitHub Releases](https://github.com/tangoui/ohtty/releases) 下载最新版本：
+
+| 平台 | 文件 | 说明 |
+| --- | --- | --- |
+| macOS（Apple 芯片和 Intel） | `ohtty-<版本>-macos-universal.dmg` | 把 ohtty 拖进「应用程序」。之后的新版本可在应用内安装。 |
+| Windows（x64） | `ohtty-<版本>-windows-amd64-setup.exe` | 为当前用户安装。安装包未签名，SmartScreen 可能提示风险，点「更多信息 → 仍要运行」。 |
+| Debian 和 Ubuntu（x64、arm64） | `ohtty-<版本>-linux-<架构>.deb` | 用 `sudo apt install ./ohtty-<版本>-linux-<架构>.deb` 安装，会同时装好 GTK 3 和 WebKitGTK 4.1。 |
+| 其他 Linux（x64、arm64） | `ohtty-<版本>-linux-<架构>.tar.gz` | 解压后运行 `./install.sh`，装到 `~/.local`。需要 GTK 3 和 WebKitGTK 4.1。 |
+
+Windows 和 Linux 版暂不支持自动更新。升级时先在托盘图标菜单选「彻底退出（结束所有会话）」，再安装新版本。
+
+从源码构建需要 Go 1.27 和下方指定版本的 Tango CLI。更早的 `tan` 读不懂 `tan.json` 里的 `macos.sharedExecutablePackage`（让主程序和后台助手共用一份 Go 程序库）。[GitHub Releases](https://github.com/tangoui/ohtty/releases)
 
 ~~~sh
 git clone https://github.com/tangoui/ohtty.git
@@ -146,7 +157,7 @@ tan build
 ## 路线图
 
 - 远端守护进程，让服务器上的 Agent 可以跨长时间断线运行并传递提醒。
-- Linux 和 Windows 桌面实机验证。
+- Windows 和 Linux 的应用内更新。
 
 ## 参与贡献
 

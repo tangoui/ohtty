@@ -13,7 +13,7 @@ ohtty brings any CLI coding agent — Claude Code, Codex, Gemini CLI, OpenCode a
 [![Documentation](https://img.shields.io/badge/docs-English-blue)](https://tangoui.github.io/ohtty/en/)
 [⭐ Star on GitHub](https://github.com/tangoui/ohtty/stargazers)
 
-The desktop interface is currently in Chinese. macOS is the primary development platform. Linux and Windows build, with real-desktop testing still on the roadmap.
+The desktop interface is available in Chinese and English. macOS is the primary development platform. Windows and Linux installers are built for every release and installed and run on real machines before it ships; in-app updates are macOS-only for now.
 
 ## Contents
 
@@ -95,7 +95,18 @@ Open **设置 → 权限** (Settings → Permissions) to check notification, Ful
 
 ## Install
 
-Check [GitHub Releases](https://github.com/tangoui/ohtty/releases) for builds. If no downloads are listed, build from source with Go 1.27 and the Tango CLI version below. Older `tan` releases cannot read the `macos.sharedExecutablePackage` setting in `tan.json`, which lets the app and its background helper share one Go library.
+Download the latest build from [GitHub Releases](https://github.com/tangoui/ohtty/releases):
+
+| Platform | File | Notes |
+| --- | --- | --- |
+| macOS (Apple silicon and Intel) | `ohtty-<version>-macos-universal.dmg` | Drag ohtty into Applications. Later versions install from inside the app. |
+| Windows (x64) | `ohtty-<version>-windows-amd64-setup.exe` | Installs for the current user. The installer is unsigned, so SmartScreen may warn: choose **More info → Run anyway**. |
+| Debian and Ubuntu (x64, arm64) | `ohtty-<version>-linux-<arch>.deb` | `sudo apt install ./ohtty-<version>-linux-<arch>.deb` also installs GTK 3 and WebKitGTK 4.1. |
+| Other Linux (x64, arm64) | `ohtty-<version>-linux-<arch>.tar.gz` | Unpack it and run `./install.sh`, which installs to `~/.local`. Needs GTK 3 and WebKitGTK 4.1. |
+
+Windows and Linux builds do not update themselves yet. To upgrade, choose **彻底退出（结束所有会话）** (Quit and end all sessions) from the tray icon, then install the new version.
+
+To build from source, use Go 1.27 and the Tango CLI version below. Older `tan` releases cannot read the `macos.sharedExecutablePackage` setting in `tan.json`, which lets the app and its background helper share one Go library.
 
 ~~~sh
 git clone https://github.com/tangoui/ohtty.git
@@ -146,7 +157,7 @@ The table uses macOS keys. On Linux and Windows, use Ctrl in place of ⌘.
 ## Roadmap
 
 - A remote daemon that keeps server-side agents running and relays notifications through longer disconnects.
-- Real-desktop testing for Linux and Windows.
+- In-app updates for Windows and Linux.
 
 ## Contributing
 

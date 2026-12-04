@@ -7,6 +7,19 @@
   "permissions": [],
   "macos": {
     "sharedExecutablePackage": "./internal/bundleentry",
-    "helperApps": [{ "name": "ohtty", "id": "com.ohtty.desktop.daemon", "displayName": "ohtty" }]
+    "helperApps": [
+      {
+        "name": "ohtty",
+        "id": "com.ohtty.desktop.daemon",
+        "displayName": "ohtty"
+      }
+    ]
+  },
+  "linux": {
+    "package": "ohtty",
+    "maintainer": "tango <903300326@qq.com>",
+    "description": "A lightweight agent platform: any agent, one terminal\nohtty brings CLI coding agents such as Claude Code, Codex, Gemini CLI and\nOpenCode into one native terminal, alerts you when an agent needs you, and\nkeeps sessions alive through window close and upgrades.",
+    "homepage": "https://github.com/tangoui/ohtty",
+    "license": "AGPL-3.0-only"
   }
 }

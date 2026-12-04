@@ -2,7 +2,7 @@
 
 ## Install
 
-Check [GitHub Releases](https://github.com/tangoui/ohtty/releases) for downloadable builds. If no installers are listed, follow the [source build instructions](./development). macOS is the primary development platform. Linux and Windows build, and real-desktop testing is planned.
+Download the package for your platform from [GitHub Releases](https://github.com/tangoui/ohtty/releases): the `.dmg` for macOS (Apple silicon and Intel), the `-setup.exe` for Windows, the `.deb` for Debian and Ubuntu (`sudo apt install ./<file>.deb`), or the `.tar.gz` for other Linux distributions (unpack it and run `./install.sh`). The Windows installer is unsigned; if SmartScreen warns, choose **More info → Run anyway**. In-app updates are macOS-only for now. You can also follow the [source build instructions](./development).
 
 ## First launch
 

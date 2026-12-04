@@ -54,9 +54,53 @@ jobs:
           path: release/
           if-no-files-found: error
 
+  windows-linux:
+    # ohtty uses cgo only in its macOS entry, so one Linux runner cross-builds
+    # the Windows installer and the Linux packages with cgo off.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install NSIS and tan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis
+          tango_version=$(go list -m -f '{{.Version}}' github.com/tangoui/tango)
+          go install "github.com/tangoui/tango/cmd/tan@$tango_version"
+      - name: Package Windows and Linux
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          version=$(jq -er .version tan.json)
+          tan="$(go env GOPATH)/bin/tan"
+          "$tan" package -platform windows/amd64 -o build
+          "$tan" package -platform linux/amd64,linux/arm64 -format tar,deb -o build
+          mkdir release
+          mv "build/ohtty-$version-windows-amd64-setup.exe" release/
+          7z x -o"$RUNNER_TEMP/setup" release/*-setup.exe ohtty.exe
+          cmp build/windows-amd64/ohtty.exe "$RUNNER_TEMP/setup/ohtty.exe"
+          for arch in amd64 arm64; do
+            base="ohtty-$version-linux-$arch"
+            mv "build/$base.tar.gz" "build/$base.deb" release/
+            dpkg-deb -f "release/$base.deb" Architecture | grep -qx "$arch"
+            dpkg-deb -f "release/$base.deb" Maintainer | grep -q .
+            dpkg-deb -x "release/$base.deb" "$RUNNER_TEMP/deb-$arch"
+            cmp "build/linux-$arch/ohtty" "$RUNNER_TEMP/deb-$arch/usr/bin/ohtty"
+            tar -xzf "release/$base.tar.gz" -C "$RUNNER_TEMP"
+            cmp "build/linux-$arch/ohtty" "$RUNNER_TEMP/$base/ohtty"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-linux
+          path: release/
+          if-no-files-found: error
+
   publish:
-    # Add future platform package jobs here and include their assets in the signed manifest.
-    needs: macos
+    # The signed update manifest covers macOS only; Windows and Linux
+    # builds are downloads without in-app updates.
+    needs: [macos, windows-linux]
     runs-on: macos-15
     permissions:
       contents: write
@@ -70,6 +114,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-macos
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-linux
           path: release
       - name: Sign latest.json
         env:
@@ -86,6 +134,7 @@ jobs:
             -base "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
       - name: Publish GitHub Release
         run: |
+          (cd release && shasum -a 256 * > SHA256SUMS)
           version=$(jq -er .version tan.json)
           flags=(--latest)
           case "$version" in *-*) flags=(--prerelease --latest=false) ;; esac

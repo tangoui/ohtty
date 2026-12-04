@@ -2,6 +2,11 @@
 
 Development milestones drawn from Git history. Downloadable versions are listed on [GitHub Releases](https://github.com/tangoui/ohtty/releases).
 
+## 2026-12-04
+
+- Released the first version, 0.1.0, with macOS, Windows, and Linux (deb and tar.gz) packages.
+- Aligned agent alert hooks with each agent's real events, making completion, question, and error alerts more accurate for Cursor, Copilot, Qwen Code, Kiro, and Grok.
+
 ## 2026-12-02
 
 - Unified terminal and chat entry points in session tabs and added in-place agent handoff within a split.
