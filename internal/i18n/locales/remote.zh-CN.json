@@ -72,6 +72,7 @@
   "remote.downloadNamed": "下载 {name}",
   "remote.downloadTo": "下载到…",
   "remote.dropFiles": "拖放文件上传",
+  "remote.dropPaths": "拖放文件以粘贴路径",
   "remote.dropToUpload": "松开以上传到当前目录",
   "remote.duplicateFile": "创建副本",
   "remote.dynamicForward": "动态 SOCKS5",

@@ -192,7 +192,11 @@ func (w *Window) terminalContextMenu(c *ui.Context, id string, widget *terminal.
 			value, err := clipboard.ReadText(w.manager.app)
 			if err == nil {
 				w.setPane(id)
-				widget.Paste(value)
+				if value != "" {
+					widget.Paste(value)
+				} else {
+					w.pasteClipboardFiles(id, widget)
+				}
 			}
 			w.fileActionError(err)
 		case "select":

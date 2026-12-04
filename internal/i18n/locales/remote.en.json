@@ -73,6 +73,7 @@
   "remote.downloadNamed": "Download {name}",
   "remote.downloadTo": "Download To…",
   "remote.dropFiles": "Drop Files to Upload",
+  "remote.dropPaths": "Drop Files to Paste Their Paths",
   "remote.dropToUpload": "Drop to upload to this folder",
   "remote.duplicateFile": "Duplicate",
   "remote.dynamicForward": "Dynamic SOCKS5",

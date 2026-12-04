@@ -3,6 +3,7 @@ package window
 import (
 	"errors"
 	"io"
+	"runtime"
 
 	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
@@ -86,9 +87,27 @@ func (w *Window) removePane(id string) {
 
 func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 	prefs := w.terminalAppearance()
-	widget := terminal.View(c, view.term).Scheme(w.terminalViewScheme(c.Theme.Dark, w.paneSSHHost(id))).
-		FontSize(float32(w.terminalFontSize())).FontFamily(prefs.FontFamily).Cursor(prefs.Cursor, false).
-		Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
+	host := w.paneSSHHost(id)
+	var widget *terminal.ViewW
+	build := func() {
+		widget = terminal.View(c, view.term).Scheme(w.terminalViewScheme(c.Theme.Dark, host)).
+			FontSize(float32(w.terminalFontSize())).FontFamily(prefs.FontFamily).Cursor(prefs.Cursor, false).
+			Layout(layout.Fill(), layout.MinH(0), layout.MinW(0))
+	}
+	if host != "" {
+		build() // local paths mean nothing to a remote shell
+	} else {
+		// Files dropped on a local terminal paste their paths, as in other
+		// terminals; an agent attaches an image whose path it receives.
+		drop := ui.DropZone(c, func(bool) { build() }).Layout(layout.Fill(), layout.MinH(0), layout.MinW(0)).
+			A11yLabel(i18n.Text("remote.dropPaths"))
+		if dropped := drop.Dropped(); len(dropped) != 0 {
+			w.setPane(id)
+			c.SetFocus(widget.Box().ID())
+			widget.Paste(pastePaths(dropped, runtime.GOOS == "windows"))
+		}
+	}
+	widget.OnPasteImage(func() bool { return w.pasteClipboardFiles(id, widget) })
 	if w.focusPending && w.view.pane == id && !w.agentPicker.open {
 		c.SetFocus(widget.Box().ID())
 		w.focusPending = false
