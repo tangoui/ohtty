@@ -14,6 +14,7 @@ import (
 	"github.com/tangoui/tango/ui/input"
 	"github.com/tangoui/tango/ui/layout"
 	"github.com/tangoui/tango/ui/text"
+	"github.com/tangoui/tango/ui/theme"
 )
 
 type gitWorkbenchGroup struct {
@@ -155,7 +156,27 @@ func (w *Window) gitWorkbenchDir(c *ui.Context, row gitWorkbenchRow) {
 	if b.collapsed[key] {
 		icon = lucide.ChevronRight
 	}
-	if ui.Button(c, row.dir).Icon(icon).Small().Text().Clicked() {
+	// The chevron sits in the checkbox column of the file rows below, with
+	// the same padding, so the tree's levels line up.
+	box := c.ThemeFor(theme.CompCheckbox).Components.Checkbox.ControlInteractiveSize
+	toggle := ui.Row(c, func() {
+		ui.Row(c, func() {
+			ui.Icon(c, icon).Size(14).Color(c.Theme.TextSecondary)
+		}, layout.W(box), layout.Center(), layout.Shrink(0))
+		ui.Text(c, row.dir).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+	}, layout.H(28), layout.Fill(), layout.MinW(0), layout.Middle(), layout.Gap(3), layout.PadVH(0, 3)).
+		Semantics(a11y.RoleButton, row.dir).A11yState(a11y.Expandable).Radius(c.Theme.RadiusSM)
+	if !b.collapsed[key] {
+		toggle.A11yState(a11y.Expanded)
+	}
+	hit := toggle.Focusable(input.CursorPointer)
+	if hit.Hovered {
+		toggle.Bg(c.Theme.ItemHoverBg)
+	}
+	if hit.FocusVisible {
+		toggle.Border(1, c.Theme.FocusRing)
+	}
+	if hit.Clicked {
 		if b.collapsed == nil {
 			b.collapsed = make(map[string]bool)
 		}
