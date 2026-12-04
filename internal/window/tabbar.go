@@ -170,10 +170,6 @@ func tabKindIcon(kind model.TabKind) *icon.Icon {
 	}
 }
 
-func (w *Window) tabTitles(session model.Session) map[string]string {
-	return uniqueTabTitles(session, w.tabTitle)
-}
-
 func uniqueTabTitles(session model.Session, titleFor func(model.Session, model.Tab) string) map[string]string {
 	titles := make(map[string]string, len(session.Tabs))
 	reserved := make(map[string]bool, len(session.Tabs))

@@ -12,58 +12,6 @@ type sessionTabs struct {
 	active string
 }
 
-func (t *sessionTabs) open(id string) {
-	if id == "" {
-		return
-	}
-	if !slices.Contains(t.ids, id) {
-		t.ids = append(t.ids, id)
-	}
-	t.active = id
-}
-
-func (t *sessionTabs) close(id string) {
-	index := slices.Index(t.ids, id)
-	if index < 0 {
-		return
-	}
-	t.ids = slices.Delete(t.ids, index, index+1)
-	if t.active != id {
-		return
-	}
-	t.active = ""
-	if len(t.ids) > 0 {
-		t.active = t.ids[max(index-1, 0)]
-	}
-}
-
-func (t *sessionTabs) move(id, target string) {
-	i, j := slices.Index(t.ids, id), slices.Index(t.ids, target)
-	if i < 0 || j < 0 || i == j {
-		return
-	}
-	t.ids = slices.Delete(t.ids, i, i+1)
-	t.ids = slices.Insert(t.ids, j, id)
-}
-
-func (t *sessionTabs) reconcile(sessions []model.Session) {
-	existing := make(map[string]bool, len(sessions))
-	for _, session := range sessions {
-		existing[session.ID] = true
-	}
-	for _, id := range slices.Clone(t.ids) {
-		if !existing[id] {
-			t.close(id)
-		}
-	}
-	if !slices.Contains(t.ids, t.active) {
-		t.active = ""
-		if len(t.ids) > 0 {
-			t.active = t.ids[0]
-		}
-	}
-}
-
 func (w *Window) currentTab(session *model.Session) *model.Tab {
 	if w.aiInspectionTab != nil {
 		return w.aiInspectionTab

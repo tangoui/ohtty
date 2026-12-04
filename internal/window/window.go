@@ -120,7 +120,6 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	}
 	w.home, _ = os.UserHomeDir()
 	w.sidebarCollapsed = m.sidebar.SidebarCollapsed
-	w.collapsedGroups = maps.Clone(m.sidebar.CollapsedGroups)
 	for slices.ContainsFunc(m.windows, func(other *Window) bool { return other.slot == w.slot }) {
 		w.slot++
 	}
@@ -264,13 +263,6 @@ func tuneWindowTheme(th *theme.Theme) {
 	}
 }
 
-func workspaceTheme(dark bool, _ *theme.Color) *theme.Theme {
-	if dark {
-		return theme.Shadcn(theme.Dark())
-	}
-	return theme.Shadcn()
-}
-
 type Window struct {
 	fileSaveAs                         *workspaceSaveAsPrompt
 	fileLeave                          *fileLeavePrompt
@@ -329,7 +321,6 @@ type Window struct {
 	sidebarRenderedAnchor              sidebarPreferences
 	sidebarTop                         sidebarAnchor
 	sidebarRestore                     int
-	collapsedGroups                    map[string]bool
 	activities                         map[string]activityState
 	attention                          model.Attention
 	attentionLoaded                    bool

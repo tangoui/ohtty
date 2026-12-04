@@ -35,7 +35,7 @@ func (w *Window) persistSidebar() {
 		return
 	}
 	settings := w.manager.sidebar
-	settings.SidebarCollapsed, settings.CollapsedGroups = w.sidebarCollapsed, maps.Clone(w.collapsedGroups)
+	settings.SidebarCollapsed = w.sidebarCollapsed
 	if w.slot == 0 {
 		settings.SidebarWidth = int(w.sidebarPixels())
 	}
@@ -88,14 +88,6 @@ func (w *Window) toggleSidebar() {
 	w.persistSidebar()
 }
 
-func (w *Window) toggleGroup(group string) {
-	if w.collapsedGroups == nil {
-		w.collapsedGroups = make(map[string]bool)
-	}
-	w.collapsedGroups[group] = !w.collapsedGroups[group]
-	w.persistSidebar()
-}
-
 const (
 	initialSidebarWidth = 250
 	minSidebarWidth     = 180
@@ -108,7 +100,6 @@ type windowSettings struct {
 	SidebarPresentation       sidebarPreferences        `json:"sidebarPresentation,omitzero"`
 	SidebarWidth              int                       `json:"sidebarWidth"`
 	SidebarCollapsed          bool                      `json:"sidebarCollapsed,omitempty"`
-	CollapsedGroups           map[string]bool           `json:"collapsedGroups,omitempty"`
 	Workspaces                map[int]workspaceSettings `json:"workspaces,omitempty"`
 	Appearance                string                    `json:"appearance,omitempty"`
 	TerminalFontSize          int                       `json:"terminalFontSize,omitempty"`
@@ -120,10 +111,6 @@ type workspaceSettings struct {
 	Active       string                          `json:"active,omitempty"`
 	Expanded     map[string]bool                 `json:"expanded,omitempty"`
 	Inspection   map[string]inspectionPreference `json:"inspection,omitempty"`
-}
-
-func readSidebarWidth(profile ipc.Profile) float32 {
-	return float32(readWindowSettings(profile).SidebarWidth)
 }
 
 func readWindowSettings(profile ipc.Profile) windowSettings {
@@ -140,12 +127,6 @@ func readWindowSettings(profile ipc.Profile) windowSettings {
 	}
 	settings.SidebarWidth = clampSidebar(settings.SidebarWidth)
 	return settings
-}
-
-func writeSidebarWidth(profile ipc.Profile, width int) error {
-	settings := readWindowSettings(profile)
-	settings.SidebarWidth = width
-	return writeWindowSettings(profile, settings)
 }
 
 func writeWindowSettings(profile ipc.Profile, settings windowSettings) error {

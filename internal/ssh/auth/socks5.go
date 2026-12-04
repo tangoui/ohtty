@@ -48,11 +48,6 @@ var socksReplyKeys = map[byte]string{
 	0x08: "backend.socksReplyAddressUnsupported",
 }
 
-// Enabled 判断配置是否构成可用代理：host 非空且端口合法。
-func (c SocksProxyConfig) Enabled() bool {
-	return c.Host != "" && c.Port > 0 && c.Port <= 65535
-}
-
 // Addr 返回代理的拨号地址。
 func (c SocksProxyConfig) Addr() string {
 	return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))

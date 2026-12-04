@@ -237,10 +237,6 @@ func validAgentID(id string) bool {
 	return true
 }
 
-func commandOptions(dir string, command model.Command) (pty.Options, string, error) {
-	return commandOptionsWithPath(dir, command, "")
-}
-
 func commandOptionsWithPath(dir string, command model.Command, preferred string) (pty.Options, string, error) {
 	if !command.Valid() {
 		return pty.Options{}, "", errors.New("choose an initial command")

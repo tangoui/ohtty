@@ -738,38 +738,6 @@ func captionRow(c *ui.Context, title, name string, glyph *icon.Icon, weight text
 	return box, interaction
 }
 
-func sublabel(path, command string) string {
-	label := i18n.Text("sidebar.localPath", "path", path)
-	if command != "" {
-		label += " · " + command
-	}
-	return label
-}
-
-func metadataStyle(c *ui.Context) text.Style {
-	return text.Style{Size: c.Theme.FontSizeSM, FontFamily: c.Theme.FontFamily}
-}
-
-func middleText(c *ui.Context, value string, width float32) string {
-	style := metadataStyle(c)
-	fits := func(s string) bool { return text.Measure(s, style, text.Options{NoWrap: true}).W <= width }
-	if fits(value) {
-		return value
-	}
-	chars := []rune(value)
-	lo, hi := 0, len(chars)
-	for lo < hi {
-		n := (lo + hi + 1) / 2
-		candidate := string(chars[:n/2]) + "…" + string(chars[len(chars)-(n+1)/2:])
-		if fits(candidate) {
-			lo = n
-		} else {
-			hi = n - 1
-		}
-	}
-	return string(chars[:lo/2]) + "…" + string(chars[len(chars)-(lo+1)/2:])
-}
-
 // statusTag names what a session waits for, in its status color.
 func statusTag(c *ui.Context, state statusAppearance) {
 	ui.Tag(c, state.label).Icon(state.glyph()).Color(state.tag).Size(ui.Small)

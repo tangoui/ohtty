@@ -93,10 +93,6 @@ func documentRevision(info os.FileInfo, data []byte) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func saveWorkspaceDocument(ctx context.Context, root *os.Root, raw, revision string, data []byte) (ipc.FilePreview, bool, error) {
-	return saveWorkspaceDocumentIdentity(ctx, root, raw, revision, data, "", nil)
-}
-
 var errWorkspaceDocumentReplaced = errors.New("workspace document replaced")
 
 func saveWorkspaceDocumentIdentity(ctx context.Context, root *os.Root, raw, revision string, data []byte, previousIdentity string, identity *string) (ipc.FilePreview, bool, error) {

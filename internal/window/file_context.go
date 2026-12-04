@@ -249,10 +249,6 @@ func (w *Window) gitContextMenu(c *ui.Context, row *ui.Box, selected gitSelectio
 	}, ui.ContextMenuOptions{Width: 250, NoAutoSelect: true})
 }
 
-func (w *Window) previewFileItem(name string) {
-	w.chooseWorkspaceFile(name, 0)
-}
-
 func (w *Window) openFileTreeItem(key string) {
 	w.openFileTreeItemMode(key, filePreviewTab)
 }

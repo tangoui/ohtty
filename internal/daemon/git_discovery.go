@@ -29,10 +29,6 @@ var protectedHomeDirectories = []string{
 	"Applications", "Mobile Documents",
 }
 
-func discoverRepositories(ctx context.Context, root *os.Root, ignored []string, progress func(ipc.GitRepositoryEntry)) ipc.GitDiscovery {
-	return discoverRepositoriesSkipping(ctx, root, ignored, nil, progress)
-}
-
 func discoverRepositoriesSkipping(ctx context.Context, root *os.Root, ignored, topLevel []string, progress func(ipc.GitRepositoryEntry)) ipc.GitDiscovery {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

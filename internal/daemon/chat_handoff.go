@@ -40,13 +40,6 @@ func chatWriterLock(key model.ConversationKey) (string, error) {
 	return filepath.Join(dir, fmt.Sprintf("%x.lock", sum)), nil
 }
 
-func handoffPaneIdentity(pane model.Pane) (model.ConversationKey, error) {
-	if !terminalWriterReleased(pane) {
-		return model.ConversationKey{}, i18n.NewError("backend.exitAgentBeforeContinue")
-	}
-	return terminalConversationIdentity(pane)
-}
-
 func terminalWriterReleased(pane model.Pane) bool {
 	return pane.Status == model.Exited || pane.Command.Kind == model.Shell && !pane.AgentStartedAt.IsZero() &&
 		!pane.AgentStoppedAt.Before(pane.AgentStartedAt)

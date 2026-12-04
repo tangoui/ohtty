@@ -117,12 +117,6 @@ func (state *aiTerminalState) userInput(data []byte) {
 
 const aiUserInputDelay = 3 * time.Second
 
-func (t *terminal) enqueueAI(data []byte, command string) (uint64, string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.enqueueAILocked(data, command)
-}
-
 func (t *terminal) enqueueAILocked(data []byte, command string) (uint64, string) {
 	state := &t.aiTerminal
 	if t.stopped || t.retired || t.takeover || t.emulator == nil {
@@ -171,13 +165,6 @@ func aiKeyBytes(text string, keys []string) ([]byte, error) {
 		data = append(data, sequence...)
 	}
 	return data, nil
-}
-
-func (state *aiTerminalState) latest() aiCommand {
-	if len(state.recent) == 0 {
-		return aiCommand{}
-	}
-	return state.recent[len(state.recent)-1]
 }
 
 type aiTerminalOutput struct {

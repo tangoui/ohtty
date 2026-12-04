@@ -113,10 +113,6 @@ func matchesWorkspaceIdentity(root *os.Root, name, identity string) bool {
 	return err == nil && os.SameFile(info, current) && workspaceFileIdentity(file, current) == identity
 }
 
-func createWorkspaceDocument(ctx context.Context, root *os.Root, raw []byte, data []byte) (ipc.FilePreview, error) {
-	return createWorkspaceDocumentIdentity(ctx, root, raw, data, nil)
-}
-
 func createWorkspaceDocumentIdentity(ctx context.Context, root *os.Root, raw []byte, data []byte, identity *string) (ipc.FilePreview, error) {
 	var empty ipc.FilePreview
 	if err := ctx.Err(); err != nil {

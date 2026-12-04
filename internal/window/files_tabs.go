@@ -116,8 +116,6 @@ func (g *fileTabGroup) activate(tab *fileTab) {
 	g.revealActive = true
 }
 
-func (g *fileTabGroup) activeTab() *fileTab { return g.active }
-
 func (g *fileTabGroup) pinEdited(tab *fileTab) {
 	if tab.document.dirty() {
 		tab.fixed = true

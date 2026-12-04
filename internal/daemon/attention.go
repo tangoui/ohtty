@@ -14,12 +14,6 @@ func (d *Daemon) Attention() model.Attention {
 	return d.state.Attention.Clone()
 }
 
-func (d *Daemon) publishAttention(event model.AttentionEvent) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.publishAttentionLocked(event)
-}
-
 func (d *Daemon) publishAttentionLocked(event model.AttentionEvent) error {
 	session := d.state.Session(event.SessionID)
 	if session == nil || session.Pane(event.PaneID) == nil || event.Reason.Priority() == 0 {

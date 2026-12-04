@@ -31,10 +31,6 @@ type Change struct {
 var configWrites sync.Mutex
 var errPreserveStaged = errors.New("displaced file retained")
 
-func (c Config) Preview(undo bool) ([]Change, error) {
-	return c.previewPrimary("", undo, read)
-}
-
 func (c Config) previewPrimary(agent string, undo bool, readConfig configReader) ([]Change, error) {
 	codex := filepath.Join(c.Home, ".codex")
 	paths := []string{filepath.Join(c.Home, ".claude", "settings.json"), filepath.Join(codex, "hooks.json"), filepath.Join(codex, "config.toml")}

@@ -11,11 +11,6 @@ import (
 	"github.com/tangoui/ohtty/internal/ipc"
 )
 
-func (repo gitRepository) commits(ctx context.Context, limit int) ([]ipc.GitCommit, error) {
-	page, err := repo.history(ctx, ipc.InspectionRequest{Limit: limit})
-	return page.Commits, err
-}
-
 const gitLogFormat = "--format=%H%x00%ct%x00%an%x00%s"
 
 func (repo gitRepository) history(ctx context.Context, req ipc.InspectionRequest) (ipc.GitHistory, error) {

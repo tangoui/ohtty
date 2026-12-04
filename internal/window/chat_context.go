@@ -132,14 +132,6 @@ func (w *Window) openDraftChat(result ipc.Result, draft string) {
 	}
 }
 
-func (w *Window) forkFromChat(view *chatView, conversation model.Conversation, contextOnly bool) {
-	draft := ""
-	if contextOnly {
-		draft = chatForkDraft(view)
-	}
-	w.operateChat(view, conversation, "chatFork", ipc.ChatRequest{ContextOnly: contextOnly}, func(result ipc.Result) { w.openDraftChat(result, draft) })
-}
-
 func chatForkDraft(view *chatView) string {
 	var body strings.Builder
 	for _, event := range view.rows[max(0, len(view.rows)-15):] {

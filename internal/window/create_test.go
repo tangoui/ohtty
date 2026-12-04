@@ -103,11 +103,9 @@ func TestSidebarCollapsePreservesWidth(t *testing.T) {
 	profile := ipc.Profile{Root: filepath.Join(t.TempDir(), "profile")}
 	manager := NewManager(nil, profile, nil)
 	w := &Window{manager: manager, sidebarWidth: 325}
-	w.toggleGroup("host:local")
-	w.toggleGroup("attention")
 	w.toggleSidebar()
 	restored := readWindowSettings(profile)
-	if restored.SidebarWidth != 325 || !restored.SidebarCollapsed || !restored.CollapsedGroups["attention"] || !restored.CollapsedGroups["host:local"] {
+	if restored.SidebarWidth != 325 || !restored.SidebarCollapsed {
 		t.Fatalf("%+v", restored)
 	}
 }

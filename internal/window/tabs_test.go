@@ -13,28 +13,6 @@ import (
 	"github.com/tangoui/tango/ui/input"
 )
 
-func TestSessionTabsCloseAndReorder(t *testing.T) {
-	var tabs sessionTabs
-	for _, id := range []string{"a", "b", "c"} {
-		tabs.open(id)
-	}
-	tabs.open("b")
-	tabs.move("c", "a")
-	if !slices.Equal(tabs.ids, []string{"c", "a", "b"}) || tabs.active != "b" {
-		t.Fatalf("%+v", tabs)
-	}
-	tabs.close("b")
-	if tabs.active != "a" {
-		t.Fatalf("did not select the left tab: %+v", tabs)
-	}
-	tabs.close("c")
-	tabs.close("a")
-	tabs.reconcile([]model.Session{{ID: "a"}})
-	if len(tabs.ids) != 0 || tabs.active != "" {
-		t.Fatalf("closed tab reopened: %+v", tabs)
-	}
-}
-
 func TestTabBarOnlyShowsCurrentSessionAndConfirmsClosing(t *testing.T) {
 	w := &Window{}
 	w.state.Sessions = []model.Session{{ID: "one", ActiveTab: "a", Tabs: []model.Tab{

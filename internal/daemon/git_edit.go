@@ -104,10 +104,6 @@ func gitReadWorktree(root *os.Root, raw []byte) ipc.GitWriteResult {
 	return ipc.GitWriteResult{Status: ipc.GitWriteSuccess, Token: gitEditFingerprint(file), Data: data, Exists: file.Exists, Mode: file.Mode}
 }
 
-func gitSaveWorktree(root *os.Root, path []byte, expected string, content io.Reader) ipc.GitWriteResult {
-	return saveGitWorktree(context.Background(), root, path, expected, content, nil)
-}
-
 func saveGitWorktree(ctx context.Context, root *os.Root, raw []byte, expected string, content io.Reader, onStart func()) ipc.GitWriteResult {
 	path, err := gitWorktreePath(raw)
 	if err != nil || expected == "" {

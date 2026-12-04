@@ -50,28 +50,6 @@ func IsNoCommonAlgorithmError(err error) bool {
 	return strings.Contains(err.Error(), "ssh: no common algorithm")
 }
 
-// LegacyRetryConfig 返回追加了历史兼容算法的配置副本，用于现代策略
-// 协商失败后的自动重试。配置已包含全部兼容算法（legacy 策略）时返回
-// ok=false，调用方不应做无意义的二次拨号。
-func LegacyRetryConfig(cfg *ssh.ClientConfig) (*ssh.ClientConfig, bool) {
-	insecure := ssh.InsecureAlgorithms()
-	out := *cfg
-	out.Config = ssh.Config{
-		KeyExchanges: appendUnique(append([]string(nil), cfg.Config.KeyExchanges...), insecure.KeyExchanges...),
-		Ciphers:      appendUnique(append([]string(nil), cfg.Config.Ciphers...), insecure.Ciphers...),
-		MACs:         appendUnique(append([]string(nil), cfg.Config.MACs...), insecure.MACs...),
-	}
-	out.HostKeyAlgorithms = appendUnique(append([]string(nil), cfg.HostKeyAlgorithms...), insecure.HostKeys...)
-	changed := len(out.Config.KeyExchanges) != len(cfg.Config.KeyExchanges) ||
-		len(out.Config.Ciphers) != len(cfg.Config.Ciphers) ||
-		len(out.Config.MACs) != len(cfg.Config.MACs) ||
-		len(out.HostKeyAlgorithms) != len(cfg.HostKeyAlgorithms)
-	if !changed {
-		return nil, false
-	}
-	return &out, true
-}
-
 func appendUnique(base []string, values ...string) []string {
 	seen := make(map[string]struct{}, len(base)+len(values))
 	for _, value := range base {
