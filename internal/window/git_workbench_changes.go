@@ -102,6 +102,7 @@ func (w *Window) gitWorkbenchChanges(c *ui.Context, footer func()) {
 		if len(rows) == 0 {
 			inspectionPlaceholder(c, lucide.Check, gitText("clean"))
 		} else {
+			w.gitWorkbenchSelectAll(c, gitSelectAll(groups))
 			scrollTo := -1
 			list := ui.VirtualList(c, len(rows), 28, func(i int) {
 				row := rows[i]
@@ -134,6 +135,64 @@ func (w *Window) gitWorkbenchChanges(c *ui.Context, footer func()) {
 			footer()
 		}
 	}, layout.Fill(), layout.MinH(0), layout.MinW(0), layout.Pad(6)).Bg(c.Theme.BgContainer)
+}
+
+// gitSelectAllState is the list's select-all checkbox: checked when every
+// change is staged, mixed when some are. Conflicts are left out; they are
+// resolved, not staged.
+type gitSelectAllState struct {
+	checked, mixed bool
+	action         ipc.GitWriteAction
+	staged, total  int
+}
+
+func gitSelectAll(groups []gitWorkbenchGroup) gitSelectAllState {
+	pending := map[string]bool{} // path: has unstaged changes
+	for _, row := range groups[0].rows {
+		pending[string(row.selection.Path)] = false
+	}
+	for _, row := range groups[1].rows {
+		pending[string(row.selection.Path)] = true
+	}
+	s := gitSelectAllState{total: len(pending)}
+	for _, unstaged := range pending {
+		if !unstaged {
+			s.staged++
+		}
+	}
+	if s.total == 0 {
+		return s
+	}
+	s.checked = len(groups[1].rows) == 0
+	s.mixed = !s.checked && len(groups[0].rows) != 0
+	s.action = ipc.GitStageAll
+	if s.checked {
+		s.action = ipc.GitUnstageAll
+	}
+	return s
+}
+
+// gitWorkbenchSelectAll stages every change, or unstages every change when
+// all are staged. Its checkbox lines up with the file checkboxes.
+func (w *Window) gitWorkbenchSelectAll(c *ui.Context, s gitSelectAllState) {
+	if s.total == 0 {
+		return
+	}
+	b := &w.inspection.git.workbench
+	allowed := b.mode != "" && !b.busy
+	label := gitText("selectAll")
+	if s.checked {
+		label = gitText("deselectAll")
+	}
+	checked := s.checked
+	ui.Row(c, func() {
+		ui.Checkbox(c, "", &checked).Indeterminate(s.mixed).A11yLabel(gitText("selectAll")).Disabled(!allowed).Changed()
+		if checked != s.checked && allowed {
+			w.requestGitWrite(ipc.GitWriteRequest{Action: s.action}, nil, nil)
+		}
+		ui.Text(c, label).Size(c.Theme.FontSizeSM).NoWrap().Ellipsis().Layout(layout.Grow(1), layout.MinW(0))
+		ui.Text(c, gitText("stagedCount", "staged", s.staged, "total", s.total)).Size(c.Theme.FontSizeSM).Secondary().NoWrap()
+	}, layout.H(28), layout.Stretch(), layout.Shrink(0), layout.MinW(0), layout.Middle(), layout.Gap(3), layout.PadVH(0, 3))
 }
 
 func (w *Window) gitWorkbenchGroup(c *ui.Context, group gitWorkbenchGroup) {
