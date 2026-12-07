@@ -340,7 +340,9 @@ func (w *Window) workspaceDocumentView(c *ui.Context) {
 	case file.Special != "", file.Binary:
 		w.fileWorkspaceNonText(c, f)
 	case f.doc().markdown:
-		ui.Markdown(c, f.doc().text.Snapshot().TextWithEOL(), layout.Fill(), layout.MinH(0)).Virtual()
+		if link := ui.Markdown(c, f.doc().text.Snapshot().TextWithEOL(), layout.Fill(), layout.MinH(0)).Virtual().ClickedLink(); link != "" {
+			w.openLink(link, false) // web links; relative document links are not resolved
+		}
 	default:
 		f.doc().text.Theme = inspectionEditorTheme(c)
 		if f.doc().previewLine > 0 {

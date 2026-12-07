@@ -41,6 +41,7 @@ type chatView struct {
 	answerChoices                          map[string]*[]string
 	images                                 []string
 	expandedTools                          map[string]bool
+	linkedText                             map[string][2]string // event ID: source, linkified Markdown
 	notice, noticeID, noticeDetail         string
 	noticeOpen                             bool
 	contextOpen                            bool

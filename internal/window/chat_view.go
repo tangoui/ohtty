@@ -146,7 +146,7 @@ func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, vi
 		chatColumn(c, func() {
 			ui.Column(c, func() {
 				for _, event := range rows {
-					ui.Key(c, "chat-event-"+event.ID, func() { chatMessage(c, view, event) })
+					ui.Key(c, "chat-event-"+event.ID, func() { w.chatMessage(c, view, event, conversation.CWD) })
 				}
 				if view.host != nil {
 					for _, event := range view.host.Pending {
@@ -170,7 +170,7 @@ func (w *Window) chatTimeline(c *ui.Context, conversation model.Conversation, vi
 	}
 }
 
-func chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent) {
+func (w *Window) chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent, dir string) {
 	switch {
 	case event.Kind == "tool":
 		title, _, _ := strings.Cut(event.Text, "\n")
@@ -206,7 +206,12 @@ func chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent) {
 		ui.Row(c, func() {
 			ui.Column(c, func() {
 				if message := strings.TrimSpace(event.Text); message != "" {
-					ui.Text(c, message)
+					// Attached images and files appear as paths; they open on click.
+					if spans := chatTextSpans(message, dir, w.home); len(spans) == 1 && spans[0].Link == "" {
+						ui.Text(c, message)
+					} else if link := ui.RichText(c, spans...).ClickedLink(); link != "" {
+						w.openLink(link, true)
+					}
 				}
 				if event.Context != "" {
 					chatContextPreview(c, event.Context, view.expandedTools[event.ID], 20, func() {
@@ -218,7 +223,9 @@ func chatMessage(c *ui.Context, view *chatView, event agent.ChatEvent) {
 		}, layout.End())
 	case event.Role == "assistant":
 		if content := strings.TrimSpace(event.Text); content != "" {
-			ui.Markdown(c, content).ReadOnlyTasks(true)
+			if link := ui.Markdown(c, view.linkified(event.ID, content, dir, w.home)).ReadOnlyTasks(true).ClickedLink(); link != "" {
+				w.openLink(link, true)
+			}
 		}
 	case event.Text != "":
 		ui.Text(c, event.Text).Size(12).Secondary()

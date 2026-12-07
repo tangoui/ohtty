@@ -107,6 +107,10 @@ func (w *Window) renderTerminal(c *ui.Context, id string, view *paneView) {
 		}
 	}
 	widget.OnPasteImage(func() bool { return w.pasteClipboardFiles(id, widget) })
+	dir, local := w.terminalLinkDirectory(id)
+	home := w.home
+	widget.LinkMatcher(func(line string) []terminal.LinkMatch { return linkMatches(line, dir, home, local) }).
+		OnOpenLink(func(target string) { w.openLink(target, local) })
 	if w.focusPending && w.view.pane == id && !w.agentPicker.open {
 		c.SetFocus(widget.Box().ID())
 		w.focusPending = false
