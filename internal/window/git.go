@@ -3,12 +3,12 @@ package window
 import (
 	"bytes"
 	"fmt"
-	"github.com/tangoui/ohtty/internal/i18n"
 	"path"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tangoui/ohtty/internal/i18n"
 	"github.com/tangoui/ohtty/internal/ipc"
 	"github.com/tangoui/ohtty/internal/model"
 	"github.com/tangoui/tango/ui"
@@ -27,6 +27,7 @@ import (
 
 type gitInspection struct {
 	workbench                       gitWorkbenchState
+	watch                           gitWatchThrottle
 	discovery                       *ipc.GitDiscovery
 	discoveryFilter, discoveryError string
 	discoveryLoading                bool
@@ -174,39 +175,9 @@ func (w *Window) refreshGit(history bool) {
 	if w.client == nil || w.client.Welcome.Capabilities&ipc.GitV1 == 0 {
 		return
 	}
-	g := &v.git
-	tabID := v.tab
+	v.git.watch.clearPending()
 	w.requestInspection("git:status", w.gitControl("gitStatus", ipc.InspectionRequest{}), func(reply inspectionReply) {
-		g.statusError = ""
-		if reply.err != nil {
-			g.statusError = reply.err.Error()
-			return
-		}
-		g.status = reply.data.Status
-		g.root = reply.data.Root
-		g.workbench.mode = reply.data.GitWriteMode
-		if g.status != nil && g.status.Repository && (history || w.gitDraft().generation.status == "") {
-			w.checkGitMessageStatus()
-		}
-		g.count = gitChangeCount(g.status)
-		w.inspection.cancelCalls("git:all:")
-		g.closeAllDiffs()
-		if g.status != nil {
-			if !g.status.Repository && v.page == gitPage {
-				w.requestGitDiscovery()
-			} else if history && v.page == gitPage && !w.isRemoteInspectionTab() {
-				w.loadGitWorktrees()
-			}
-		}
-		w.rememberGitSummary(tabID, g.directory, g.status)
-		if g.status != nil && g.status.Repository {
-			if w.branches == nil {
-				w.branches = make(map[string]string)
-			}
-			w.branches[v.session] = g.status.Branch
-		} else {
-			delete(w.branches, v.session)
-		}
+		w.applyGitStatusReply(reply, true, history, nil)
 	})
 	if v.page != gitPage && !history {
 		return
@@ -219,6 +190,80 @@ func (w *Window) refreshGit(history bool) {
 	if len(sel.Path) != 0 {
 		w.loadDiff(sel)
 	}
+}
+
+func (w *Window) refreshGitStatus(changed map[string]bool) {
+	w.requestInspection("git:status", w.gitControl("gitStatus", ipc.InspectionRequest{}), func(reply inspectionReply) {
+		w.applyGitStatusReply(reply, false, false, changed)
+	})
+}
+
+func (w *Window) applyGitStatusReply(reply inspectionReply, full, history bool, changed map[string]bool) {
+	v := &w.inspection
+	g := &v.git
+	g.statusError = ""
+	if reply.err != nil {
+		g.statusError = reply.err.Error()
+		return
+	}
+	g.status = reply.data.Status
+	g.root = reply.data.Root
+	g.workbench.mode = reply.data.GitWriteMode
+	g.count = gitChangeCount(g.status)
+	if full {
+		w.inspection.cancelCalls("git:all:")
+		g.closeAllDiffs()
+		if g.status != nil && g.status.Repository && (history || w.gitDraft().generation.status == "") {
+			w.checkGitMessageStatus()
+		}
+	} else {
+		w.refreshChangedGitDiffs(changed)
+	}
+	if g.status != nil {
+		if !g.status.Repository && v.page == gitPage {
+			w.requestGitDiscovery()
+		} else if history && v.page == gitPage && !w.isRemoteInspectionTab() {
+			w.loadGitWorktrees()
+		}
+	}
+	w.rememberGitSummary(v.tab, g.directory, g.status)
+	if g.status != nil && g.status.Repository {
+		if w.branches == nil {
+			w.branches = make(map[string]string)
+		}
+		w.branches[v.session] = g.status.Branch
+	} else {
+		delete(w.branches, v.session)
+	}
+}
+
+func (w *Window) refreshChangedGitDiffs(changed map[string]bool) {
+	if len(changed) == 0 {
+		return
+	}
+	sel := w.inspectionPreference().Git
+	if sel.Commit == "" && (gitWatchedPathChanged(changed, string(sel.Path)) || gitWatchedPathChanged(changed, string(sel.Previous))) {
+		w.loadDiff(sel)
+	}
+	g := &w.inspection.git
+	for key, diff := range g.allDiffs {
+		p := key[strings.LastIndexByte(key, 0)+1:]
+		if gitWatchedPathChanged(changed, p) {
+			w.inspection.cancelCalls("git:all:" + key)
+			diff.closeDiff()
+			delete(g.allDiffs, key)
+		}
+	}
+}
+
+func gitWatchedPathChanged(changed map[string]bool, name string) bool {
+	for name != "" && name != "." {
+		if changed[name] {
+			return true
+		}
+		name = path.Dir(name)
+	}
+	return false
 }
 
 func (w *Window) loadGitHistory(appendPage bool) {

@@ -177,12 +177,21 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 	})
 	surface.OnBlurred(func() {
 		w.notificationFocus = ""
+		w.fsWatch.focused = false
 		w.attentionWindowChanged(false)
 	})
 	surface.OnStateChanged(func(state tango.WindowState) {
 		w.attentionWindowChanged(state != tango.StateMinimized)
+		if state == tango.StateMinimized {
+			w.fsWatch.stop()
+		}
 	})
-	stopWatching := watchAttentionVisibility(surface, func() { w.attentionWindowChanged(true) })
+	stopWatching := watchAttentionVisibility(surface, func() {
+		w.attentionWindowChanged(true)
+		if windowHidden(surface) {
+			w.fsWatch.stop()
+		}
+	})
 	w.attentionWindowChanged(true)
 	surface.OnClose(func() bool {
 		return !w.closeFileWindow(surface.Close)
@@ -191,6 +200,7 @@ func (m *Manager) OpenTarget(session, tab, pane string, newWindow bool, appearan
 		stopWatching()
 		w.hiddenTrim.cancel()
 		w.cancel()
+		w.fsWatch.stop()
 		m.flushSidebar()
 		w.inspection.closeFileGroups()
 		w.inspection.reset()
@@ -366,6 +376,7 @@ type Window struct {
 	tabScrollActive                    bool
 	tabScrollTail                      float32
 	inspection                         inspectionView
+	fsWatch                            fsWatchManager
 	settingsSection                    string
 	agentPicker                        agentPicker
 	agentPickerInventory               map[string]ipc.AgentInventoryUpdate
@@ -586,7 +597,7 @@ func (w *Window) connect() {
 					case versions := <-remote.GitUpdates():
 						w.post(func() {
 							if w.client == remote {
-								w.updateGitVersions(versions)
+								w.updateWatchGitVersions(versions, time.Now())
 							}
 						})
 					case <-remote.InventoryChanges():
