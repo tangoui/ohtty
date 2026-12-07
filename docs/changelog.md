@@ -2,6 +2,10 @@
 
 按 Git 提交记录整理开发里程碑。可下载的版本会列在 [GitHub Releases](https://github.com/tangoui/ohtty/releases)。
 
+## 2026-12-07
+
+- 发布 0.1.2：终端和聊天里的网址、文件和图片路径可以直接点击打开。
+
 ## 2026-12-04
 
 - 0.1.1 起安装包按系统和芯片分开提供：macOS 分 Apple 芯片和 Intel，新增 Windows arm64。

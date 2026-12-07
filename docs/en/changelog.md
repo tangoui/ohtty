@@ -2,6 +2,10 @@
 
 Development milestones drawn from Git history. Downloadable versions are listed on [GitHub Releases](https://github.com/tangoui/ohtty/releases).
 
+## 2026-12-07
+
+- Released 0.1.2: URLs, file paths, and image paths in terminals and chat open with a click.
+
 ## 2026-12-04
 
 - From 0.1.1, packages are split by system and chip: separate Apple silicon and Intel macOS builds, plus a new Windows arm64 installer.
