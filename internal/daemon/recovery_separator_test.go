@@ -127,6 +127,7 @@ func TestRecoverySeparatorPaintsOneNormalLine(t *testing.T) {
 		})
 		separator, _ := render(func(v *vt.Terminal) {
 			appendRecoverySeparator(v, time.Date(2026, 12, 1, 13, 40, 0, 0, time.UTC))
+			v.Write([]byte("\x1b[?25l")) // recovery shows the cursor; keep it out of the comparison
 		})
 		if !bytes.Equal(separator, regular) || bytes.Equal(separator[rowBytes:2*rowBytes], blank[rowBytes:2*rowBytes]) {
 			t.Errorf("dark=%t: recovery separator does not match ordinary-size dimmed glyphs", dark)
@@ -142,5 +143,53 @@ func TestRecoverySeparatorPaintsOneNormalLine(t *testing.T) {
 				t.Errorf("dark=%t: Tango drew unpaired DEC row %q outside its row", dark, rowMode)
 			}
 		}
+	}
+}
+
+// A program that was running before an OS restart can leave input modes
+// on (Claude Code: any-event mouse in SGR format, kitty keys). The restored
+// pane runs a new shell that never asked for them, so the separator turns
+// them off; otherwise mouse motion reaches the shell as "35;11;1M…".
+func TestRecoverySeparatorResetsInputModes(t *testing.T) {
+	emulator := vt.New(vt.Options{Cols: 80, Rows: 6, Scrollback: 20})
+	emulator.Write([]byte("\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?1h\x1b=\x1b[?2004h\x1b[?1007h\x1b[?25l" +
+		"\x1b[>4;2m\x1b[>1u\x1b[>3u\x1b[?2026h\x1b[?67h\x1b[?8l\x1b[20h\x1b[?5h"))
+	before := emulator.Modes()
+	if before.MouseTracking == vt.MouseTrackingOff || before.KittyKeys == 0 || before.ModifyOtherKeys == 0 {
+		t.Fatalf("setup did not enable the modes: %+v", before)
+	}
+	appendRecoverySeparator(emulator, time.Date(2026, 12, 7, 18, 49, 0, 0, time.UTC))
+	got := emulator.Modes()
+	want := vt.New(vt.Options{Cols: 80, Rows: 6}).Modes()
+	if got != want {
+		t.Fatalf("modes after recovery = %+v, want %+v", got, want)
+	}
+	// A later kitty push by the new program must start from an empty stack.
+	emulator.Write([]byte("\x1b[<u"))
+	if emulator.Modes().KittyKeys != 0 {
+		t.Fatalf("kitty stack survived recovery: %v", emulator.Modes().KittyKeys)
+	}
+	// The reset is part of the replay a window receives.
+	state, err := emulator.AppendState(nil, vt.StateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := restoreVT(historyFrame{Grid: ipc.Grid{Cols: 80, Rows: 6}, Data: state}, vt.Options{Scrollback: 20})
+	if view == nil {
+		t.Fatal("failed to decode the replay")
+	}
+	if view.Modes() != want {
+		t.Fatalf("replayed modes = %+v, want %+v", view.Modes(), want)
+	}
+}
+
+// The alternate screen keeps its own kitty stack.
+func TestRecoverySeparatorResetsAlternateScreenKittyKeys(t *testing.T) {
+	emulator := vt.New(vt.Options{Cols: 80, Rows: 6, Scrollback: 20})
+	emulator.Write([]byte("\x1b[?1049h\x1b[>1u\x1b[?1003h"))
+	appendRecoverySeparator(emulator, time.Now())
+	emulator.Write([]byte("\x1b[?1049h"))
+	if m := emulator.Modes(); m.KittyKeys != 0 || m.MouseTracking != vt.MouseTrackingOff {
+		t.Fatalf("alternate screen modes after recovery = %+v", m)
 	}
 }

@@ -211,13 +211,33 @@ func recoverySeparator(cols int, at time.Time) string {
 	return ""
 }
 
+// recoveryKittyReset empties the kitty keyboard stack of the current screen.
+const recoveryKittyReset = "\x1b[<99u"
+
+// recoveryModeReset turns off the input and display modes a program can
+// leave on: synchronized output, cursor and keypad application modes,
+// reverse video, auto-repeat, cursor visibility, backarrow, focus
+// reporting, alternate scroll, bracketed paste, every mouse tracking mode
+// and format, modifyOtherKeys and newline mode.
+const recoveryModeReset = "\x1b[?2026l\x1b[?1l\x1b>\x1b[?5l\x1b[?8h\x1b[?25h\x1b[?67l" +
+	"\x1b[?1004l\x1b[?1007l\x1b[?2004l" +
+	"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l" +
+	"\x1b[>4;0m\x1b[20l"
+
 func appendRecoverySeparator(term *vt.Terminal, at time.Time) {
+	// The restored pane runs a new process, but the replay keeps the modes
+	// the old program set. Left on, mouse motion and keys would reach the
+	// new shell as escape sequences ("35;11;1M…"). The alternate screen
+	// keeps its own kitty stack, so visit it too.
+	if !term.Modes().AlternateScreen {
+		term.Write([]byte("\x1b[?1049h"))
+	}
+	term.Write([]byte(recoveryKittyReset))
 	// The old program may have left the cursor above existing text or in
 	// an alternate screen. Append after the last primary row in use.
-	if term.Modes().AlternateScreen {
-		term.Write([]byte("\x1b[?1049l"))
-		normalizeRecoveryRows(term.Screen())
-	}
+	term.Write([]byte("\x1b[?1049l"))
+	normalizeRecoveryRows(term.Screen())
+	term.Write([]byte(recoveryKittyReset + recoveryModeReset))
 	_, cursorRow, _ := term.Cursor()
 	term.Write([]byte("\x1b[?6;69l\x1b[r\x1b[0m"))
 	screen := term.Screen()
