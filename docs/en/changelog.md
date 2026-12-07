@@ -4,6 +4,7 @@ Development milestones drawn from Git history. Downloadable versions are listed 
 
 ## 2026-12-07
 
+- Released 0.1.3: a select-all checkbox in the Git changes list stages or unstages every change at once.
 - Released 0.1.2: URLs, file paths, and image paths in terminals and chat open with a click.
 
 ## 2026-12-04
