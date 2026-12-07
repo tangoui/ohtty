@@ -23,7 +23,7 @@
 - Existing 1.2 s active-document polling stays as is.
 - Commits: author/committer `tango <903300326@qq.com>`, no trailers. Run `gofmt -l .` (must print nothing) and `go vet ./...` before each commit.
 - No tests that open real desktop windows. Headless `ui.NewDriver` tests are fine.
-- Cross-platform runs: `/Users/admin/min/tools/xtest` (Windows) and `xtest --linux` (WSL Ubuntu) with `XTEST_HOST=192.168.1.29`; pass go test args after `--`, e.g. `xtest --all -- ./internal/fswatch/...`.
+- Cross-platform runs: the maintainers' `xtest` helper runs the tests on a Windows machine (`xtest`) and its WSL Ubuntu (`xtest --linux`); pass go test args after `--`, e.g. `xtest --all -- ./internal/fswatch/...`.
 
 ## Review Focus
 
