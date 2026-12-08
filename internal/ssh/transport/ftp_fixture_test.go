@@ -1,6 +1,6 @@
 package transport
 
-// The loopback FTP server adapts MinCode OSS backend/sftp/ftp_test.go (AGPL-3.0).
+// The loopback FTP server adapts MinCode OSS backend/sftp/ftp_test.go.
 
 import (
 	"bufio"

@@ -1,9 +1,10 @@
 # Third-party code
 
 The SSH terminal implementation incorporates code from MinCode OSS, revision
-`5c6d22b2c40672fc4681338958ab27ac13c4ccf2`, under the
-GNU Affero General Public License version 3. The repository's LICENSE contains
-the license terms.
+`5c6d22b2c40672fc4681338958ab27ac13c4ccf2`. MinCode OSS is published under the
+GNU Affero General Public License version 3; its copyright holder, who is also
+the copyright holder of ohtty, provides the code listed below to ohtty under
+the MIT License in the repository's LICENSE.
 
 | ohtty location | MinCode OSS source |
 | --- | --- |

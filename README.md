@@ -8,7 +8,7 @@ ohtty brings any CLI coding agent — Claude Code, Codex, Gemini CLI, OpenCode a
 
 ![Light workspace with Claude Code, Codex, and shell splits](docs/public/screenshots/hero-light.webp)
 
-[![License AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#install)
 [![Documentation](https://img.shields.io/badge/docs-English-blue)](https://tangoui.github.io/ohtty/en/)
 [⭐ Star on GitHub](https://github.com/tangoui/ohtty/stargazers)
@@ -166,4 +166,4 @@ Run `go test ./...` for the Go suite. Desktop E2E tests on macOS use `TANGO_E2E=
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE)
+[MIT License](LICENSE)

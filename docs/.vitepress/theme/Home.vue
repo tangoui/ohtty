@@ -18,7 +18,7 @@ function docLink(page: string) {
   <div class="site-home">
     <section class="site-home-hero" aria-labelledby="home-title">
       <div class="site-home-intro">
-        <span class="site-home-version">v0.1 · macOS · AGPL-3.0</span>
+        <span class="site-home-version">v0.1 · macOS · MIT</span>
         <h1 id="home-title">
           {{ text.hero.title }}<br />
           <span>{{ text.hero.highlight }}</span>
@@ -83,7 +83,7 @@ function docLink(page: string) {
 
     <footer class="site-home-footer">
       <div>
-        <span>ohtty · <a :href="`${repository}/blob/main/LICENSE`">AGPL-3.0</a></span>
+        <span>ohtty · <a :href="`${repository}/blob/main/LICENSE`">MIT</a></span>
         <span>
           <a :href="docLink('quick-start')">{{ text.docs }}</a>
           <a :href="repository">GitHub</a>

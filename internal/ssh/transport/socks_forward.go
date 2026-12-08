@@ -1,4 +1,4 @@
-// Derived from MinCode OSS backend/terminal/port_forward.go, AGPL-3.0.
+// Derived from MinCode OSS backend/terminal/port_forward.go.
 package transport
 
 import (

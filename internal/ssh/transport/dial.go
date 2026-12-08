@@ -61,7 +61,7 @@ func (p *Process) connect(ctx context.Context, options Options) (*connection, er
 	return conn, nil
 }
 
-// Authentication follows MinCode OSS terminal/ssh_auth.go (AGPL-3.0).
+// Authentication follows MinCode OSS terminal/ssh_auth.go.
 func (p *Process) handshake(ctx context.Context, wire net.Conn, host model.SSHHost, addr string, o Options) (*ssh.Client, error) {
 	stop := contextClose(ctx, func() { wire.Close() })
 	defer stop()
@@ -168,7 +168,7 @@ type hostAddr string
 func (hostAddr) Network() string  { return "tcp" }
 func (a hostAddr) String() string { return string(a) }
 
-// Trust handling derives from MinCode OSS sshauth/known_hosts.go (AGPL-3.0).
+// Trust handling derives from MinCode OSS sshauth/known_hosts.go.
 // The selected profile owns this file. A first-use decision is always explicit.
 func (p *Process) verifyKey(ctx context.Context, o Options, addr string, key ssh.PublicKey) error {
 	check := func() error {

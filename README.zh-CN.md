@@ -8,7 +8,7 @@ ohtty 不绑定任何一家 AI：Claude Code、Codex、Gemini CLI、OpenCode 等
 
 ![浅色工作区，包含 Claude Code、Codex 和 Shell 分屏](docs/public/screenshots/hero-light.webp)
 
-[![许可证 AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
+[![许可证 MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![平台](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#安装)
 [![中文文档](https://img.shields.io/badge/docs-简体中文-blue)](https://tangoui.github.io/ohtty/)
 [⭐ 在 GitHub 点 Star](https://github.com/tangoui/ohtty/stargazers)
@@ -166,4 +166,4 @@ tan build
 
 ## 许可证
 
-[GNU Affero General Public License v3.0](LICENSE)
+[MIT 许可证](LICENSE)

@@ -181,5 +181,5 @@ func initialCommand(directory, rc string) string {
 	return "sh -c " + quote(command.String())
 }
 
-// Adapted from MinCode OSS terminal/ssh_initialization.go (AGPL-3.0).
+// Adapted from MinCode OSS terminal/ssh_initialization.go.
 func quote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }

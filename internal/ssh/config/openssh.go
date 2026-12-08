@@ -1,4 +1,4 @@
-// Derived from MinCode OSS, AGPL-3.0. See THIRD_PARTY.md.
+// Derived from MinCode OSS. See THIRD_PARTY.md.
 package config
 
 import (

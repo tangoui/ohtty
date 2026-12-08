@@ -15,7 +15,7 @@ import (
 	"github.com/tangoui/ohtty/internal/agent"
 )
 
-// The ACP request shapes follow the AGPL MinCode OSS gateway at 5c6d22b.
+// The ACP request shapes follow the MinCode OSS gateway at 5c6d22b.
 var invocation = map[string]string{"opencode": "acp", "opencode2": "acp", "qwen-code": "--acp", "kimi": "acp", "copilot": "--acp", "goose": "acp"}
 
 const HandshakeTimeout = 25 * time.Second
