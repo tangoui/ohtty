@@ -2,6 +2,10 @@
 
 Development milestones drawn from Git history. Downloadable versions are listed on [GitHub Releases](https://github.com/tangoui/ohtty/releases).
 
+## 2026-12-09
+
+- Released 0.1.6: relicensed under MIT and reorganized the source tree, with no functional changes.
+
 ## 2026-12-07
 
 - Released 0.1.5: fixed garbled mouse reports in terminals restored after a computer restart.
