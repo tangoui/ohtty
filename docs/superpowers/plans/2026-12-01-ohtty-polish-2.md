@@ -14,7 +14,7 @@
 
 ### D1. 修复安装版的五项问题
 
-涉及 `internal/window/files.go`、`internal/window/inspection.go`、`internal/daemon/files.go`、`internal/ipc/inspection.go` 和文件页测试。
+涉及 `internal/ui/window/files.go`、`internal/ui/window/inspection.go`、`internal/ui/daemon/files.go`、`internal/core/ipc/inspection.go` 和文件页测试。
 
 - [ ] 在无头窗口和后台 GUI 使用至少 120 项的夹具复现树的可视区错误。断言 720 pt 窗口的树高度随分栏内容高度变化，首屏填满可用高度，滚动可到第 120 项，展开长目录后仍可选择和预览末项。包括窗口缩放和披露状态提示占用高度的情况。
 - [ ] 核对 `fileTree` 的分栏实测尺寸、`c.RectOf` 返回时机和 Tango `Tree.Height` 虚拟窗口。向控件提供真实可滚动高度，尺寸变化时请求重绘。保留惰性读取和 `DataVersion`。验收同时检查滚动前实际建立的可见节点数量小于总项目数。
@@ -22,11 +22,11 @@
 - [ ] 把当前根路径面包屑、跟随终端 Toggle、遵守 .gitignore Switch、显示隐藏文件 Switch 和刷新 ghost 图标按钮排入同一工具栏。更换根和回退时同步更新面包屑和状态。验证按下态和辅助技术名称，并检查窗口最小宽度下的工具栏。
 - [ ] 在 daemon 列目录选项加入隐藏点文件过滤。新窗口默认启用过滤，用户选择按会话持久化。显示隐藏文件后仍保护 Git 元数据目录。测试目录优先、名称自然排序以及同数值的稳定次序，夹具覆盖 `a2`、`a10` 和 `.env`。
 - [ ] 文件预览保留大小和类型，0 字节直接显示「空文件」。daemon 用受根约束的文件信息识别特殊文件，返回类型说明。POSIX FIFO 测试断言读取及时返回并且内容为空。二进制、图片和旧 daemon 的错误结果仍有可读反馈。
-- [ ] 运行 `go test ./internal/daemon ./internal/window ./internal/ipc` 和后台文件页用例。确认首屏、滚动到底及空预览，保存浅深色截图后提交 D1。
+- [ ] 运行 `go test ./internal/ui/daemon ./internal/ui/window ./internal/core/ipc` 和后台文件页用例。确认首屏、滚动到底及空预览，保存浅深色截图后提交 D1。
 
 ### D2. 快速打开、内容搜索、预览与文件树
 
-新增 `internal/daemon/file_search.go`、`internal/window/file_search.go` 和对应测试。扩展 IPC 文件能力、检查请求与预览状态。
+新增 `internal/ui/daemon/file_search.go`、`internal/ui/window/file_search.go` 和对应测试。扩展 IPC 文件能力、检查请求与预览状态。
 
 - [ ] 测试搜索在 2,000 项夹具中分批返回，第一个批次在扫描完之前可见。覆盖旧 daemon、重查询取消、新旧请求重叠、根目录切换、忽略规则、隐藏目录、跨根符号链接、`..`、超长文件、二进制及 FIFO。所有返回路径以当前根为范围。
 - [ ] 用新协商位扩展文件检查。搜索请求带现有 session、pane 和根标识，以及查询、模式和有界结果数。daemon 用 `os.Root` 遍历，以目录批次复用已有 Git 忽略匹配，跳过符号链接目录。按名称做模糊匹配，文件内容使用 Go 中的字面匹配，返回相对路径、行、列及有限上下文。默认最多 200 条结果，最多扫描 20,000 项，工作超时 3 秒。逐批发送可完整解码的结果，每批最多 32 条，请求 ID 隔离结果并支持取消。
@@ -38,7 +38,7 @@
 
 ## A. 界面
 
-涉及 `internal/window/page.go`、`sidebar.go`、`window.go`、`settings.go`、`notifications.go`，以及新增 `command_palette.go` 和设置界面测试。
+涉及 `internal/ui/window/page.go`、`sidebar.go`、`window.go`、`settings.go`、`notifications.go`，以及新增 `command_palette.go` 和设置界面测试。
 
 - [ ] 为命令面板写键盘测试。断言 `⌘K` 打开并聚焦搜索框，上下选择，回车打开会话、聚焦分屏或执行命令，Esc 恢复原焦点。侧栏会话搜索入口打开同一面板。列表重用会话、分屏及快捷键既有动作。
 - [ ] 实现 shadcn Command 观感的搜索与分组结果，支持会话、分屏、新建、分屏、切换文件或 Git 页及设置。以稳定的目标 ID 执行动作。不可执行的动作根据现有状态禁用。
@@ -48,7 +48,7 @@
 
 ## C. Git 视图
 
-涉及 `internal/daemon/git_{diff,history,status,command}.go`、`internal/ipc/inspection.go`、`internal/window/git.go` 和测试。沿用会话目录范围、固定 argv、只读配置与输出预算。
+涉及 `internal/ui/daemon/git_{diff,history,status,command}.go`、`internal/core/ipc/inspection.go`、`internal/ui/window/git.go` 和测试。沿用会话目录范围、固定 argv、只读配置与输出预算。
 
 - [ ] 先测统一与并排 diff 的增删及行号，字符高亮和忽略空白分别用同一段改动验证。根提交新增和纯删除都使用真实 Git 行范围。用 Tango diffview 的 Inline / SideBySide 模式和已有导航，新增视图和忽略空白偏好。报告记录快捷键，覆盖连续切换和从会话恢复。
 - [ ] 为「全部改动」写多文件夹具。每行按当前分类和路径排序，能逐文件折叠和展开。使用可虚拟化列表，展开时才发对应 diff，保持有界并发和缓存。手动或 Agent 刷新后保持仍有效的展开项。测试缓存预算、取消和长改动列表。

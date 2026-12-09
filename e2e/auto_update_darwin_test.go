@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/client"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/model"
-	"github.com/tangoui/ohtty/internal/update"
+	"github.com/tangoui/ohtty/internal/core/client"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/model"
+	"github.com/tangoui/ohtty/internal/core/update"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/service/updater"
 )
@@ -93,7 +93,7 @@ func TestE2EAutoUpdatePreservesPTY(t *testing.T) {
 		{"release.go", strconv.Quote(update.ManifestURL), strconv.Quote(server.URL + "/latest.json")},
 		{"controller.go", "idleInterval = 5 * time.Minute", "idleInterval = 0 * time.Minute"},
 	} {
-		source := filepath.Join(repo, "internal/update", item.name)
+		source := filepath.Join(repo, "internal/core/update", item.name)
 		content, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
@@ -123,14 +123,14 @@ func TestE2EAutoUpdatePreservesPTY(t *testing.T) {
 	}
 	desktopFixture := filepath.Join(dir, "ai_desktop_prod.go")
 	trust := fmt.Sprintf(`package daemon
-import "github.com/tangoui/ohtty/internal/ipc"
+import "github.com/tangoui/ohtty/internal/core/ipc"
 func isDesktopTestPeer(p ipc.ProcessIdentity) bool { return p.PID == %d && sameExecutable(p.Executable, %q) }
 func devDesktopFixtureRole(ipc.ProcessIdentity) desktopRole { return desktopUnknown }
 `, os.Getpid(), runner)
 	if err := os.WriteFile(desktopFixture, []byte(trust), 0600); err != nil {
 		t.Fatal(err)
 	}
-	replacements[filepath.Join(repo, "internal/daemon/ai_desktop_prod.go")] = desktopFixture
+	replacements[filepath.Join(repo, "internal/ui/daemon/ai_desktop_prod.go")] = desktopFixture
 	overlay, err := json.Marshal(struct{ Replace map[string]string }{replacements})
 	if err != nil {
 		t.Fatal(err)

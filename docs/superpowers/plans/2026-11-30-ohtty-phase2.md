@@ -10,14 +10,14 @@
 
 ## 事件与协议
 
-- 在 `internal/model/attention.go` 定义 `AttentionEvent`，字段为全局 `Sequence`、`HostID`、`SessionID`、`PaneID`、当前启动实例、来源、原因、时间、简短摘要、退出码和外部会话 ID。第一期持久文件补充最高序号和每个分屏最近状态，沿用原有模型校验与原子写入。保留未读事件、已读状态及待撤回的原生通知 ID。旧状态缺少这些字段时读成空提醒。模型 revision 继续代表布局和设置写入，提醒序号独立单调递增，重启后续接。
+- 在 `internal/core/model/attention.go` 定义 `AttentionEvent`，字段为全局 `Sequence`、`HostID`、`SessionID`、`PaneID`、当前启动实例、来源、原因、时间、简短摘要、退出码和外部会话 ID。第一期持久文件补充最高序号和每个分屏最近状态，沿用原有模型校验与原子写入。保留未读事件、已读状态及待撤回的原生通知 ID。旧状态缺少这些字段时读成空提醒。模型 revision 继续代表布局和设置写入，提醒序号独立单调递增，重启后续接。
 - `ipc.LocalHello` 添加 `AttentionV1` 能力。支持 `attentionSync(after)`、`attentionAck(through)`、`attentionRead(pane,sequence)`、`attentionFocus(stream,active)`、`notifyEvent` 和设置操作。连接订阅与快照在同一后台锁内排序。同步结果带最高序号及当前未读状态，用全量列表补足断线和事件覆盖产生的缺口。窗口以后台实例及序号去重，收到后确认输送进度。用户已读独立按分屏和序号关联，旧确认不会消掉新状态。更新、关闭分屏及重启恢复走同一个持久化事务。
 - 同一分屏以最新事件替换旧状态并排队撤回旧通知。会话显示按 等审批、等回答、推测、失败、跑完、运行中、空闲 的优先级归并。已中断仍显示第一期的状态。侧栏待处理以最新未读时间降序，同时间按序号。菜单栏角标显示未读分屏数，列表按会话内最高优先级定位分屏。具有焦点或输入的分屏将相应序号标记为已读，窗口前台时发生的事件可更新状态标签。
 - 后台绑定已 attach 的窗口连接和分屏。窗口顶层焦点与终端控件焦点均为真时才发 `active=true`，失焦、切换会话、销毁分屏和断开都移除该窗口的活动记录。显式焦点消息与 PTY 尺寸焦点分开。TTY 的自动焦点报告可继续写入 PTY，但不视为用户输入。通知计算、已读和会话修改使用一致的排序。PTY 锁持有期间只提取事件，释放后再交由后台状态处理，避免和 attach、持久化逆序。
 
 ## Shell 与 Agent 来源
 
-- `internal/shellintegration` 内嵌三种启动脚本，daemon 在私有目录生成带版本的脚本。启动 PTY 前分配会话、分屏和启动标识，把 `OHTTY_SESSION_ID`、`OHTTY_PANE_ID`、`OHTTY_IPC_ENDPOINT` 和启动标识加到环境。启动事务接收该实例的首批事件，成功提交后应用，失败则和新 PTY 一起回收。zsh 通过私有 `ZDOTDIR` 包装并保留原有 rc 查找顺序和用户设置的目录。bash 使用 `--rcfile`，兼容 macOS 的 Bash 3.2，保留既有 `PROMPT_COMMAND`、退出状态及 DEBUG trap。fish 用 `-C` 安装事件回调并保留用户配置。嵌套 shell 避免重复包装。现有登录模式、命令位置参数与用户 rc 保持可用。
+- `internal/ui/shellintegration` 内嵌三种启动脚本，daemon 在私有目录生成带版本的脚本。启动 PTY 前分配会话、分屏和启动标识，把 `OHTTY_SESSION_ID`、`OHTTY_PANE_ID`、`OHTTY_IPC_ENDPOINT` 和启动标识加到环境。启动事务接收该实例的首批事件，成功提交后应用，失败则和新 PTY 一起回收。zsh 通过私有 `ZDOTDIR` 包装并保留原有 rc 查找顺序和用户设置的目录。bash 使用 `--rcfile`，兼容 macOS 的 Bash 3.2，保留既有 `PROMPT_COMMAND`、退出状态及 DEBUG trap。fish 用 `-C` 安装事件回调并保留用户配置。嵌套 shell 避免重复包装。现有登录模式、命令位置参数与用户 rc 保持可用。
 - Shell 发出 OSC 133 A/B/C/D、OSC 633 E 与 OSC 7。633 E 用 UTF-8 字节转义保护反斜线、分号和控制字符。OSC 7 发送经 URI 转义的本机目录。daemon 用 `vt.Options.OnEvent` 接收事件，以单调时钟记录有效 C 到配对 D 的时长。初次 prompt、无开始的结束、重复边界及缺失退出码均有测试。默认完成阈值为 10 秒，失败阈值为 3 秒，达到即提醒。匹配前台直接启动的 Claude/Codex 及经 hooks 识别的 Agent，避免再发普通命令结束提醒。OSC 9、OSC 777 与 BEL 继续作为 VT 事件处理，本期的系统通知来源为任务定义的命令及 Agent 信号。
 - `ohtty notify claude` 接收 stdin。Claude Code 2.1.332 的 `Notification` 用 `notification_type` 区分 `permission_prompt` 和等待输入类别，保留短摘要与 `session_id`。`Stop` 表示主轮结束。`SubagentStop` 只在真实载荷能区分主轮和子任务时追加，避免重复的主轮提醒。
 - 已核实本机 Codex CLI 为 0.172.0。对应版本有正式 `PermissionRequest` 命令钩子，`config.toml` 支持 `hooks.PermissionRequest`。这是 App Server 审批事件之外的 CLI 钩子，普通 TUI 可使用。命令仅上报事件，stdout 留空以继续 Codex 正常审批。该钩子处于审批路由之前，真实验收需覆盖 user 与 guardian 自动处理的差别。用 `PostToolUse` 清理已通过的审批状态，能明确识别 guardian 自动处理时保留紫色推测语义或忽略该条等待状态。Codex 要求在 `/hooks` 审查并信任新命令，ohtty 展示该步骤。完成通知使用顶层 `notify`，兼容 Codex 追加的末尾 JSON 参数及测试传入的 stdin，解析 `type=agent-turn-complete`、`thread-id`、`turn-id` 和短摘要。以 turn ID 对通知去重。 [0.172.0 钩子列表](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/hooks/src/lib.rs) · [审批执行路径](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/hooks/src/events/permission_request.rs) · [配置 schema](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/config.schema.json) · [钩子信任](https://developers.openai.com/codex/hooks/#review-and-trust-hooks) · [notify 载荷](https://developers.openai.com/codex/config-advanced/)
@@ -26,7 +26,7 @@
 
 ## 安装、设置与系统通知
 
-- `internal/hookconfig` 对每一文件先生成所见即所得的 diff 及原始内容摘要。确认时重读并比较摘要，有外部改动就刷新预览。使用同目录临时文件、原权限和原子替换，先备份后写入，记录每项安装的所有权、原值、目标值及路径。Claude 使用 JSON 原始字段保留未知键，针对匹配事件追加 ohtty 命令。Codex 用 TOML 解析保持原记录和注释，向正式事件追加命令。
+- `internal/core/hookconfig` 对每一文件先生成所见即所得的 diff 及原始内容摘要。确认时重读并比较摘要，有外部改动就刷新预览。使用同目录临时文件、原权限和原子替换，先备份后写入，记录每项安装的所有权、原值、目标值及路径。Claude 使用 JSON 原始字段保留未知键，针对匹配事件追加 ohtty 命令。Codex 用 TOML 解析保持原记录和注释，向正式事件追加命令。
 - Codex 的顶层 `notify` 是单个 argv，追加数组元素会改变原命令的参数。已有命令时预览使用 ohtty 托管的链式入口，保存原 argv，仍用原 argv 执行它并附上 Codex 原始事件参数，ohtty 另行消费同一载荷。真实配置下原命令在其它终端继续执行，纯 `ohtty notify` 在环境缺失时仍立即退出。链在私有目录登记并校验，执行时直接传 argv，支持包含空格和转义的参数。撤销只定位 ohtty 自己的钩子与当前仍属于本次安装的代理项，恢复先前 argv，保留安装后新加的其它配置。若用户改过代理项或文件布局有冲突，界面显示冲突和 diff，保留当前文件。若一组安装部分失败，验证仍是本次写入的内容后撤回已完成项。备份及 JSON/TOML 比较均用临时配置测试。
 - 后台 `sys/notify` 的 `Message.Data` 编码 session、pane 和序号，显示会话标题、原因和一行摘要。通知投递有独立后台队列，先持久化事件。记录送达 ID 后，同一序号重复回调只路由一次。先标记尝试再调用原生通知可以避免崩溃重试发两次，调用与记录 ID 间若崩溃，事件仍从列表恢复，系统偏差记录在验收报告。焦点或替代事件到达时将既有 ID 送入可重试的撤回队列。
 - daemon 以 `notify.OnClickWithData` 注册冷启动和热路径。启动还在载入状态时暂存点击。校验 session 和 pane 后，通过 `appctl.LaunchMain` 发送 `--session`、`--pane` 和序号，窗口已开时经 `sys/single` 路由到最近活跃窗口。跨会话、当前最大化分屏、仍在 attach 和已删除分屏均有明确处理。点击时撤回当前通知并按对应序号已读。窗体角色仅接收跳转。退出窗口和彻底结束后台沿用第一期流程。
@@ -36,7 +36,7 @@
 
 ### Task 1. 事件模型、持久化和 IPC
 
-- [ ] 在 `internal/model`、`internal/store`、`internal/ipc` 和 `internal/daemon` 写前置测试，断言旧状态文件加载、序号跨重启递增、快照与增量的切点、陈旧确认、双窗口去重和已读，覆盖落盘失败及未知协议能力。用 `GOWORK=off go test ./internal/...` 确认预期失败。
+- [ ] 在 `internal/core/model`、`internal/core/store`、`internal/core/ipc` 和 `internal/ui/daemon` 写前置测试，断言旧状态文件加载、序号跨重启递增、快照与增量的切点、陈旧确认、双窗口去重和已读，覆盖落盘失败及未知协议能力。用 `GOWORK=off go test ./internal/...` 确认预期失败。
 - [ ] 实现字段、能力、事务和路由。通过相关测试和 race 检查后提交。
 
 ### Task 2. Shell、CLI 钩子和 Codex 匹配
@@ -47,7 +47,7 @@
 ### Task 3. 配置变更预览与可撤销安装
 
 - [ ] 临时 HOME 建 Claude、Codex 原始配置和已有 notify argv，断言安装预览、备份、重复安装、原命令保留、用户后续增添条目、撤销和写失败回滚。测试 TOML 注释、多行数组和数组表，验证既有设置在解析后保持原值。用空的临时配置通过对应 CLI 的只读校验命令检查格式。
-- [ ] 实现 `internal/hookconfig`、链式入口、设置 RPC、安装与撤销界面。通过测试后提交。
+- [ ] 实现 `internal/core/hookconfig`、链式入口、设置 RPC、安装与撤销界面。通过测试后提交。
 
 ### Task 4. 提醒 UI、菜单栏、点击与撤回
 

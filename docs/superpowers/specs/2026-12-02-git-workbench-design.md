@@ -36,12 +36,12 @@
 
 ## 3. 约束
 
-- 只读的 Git 命令沿用现有的 `gitRepository.run`（`internal/daemon/git_command.go`）。它禁用 hooks、禁止联网、每条命令 3 秒超时，适合频繁刷新，保持不变。
+- 只读的 Git 命令沿用现有的 `gitRepository.run`（`internal/ui/daemon/git_command.go`）。它禁用 hooks、禁止联网、每条命令 3 秒超时，适合频繁刷新，保持不变。
 - 所有写操作走一条新的执行通道（见第 5 节）。
 - 能力协商沿用 IPC capability 位：新增 `GitWriteV1` 等位。旧窗口连接新 daemon 时只能看，不能写，反过来也一样。
 - SSH 远程仓库通过现有的 `remoteRun` 通道执行，写操作同样走这条通道。
 - 测试使用临时 HOME 和隔离的 data-dir，夹具仓库都在临时目录里，不碰用户真实的仓库和凭据。
-- T63（Git 页样式修复，分支 `fix/git-view-style`）正在修改 `internal/window/git*.go`。**等 T63 合入 main 后再写第一期计划**，以合入后的结构为基线。
+- T63（Git 页样式修复，分支 `fix/git-view-style`）正在修改 `internal/ui/window/git*.go`。**等 T63 合入 main 后再写第一期计划**，以合入后的结构为基线。
 
 ## 4. 布局（用户已选 A）
 
@@ -85,7 +85,7 @@
 - 每个操作返回结构化结果：成功、失败（附错误分类、git 原始输出）、需要凭据、被 hook 拒绝（附 hook 输出）、已取消。
 - 长任务（fetch、pull、push、clone、rebase）流式回报进度百分比和阶段文本，窗口顶栏显示进度条和「取消」。
 - 写操作完成后触发一次 gitWatch 刷新。
-- SSH 远程仓库（**设计者决定**）：现在远端 git 走远端 ohtty 的 `sshTool`（`internal/daemon/remote_tools.go`），一次请求一次返回，3 秒超时。写操作要给远端 ohtty 新增流式、可取消的 `sshTool` 写协议，并配一个新的 capability 位。远端 ohtty 是旧版本时，那个仓库只读，写操作按钮提供「在终端中运行」作为替代，不为旧远端做兼容实现。
+- SSH 远程仓库（**设计者决定**）：现在远端 git 走远端 ohtty 的 `sshTool`（`internal/ui/daemon/remote_tools.go`），一次请求一次返回，3 秒超时。写操作要给远端 ohtty 新增流式、可取消的 `sshTool` 写协议，并配一个新的 capability 位。远端 ohtty 是旧版本时，那个仓库只读，写操作按钮提供「在终端中运行」作为替代，不为旧远端做兼容实现。
   - 第一期远端只需支持暂存、撤销、提交这类短操作（可以沿用请求-应答方式，但超时要放宽）；拉取、推送这类长任务的流式进度放到第二期。
   - askpass 在远端由远端 ohtty 中转到本机窗口弹框。
 
@@ -114,7 +114,7 @@
   - hook 失败时，在提交框上方展开 hook 输出，提供「重试」「跳过 hooks 提交」（需二次确认）和「在终端中运行」。
 - **AI 生成提交说明**：读取已暂存的 diff，流式填入提交框。生成过程中可以停止，生成完可以编辑。
   - 实现方式（**设计者决定**）：调用设置里默认 AI 的非交互模式（例如 `claude -p`、`codex exec`），一次性生成，不建会话，也不出现在侧栏和会话列表里。环境变量同样经过 `envscrub` 处理。设置里可以改用哪个 AI，或关掉这个按钮。
-  - 默认 AI 不支持非交互模式或未登录时，按钮置灰，并说明原因。与已合入 main 的 T61「Agent 未登录提示」（`internal/daemon/chat_takeover.go` 中的登录态识别）保持一致。
+  - 默认 AI 不支持非交互模式或未登录时，按钮置灰，并说明原因。与已合入 main 的 T61「Agent 未登录提示」（`internal/ui/daemon/chat_takeover.go` 中的登录态识别）保持一致。
   - diff 超过 200 KB 时只发送文件列表和截断后的 diff，并提示用户。
 
 ### 6.2 分支与同步（第二期）

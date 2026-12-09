@@ -32,7 +32,7 @@
 
 ## 3. 约束
 
-- 沿用 Tango 自绘 UI 和 ohtty 的中英文 i18n；新增的文案一律放在 `internal/i18n`。
+- 沿用 Tango 自绘 UI 和 ohtty 的中英文 i18n；新增的文案一律放在 `internal/core/i18n`。
 - 尽量复用现有能力：
   - 虚拟树 `fileTreeRows`；
   - T69 的保存与冲突流程 `workspaceDocument`；

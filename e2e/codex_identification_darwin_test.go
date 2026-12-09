@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/daemon"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/model"
-	"github.com/tangoui/ohtty/internal/store"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/model"
+	"github.com/tangoui/ohtty/internal/core/store"
+	"github.com/tangoui/ohtty/internal/ui/daemon"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )

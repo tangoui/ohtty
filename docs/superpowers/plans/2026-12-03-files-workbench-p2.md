@@ -13,11 +13,11 @@
 ## Global Constraints
 
 - 在 `feat/files-workbench-p2` 从 `3fb9f59` 实现；Task 6 前先 rebase 到最新本地 main（T75 面板样式可能已合入，会碰 file_context/projects/inspection.go），冲突保留双方行为。沿用 P1a/P1b 的本地文件工作台、T69 保存与冲突流程和已有 Agent 钩子配置。
-- 新增可见及无障碍文案一律放在 `internal/i18n`，中英同步。路径显示用 `inspectLabel`。Git 与 IPC 路径身份沿用原字节。
+- 新增可见及无障碍文案一律放在 `internal/core/i18n`，中英同步。路径显示用 `inspectLabel`。Git 与 IPC 路径身份沿用原字节。
 - 归因范围是 Agent 所在本地 pane 在轮次结束时的当前目录所属仓库。沿用 P1a 的子仓库隔离。外部 notify、SSH、Chat 页轮次和钩子测试事件不进入 P2。
 - 会话记录只提取文件路径。校验使用的身份、字节偏移和轮次时刻仅供 daemon 工作。消息、补丁内容、命令和工具参数其余字段不得写入 P2 持久化、日志或 IPC。
 - 每仓库最多 500 个归因路径，最多 50 个仓库，超限淘汰最旧。Git 改动消失即失效。旧状态文件默认开启，旧 daemon 支持的 Git 标记照常显示。
-- 应用代码放 `internal/<module>`，Go 单元测试随包，E2E 放 `e2e/`。仓库根保留唯一 Go 文件 `main.go`。实施提交用作者 `tango <903300326@qq.com>`，提交消息无 trailer。
+- 应用代码放 `internal/{ui,core}/<module>`，Go 单元测试随包，E2E 放 `e2e/`。仓库根保留唯一 Go 文件 `main.go`。实施提交用作者 `tango <903300326@qq.com>`，提交消息无 trailer。
 - 测试使用临时 HOME 和临时 Git 仓库，桌面 app 使用独立 `--data-dir`。隔离 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、SSH 环境与凭据。热升级沿用 README 的 `exec-clean`。桌面 E2E 照 P1a/P1b 的方式在隔离 profile 中直接运行（「不弹窗」约定只针对 MinCode 会话），运行前用 agent-progress note 告知。
 - 交付检查包含 `GOWORK=off CGO_ENABLED=1 go test ./...`、`gofmt -l internal e2e main.go`、`GOWORK=off go vet ./...` 和 Linux/Windows 的 `GOWORK=off CGO_ENABLED=0 GOOS=<os> go vet ./...`。
 
@@ -35,21 +35,21 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `internal/store/{store,files_ai}.go` | 同一 profile store 下的独立原子快照，避免归因进入广播的 `model.State`。 |
-| `internal/daemon/files_ai_transcript.go`、`files_ai_transcript_json.go`、`chat_transcript.go` | provider 身份和日志位置、增量偏移、路径提取。 |
-| `internal/daemon/files_ai_turn.go`、`daemon.go`、`hooks.go`、`terminal_attention.go` | 本地轮次生命周期、去重、调度、恢复和隐私闸门。 |
-| `internal/daemon/files_ai_attribution.go`、`inspection.go` | 一次性 Git/mtime 归因、用户保存覆盖及 Git 状态失效。 |
-| `internal/model/model.go`、`internal/ipc/{frame,inspection}.go` | 可缺省的开关、能力位和可选归因字段。 |
-| `internal/window/{files,files_git,files_editor,files_ai,window,settings_view,notifications}.go` | 索引、树 chip、状态栏、最近文件、设置和刷新。 |
-| `internal/i18n/locales/{fileWorkspace,settings}.{en,zh-CN}.json` | 中英文标签、模板与设置文案。 |
-| 各包的 `*_test.go`、`internal/daemon/testdata/files_ai/`、`e2e/files_workbench_ai_darwin_test.go` | 固定样本、协议、热升级、隐私、交互和截图。 |
+| `internal/core/store/{store,files_ai}.go` | 同一 profile store 下的独立原子快照，避免归因进入广播的 `model.State`。 |
+| `internal/ui/daemon/files_ai_transcript.go`、`files_ai_transcript_json.go`、`chat_transcript.go` | provider 身份和日志位置、增量偏移、路径提取。 |
+| `internal/ui/daemon/files_ai_turn.go`、`daemon.go`、`hooks.go`、`terminal_attention.go` | 本地轮次生命周期、去重、调度、恢复和隐私闸门。 |
+| `internal/ui/daemon/files_ai_attribution.go`、`inspection.go` | 一次性 Git/mtime 归因、用户保存覆盖及 Git 状态失效。 |
+| `internal/core/model/model.go`、`internal/core/ipc/{frame,inspection}.go` | 可缺省的开关、能力位和可选归因字段。 |
+| `internal/ui/window/{files,files_git,files_editor,files_ai,window,settings_view,notifications}.go` | 索引、树 chip、状态栏、最近文件、设置和刷新。 |
+| `internal/core/i18n/locales/{fileWorkspace,settings}.{en,zh-CN}.json` | 中英文标签、模板与设置文案。 |
+| 各包的 `*_test.go`、`internal/ui/daemon/testdata/files_ai/`、`e2e/files_workbench_ai_darwin_test.go` | 固定样本、协议、热升级、隐私、交互和截图。 |
 
 ## Task 1 — 持久化归因和续读状态
 
 **Files**
 
-- Modify `internal/store/store.go`。
-- Create `internal/store/files_ai.go`、`internal/store/files_ai_test.go`。
+- Modify `internal/core/store/store.go`。
+- Create `internal/core/store/files_ai.go`、`internal/core/store/files_ai_test.go`。
 
 **Interfaces**
 
@@ -65,17 +65,17 @@
   }
   ```
 - [ ] **Step 2 — 写容量失败测试。** `TestFilesAIStoreEvictsOldest` 插入某仓库的 501 个唯一键及 51 个仓库，断言最多 `500` 和 `50`，最旧路径和最旧仓库被淘汰。重复路径只有一条。仓库以最新条目的时刻判断新旧，同一时刻用序号、路径稳定排序。
-- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/store -run '^TestFilesAIStore' -count=1`，预期缺少 P2 store 接口。
+- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/core/store -run '^TestFilesAIStore' -count=1`，预期缺少 P2 store 接口。
 - [ ] **Step 4 — 实现持久化。** 抽取 `Store.Save` 的原子 JSON 写入供同一 Store 的 `files-ai.json` 使用，保留原文件的验证与权限。归因、游标和完成轮次一起发布。仓库归因记录按原始路径比较，序号随快照持久化。daemon 维护活跃 pane、仍恢复得了的 pane 及其关联 cursor，移除关闭或实例替换后无引用的轮次状态和游标。损坏的可选快照由 daemon 降级为空，主状态照常打开。
-- [ ] **Step 5 — 跑 Green。** 重跑 Step 3，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/store -count=1`，预期 PASS。
+- [ ] **Step 5 — 跑 Green。** 重跑 Step 3，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/core/store -count=1`，预期 PASS。
 - [ ] **Step 6 — 提交。** 暂存本任务文件，提交 `feat: persist file attribution in daemon store`。
 
 ## Task 2 — Claude 与 Codex 会话记录的增量路径提取
 
 **Files**
 
-- Create `internal/daemon/files_ai_transcript.go`、`files_ai_transcript_json.go`、`files_ai_transcript_test.go`、`testdata/files_ai/{claude,codex,unknown}.jsonl`。
-- Modify `internal/daemon/chat_transcript.go` 的 Codex 查找与打开边界。
+- Create `internal/ui/daemon/files_ai_transcript.go`、`files_ai_transcript_json.go`、`files_ai_transcript_test.go`、`testdata/files_ai/{claude,codex,unknown}.jsonl`。
+- Modify `internal/ui/daemon/chat_transcript.go` 的 Codex 查找与打开边界。
 
 **Interfaces**
 
@@ -91,18 +91,18 @@
   }
   ```
 - [ ] **Step 2 — 写边界失败测试。** `TestFilesAITranscriptLongAndPartial` 生成超过 1 MiB 的 Claude 工具输入和 Codex 补丁，把路径放在长内容前、后和跨缓冲的位置。断言路径齐全、实际读取从 `from` 开始、尾部半行不推进；补齐后仅返回新增完整行的路径。注入 ReaderAt I/O 错误，断言该批无精确结果。`TestFilesAITranscriptIdentity` 断言 profile/原生 ID 不匹配、找不到记录、截短、同名替换、重定向到 provider 根外时只给 fallback。已经定位且身份相符的 Codex 文件在第二轮不走查找，即使另一个 rollout 更新更晚。
-- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/daemon -run '^TestFilesAITranscript' -count=1`，预期缺少路径读取器。
+- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/daemon -run '^TestFilesAITranscript' -count=1`，预期缺少路径读取器。
 - [ ] **Step 4 — 实现定位。** Claude 用已绑定的原生 ID 和 Agent 启动目录定位项目记录。Codex 优先用已验证 hook、resume 或 handoff 绑定的 thread ID。无 ID 时，抽取聊天交接的 `terminalTranscriptID` 判定与 `readTerminalChatCandidate` 的 `session_meta` 识别，复用已知启动目录、时刻、原生 ID 与 TUI 来源核对，唯一候选才绑定。P2 的候选发现只读 meta，不读取或生成聊天标题。首次在 `sessions`、`archived_sessions` 查找并缓存 provider 根内的相对路径，后续用 `os.Root` 打开缓存并校验普通文件和对象身份。现有 Codex hook 的 rollout 存在性确认共享定位缓存并只查元数据。profile 与 pane 已绑定 profile 不同、记录内可核对的 session/thread ID 矛盾或无法确认唯一候选时回退本轮。沿用 handoff 的 profile 身份定义（规范化 provider 目录的指纹），凭据文件不参与读取。
 - [ ] **Step 5 — 实现提取。** 用 `io.SectionReader` 固定本轮起止字节，流式跳过非目标 JSON 字符串及子树，保留必要的工具名、记录身份和路径。Claude 只收 `Edit`、`Write`、`MultiEdit`、`NotebookEdit` 的 `file_path`，可用记录的 `cwd` 解析相对路径。Codex 只在合法 `apply_patch` 块中按行识别 `*** Update File:`、`*** Add File:`、`*** Delete File:`，用 turn context 的 cwd 或已知 pane cwd 解析相对路径。解码 JSON 转义，逐段过滤大字段，避免 `Scanner` 丢弃长行或者 `json.Decoder.Token` 为整段补丁字符串分配内存。每行经校验后才合并路径，完整但未知的记录令整轮改用时间窗。可信的完整边界仍可推进游标。读取错误、失去文件身份或截断后，由下一轮重新建立可信起点。
-- [ ] **Step 6 — 跑 Green。** 重跑 Step 3，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/daemon -run 'Transcript|Codex.*Identity' -count=1`，预期 PASS。
+- [ ] **Step 6 — 跑 Green。** 重跑 Step 3，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/daemon -run 'Transcript|Codex.*Identity' -count=1`，预期 PASS。
 - [ ] **Step 7 — 提交。** 暂存本任务文件和固定样本，提交 `feat: extract file paths from agent transcript increments`。
 
 ## Task 3 — 轮次、热升级与隐私闸门
 
 **Files**
 
-- Create `internal/daemon/files_ai_turn.go`、`internal/daemon/files_ai_turn_test.go`。
-- Modify `internal/daemon/{hooks,terminal_attention,daemon,codex_terminal_identity}.go`（chat/chat_handoff/chat_takeover/agent_fork 仅在需要共享定位缓存时做只读复用，不加隐私闸门）、`internal/model/model.go` 中的 Settings 与 Clone。
+- Create `internal/ui/daemon/files_ai_turn.go`、`internal/ui/daemon/files_ai_turn_test.go`。
+- Modify `internal/ui/daemon/{hooks,terminal_attention,daemon,codex_terminal_identity}.go`（chat/chat_handoff/chat_takeover/agent_fork 仅在需要共享定位缓存时做只读复用，不加隐私闸门）、`internal/core/model/model.go` 中的 Settings 与 Clone。
 
 **Interfaces**
 
@@ -117,20 +117,20 @@
       t.Fatal("disabled attribution accessed transcripts or completed a round")
   }
   ```
-- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/daemon ./internal/model -run '^Test(FilesAIRound|FilesAIPrivacy)' -count=1`，预期缺轮次或隐私逻辑。
+- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/daemon ./internal/core/model -run '^Test(FilesAIRound|FilesAIPrivacy)' -count=1`，预期缺轮次或隐私逻辑。
 - [ ] **Step 4 — 持久化轮次。** `receiveHook` 在身份通过校验后处理 `report.Prompt`，即使无 attention 变更也保存开始；在通过去重的本地 `model.Done` 冻结结束信息，包含托管 Qwen 与 pane 内 Codex notify。使用已绑定 Agent 的真实提交检测，靠现有终端输入路径及 paste/等待审批状态过滤；未获 Prompt 时以终端捕获时刻为起点。第二个开始信号若属于同一活跃轮次只补身份、turn ID 或提升时间来源。上一轮结束提供无 Prompt 的兜底起点。保存 pane instance、完成 ID 和持久序号，未识别 turn ID 时沿用 `hookDedup` 的跨来源窗口和当前活跃轮次边界，丢弃已完成轮次的重播。保留活跃与可能重叠的已完成区间，直到相关轮次都完成。Agent 退出或实例替换结束其活跃区间。
 - [ ] **Step 5 — 接入增量读取。** 轮次事件使用有界的后台队列，以接受顺序处理同一 pane。锁内采集生命周期和偏好，Git、日志及目录扫描在 `d.mu` 外。已绑定身份且有有效游标时从相同文件的字节偏移续读。首次定位已有日志时，以本轮开始捕获的记录边界为基线，或使用可信的 provider 轮次边界。只有结束时的文件大小且缺少可信起点时，在末端建立新基线，本轮用时间窗。新建日志有可验证的本轮起点时可从 0 开始。以结束时可见大小为读取上界，用 provider 的时刻或轮次标识排除迟写和下一轮记录。未完成末行保留旧换行边界，后续仅在能证明所属轮次时归因。文件轮转或无法保证连续性时建立新基线。完成 ID、结果及游标原子提交。正常热升级在释放 profile 前收束队列并保留仍活跃的 PTY instance，恢复直接续读持久游标。测试下一轮先写入、上轮末行迟到、热升级中重复 Done，确认均未串轮。
 - [ ] **Step 6 — 接入隐私设置。** `settings` 写入时缺省字段沿用 daemon 当前值，Clone 复制非 nil 指针。默认开。关闭后，P2 在发现、打开、读和归因入口都短路，取消并等待读取段结束，旧任务即使回包也按设置世代丢弃。等待路径不能持有 worker 发布所需的锁。令已有标记、活动轮次、游标及上一轮结束兜底失效，重开从新的可信边界采集。
 - [ ] **Step 7 — 隐私闸门只管 P2。** 用户已决定：「AI 改动标记」开关只控制 P2 的会话记录发现、打开、读取与归因，不影响聊天交接、分叉、`readTerminalTranscript`、`transcriptComposerState` 等既有入口。补充 `TestFilesAIPrivacyGate`：关闭时 P2 读取计数为 0，同时既有聊天交接读取仍按原行为工作（用计数器区分两类调用方）。
-- [ ] **Step 8 — 跑 Green。** 重跑 Step 3，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/daemon -run 'FilesAIRound|FilesAIPrivacy|Hook|Recovery|Chat' -count=1`，预期 PASS。
+- [ ] **Step 8 — 跑 Green。** 重跑 Step 3，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/daemon -run 'FilesAIRound|FilesAIPrivacy|Hook|Recovery|Chat' -count=1`，预期 PASS。
 - [ ] **Step 9 — 提交。** 暂存本任务文件，提交 `feat: track local agent turns for file attribution`。
 
 ## Task 4 — 归因、保存覆盖与 Git 失效
 
 **Files**
 
-- Create `internal/daemon/files_ai_attribution.go`、`internal/daemon/files_ai_attribution_test.go`。
-- Modify `internal/daemon/{files_ai_turn,inspection}.go`。
+- Create `internal/ui/daemon/files_ai_attribution.go`、`internal/ui/daemon/files_ai_attribution_test.go`。
+- Modify `internal/ui/daemon/{files_ai_turn,inspection}.go`。
 
 **Interfaces**
 
@@ -145,18 +145,18 @@
   }
   ```
 - [ ] **Step 2 — 写保存及失效失败测试。** `TestFilesAIUserSaveWins` 通过 `saveDocument` 成功、冲突、失败和另存路径，断言只有成功写入得到 `user`；模拟 Save→完成通知与完成通知→Save 两种顺序均覆盖。同时断言已完成区间后经 Git 刷新不会重判，且后续新轮的真实 AI 改动可重新归因。`TestFilesAIGitExpiry` 在提交/撤销后查询 Git，断言对应记录从 store 删除，之后同名文件的新用户改动不会继承旧标记。固定子目录查询、Git 输出超限、旧 status 与新提交归因并发都保留相应有效记录。
-- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/daemon -run '^TestFilesAI(Attribution|UserSave|GitExpiry)' -count=1`，预期归因接口未实现。
+- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/daemon -run '^TestFilesAI(Attribution|UserSave|GitExpiry)' -count=1`，预期归因接口未实现。
 - [ ] **Step 4 — 实现单次归因。** 按完成事件快照的 pane cwd 找 canonical worktree root（复用 `openGit` 与 `rev-parse --show-toplevel`），从仓库根立即取一次 `repo.status`，并用冻结的开始和结束时刻筛 mtime。取样前已知仓库发生后续写入、无法可靠还原结束时的状态时，跳过时间窗。同一 repo 的活动轮与已结束轮均按区间判定，按 session ID 排除自身，pane 在轮中换仓时用保存过的目录区间保守判定重叠。未知起点的重叠区间以该 session 上一轮完成时刻为起点，证据不足时少标。精确路径在仓库边界内一律收录，投影时与 Git 改动交集，已确认干净的条目同一轮即清除。可确认的 Git 删除允许精确归因，窗口判定仅对能在根内确认普通文件 mtime 的 Git 改动生效。先合并精确，再补窗口。同一轮结果固定，Git 失败仅跳过窗口及清理，精确路径等下次成功的 Git 状态确认可见性。轮中来自外部编辑器或终端的写入可能满足时间窗，这是设计 §8.2 的已知局限。
 - [ ] **Step 5 — 接入保存和失效。** 在 `saveDocument` 无 error 且无冲突的普通保存或另存发布后，通过 `fileSaveMu` 保护成功时序，给当前 repo/path 写 `user`。同时为仍活跃、结束待发布或将以上一轮结束兜底的轮次记录保存时刻。Git 清理可见条目后，仍保留这些轮次所需的保存时刻。用户在轮内或轮后已保存时覆盖该轮精确或窗口记录，包含异步采样到提交之间的保存。较新轮次的归因及保存由序号仲裁。成功的本地 Git status 只清理已覆盖范围的缺失路径。子目录请求用 `repo.prefix` 按组件映射，失败或无仓库时保留已有记录。快照记录版本号，拒绝用较早的 Git 响应清除较新的标记。归因发布后通过现有 GitUpdates 更新同仓库的本地 Files 页所在 session，保留原有 Git 刷新和防抖。Git 查询与会话记录读取分开。
-- [ ] **Step 6 — 跑 Green。** 重跑 Step 3，并跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/daemon -run 'FilesAI|Document|GitStatus' -count=1`，预期 PASS。
+- [ ] **Step 6 — 跑 Green。** 重跑 Step 3，并跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/daemon -run 'FilesAI|Document|GitStatus' -count=1`，预期 PASS。
 - [ ] **Step 7 — 提交。** 暂存本任务文件，提交 `feat: attribute agent edits and prefer editor saves`。
 
 ## Task 5 — Git 状态字段、隐私设置和方案 C
 
 **Files**
 
-- Modify `internal/ipc/{frame,frame_test,inspection}.go`、`internal/daemon/{daemon,inspection}.go`、`internal/window/{files,files_git,files_editor,settings_view,notifications,window}.go`、`internal/i18n/locales/{fileWorkspace,settings}.{en,zh-CN}.json`。
-- Create `internal/window/files_ai.go`、`internal/window/files_ai_test.go`、`internal/daemon/files_ai_ipc_test.go`。
+- Modify `internal/core/ipc/{frame,frame_test,inspection}.go`、`internal/ui/daemon/{daemon,inspection}.go`、`internal/ui/window/{files,files_git,files_editor,settings_view,notifications,window}.go`、`internal/core/i18n/locales/{fileWorkspace,settings}.{en,zh-CN}.json`。
+- Create `internal/ui/window/files_ai.go`、`internal/ui/window/files_ai_test.go`、`internal/ui/daemon/files_ai_ipc_test.go`。
 
 **Interfaces**
 
@@ -172,11 +172,11 @@
       t.Fatalf("recent AI files = %v, want %v", index.recentAI, want)
   }
   ```
-- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ipc ./internal/daemon ./internal/window -run '^Test(FilesWorkbenchAICapability|FilesAIGitStatusProjection|FilesAIWorkbench)' -count=1`，预期缺少新字段或节点。
-- [ ] **Step 4 — 接通 GitStatus。** 已核对 `internal/ipc/frame.go` 的能力位目前最高为 P1b 的 `1<<33`。`gitStatus` 将归因附到对应 GitChange，可一次返回同一份 Git 快照与标记，复用分帧和窗口防抖。缺少任一能力时在发送前去除字段。旧 daemon 照常回答 `gitStatus`。仅本地 Git status 成功后合并，保留 3 MiB Git 输出上限与已有错误行为。
+- [ ] **Step 3 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/core/ipc ./internal/ui/daemon ./internal/ui/window -run '^Test(FilesWorkbenchAICapability|FilesAIGitStatusProjection|FilesAIWorkbench)' -count=1`，预期缺少新字段或节点。
+- [ ] **Step 4 — 接通 GitStatus。** 已核对 `internal/core/ipc/frame.go` 的能力位目前最高为 P1b 的 `1<<33`。`gitStatus` 将归因附到对应 GitChange，可一次返回同一份 Git 快照与标记，复用分帧和窗口防抖。缺少任一能力时在发送前去除字段。旧 daemon 照常回答 `gitStatus`。仅本地 Git status 成功后合并，保留 3 MiB Git 输出上限与已有错误行为。
 - [ ] **Step 5 — 接通设置。** 在「通用」设置以 `settingsRow` 和已有开关控件添加 `settings.filesAIMarks`（「AI 改动标记」/ “AI change markers”）。本地编辑值用 `openSettings` 初始化，随现有设置保存落库，缺能力时隐藏。收到 daemon 确认或另一窗口的设置变更时清除本地归因并刷新。按连接、tab、根和设置世代验收异步回包，关闭时旧回包只能更新普通 Git 标记。
 - [ ] **Step 6 — 渲染方案 C。** 在 `fileTreeRow` 的文件名和 Git 字母之间绘制紫色小 chip。用 `fileWorkspace.aiChip`（“AI”/“AI”），放在既有 28 px 虚拟行内。文件名优先省略。方案 C 浅色取 `#8250df` / `#fbefff`，深色取 `#d8b4fe` / `#352047`。复用同一渲染入口覆盖「仅改动」，目录沿用 Git 圆点。`fileEditorStatus` 追加 `fileWorkspace.aiAttribution`（「AI · {agent} · {minutes} 分钟前」/ “AI · {agent} · {minutes} min ago”）或 `fileWorkspace.userAttribution`（「用户改动」/ “User change”）。使用 Agent catalog 显示名称，分钟向下取整并下限为 0，按分钟更新可见标签。空状态保留原提示，下面按索引显示 `fileWorkspace.recentAI`（「最近 AI 改动」/ “Recent AI changes”）及最多三个文件。点击打开预览，已删除文件用现有 `openFileGitChange`。无结果时省略该区。获取新状态时一次算好列表，画树行只查 map。
-- [ ] **Step 7 — 跑 Green。** 重跑 Step 3，另跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/window ./internal/i18n ./internal/ipc -count=1`，预期 PASS。
+- [ ] **Step 7 — 跑 Green。** 重跑 Step 3，另跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window ./internal/core/i18n ./internal/core/ipc -count=1`，预期 PASS。
 - [ ] **Step 8 — 提交。** 暂存本任务文件，提交 `feat: show file attribution in the workbench`。
 
 ## Task 6 — macOS E2E 和全量验收

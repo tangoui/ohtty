@@ -32,7 +32,7 @@ env -u SSH_AUTH_SOCK HOME="$test_home" ZDOTDIR="$test_home" \
   TANGO_E2E=1 TANGO_LAUNCH_BACKGROUND=1 go test ./e2e
 ~~~
 
-仓库根目录只保留 **main.go** 作为 Go 入口。应用代码在 **internal/**，单元测试和包放在一起，端到端用例在 **e2e/** 并按功能命名。提交前阅读仓库规则。[AGENTS.md](https://github.com/tangoui/ohtty/blob/main/AGENTS.md)
+仓库根目录只保留 **main.go** 作为 Go 入口。界面与桌面集成代码在 **internal/ui/**，无窗口依赖的逻辑在 **internal/core/**，单元测试和包放在一起，端到端用例在 **e2e/** 并按功能命名。提交前阅读仓库规则。[AGENTS.md](https://github.com/tangoui/ohtty/blob/main/AGENTS.md)
 
 ## 预览文档站
 

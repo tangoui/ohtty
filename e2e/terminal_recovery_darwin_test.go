@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/client"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/core/client"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui"
 	"github.com/tangoui/tango/ui/layout"

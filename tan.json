@@ -6,7 +6,7 @@
   "icon": "icon.png",
   "permissions": [],
   "macos": {
-    "sharedExecutablePackage": "./internal/bundleentry",
+    "sharedExecutablePackage": "./internal/ui/bundleentry",
     "helperApps": [
       {
         "name": "ohtty",

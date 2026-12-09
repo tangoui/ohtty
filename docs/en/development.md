@@ -32,7 +32,7 @@ env -u SSH_AUTH_SOCK HOME="$test_home" ZDOTDIR="$test_home" \
   TANGO_E2E=1 TANGO_LAUNCH_BACKGROUND=1 go test ./e2e
 ~~~
 
-Keep **main.go** as the Go entry point and the only Go file at the repository root. Place app code under **internal/**, unit tests alongside their packages, and end-to-end tests by feature in **e2e/**. Read the repository instructions before contributing. [AGENTS.md](https://github.com/tangoui/ohtty/blob/main/AGENTS.md)
+Keep **main.go** as the Go entry point and the only Go file at the repository root. Place interface and desktop integration code in **internal/ui/** and logic that works without a window in **internal/core/**. Keep unit tests alongside their packages and group end-to-end tests by feature in **e2e/**. Read the repository instructions before contributing. [AGENTS.md](https://github.com/tangoui/ohtty/blob/main/AGENTS.md)
 
 ## Preview the documentation
 

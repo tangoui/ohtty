@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/agent"
-	"github.com/tangoui/ohtty/internal/agent/acp"
-	"github.com/tangoui/ohtty/internal/agent/claude"
-	"github.com/tangoui/ohtty/internal/agent/codex"
+	"github.com/tangoui/ohtty/internal/core/agent"
+	"github.com/tangoui/ohtty/internal/core/agent/acp"
+	"github.com/tangoui/ohtty/internal/core/agent/claude"
+	"github.com/tangoui/ohtty/internal/core/agent/codex"
 )
 
 type composerModelRequest struct {

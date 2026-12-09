@@ -17,7 +17,7 @@ import urllib.request
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "internal/agent/assets"
+ASSETS = ROOT / "internal/core/agent/assets"
 LOBE = "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz"
 ATLASKIT = "https://registry.npmjs.org/@atlaskit/logo/-/logo-23.3.3.tgz"
 RAW = "https://raw.githubusercontent.com/"

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tangoui/ohtty/internal/envscrub"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/core/envscrub"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/model"
 	"github.com/tangoui/tango/automation"
 )
 

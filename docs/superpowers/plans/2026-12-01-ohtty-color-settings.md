@@ -26,7 +26,7 @@
 
 ## 1. 配色模型、预置与偏好
 
-文件建议为 internal/window/terminal_schemes.go、terminal_schemes_test.go 与 settings.go。
+文件建议为 internal/ui/window/terminal_schemes.go、terminal_schemes_test.go 与 settings.go。
 
 - [ ] 写默认配置、旧 window.json 读取保全及浅深模式解析测试。断言浅灰背景为 #fafafa、深灰为 #1e1f22，预置恰有 12 套，每套恰有 16 个 ANSI 色。校验自定义配色保存后再次读取的 ID 与名称。
 - [ ] 实现稳定的预置 ID、配色值与偏好 JSON。沿用原来的 appearance 和字号字段，增加浅色配色 ID、深色配色 ID、强调色、窗口跟随开关、自定义配色和终端细节。未设置值使用默认值，丢失的 ID 回退到对应的 ohtty 灰色配色。保存采用现有的原子写入与多窗口失效机制。
@@ -34,7 +34,7 @@
 
 ## 2. 一次改动让窗口与终端即时生效
 
-主要涉及 internal/window/window.go、terminal.go、page.go 与 theme_appearance.go。继续使用终端现有流、网格和视图实例。
+主要涉及 internal/ui/window/window.go、terminal.go、page.go 与 theme_appearance.go。继续使用终端现有流、网格和视图实例。
 
 - [ ] 写外观跟随测试。断言浅深分槽、固定外观、跨窗口同步、切换系统主题、多窗口 CLI 外观初始覆盖，以及关掉背景跟随时的中性灰。断言修改配色和最低对比度仅重绘终端。用回放中的既有 ANSI 内容验证更换颜色后的像素。
 - [ ] 窗口主题由同一构建入口生成，窗口策略通过 uihost 的 Flavor／Customize 接入。设置变更时用已有的 FollowSystemTheme 刷新跟随窗口。固定外观窗口显式更新 Runner 主题。常用中性值沿用当前窗口主题，剩余五种强调色按设计稿使用 #2563eb、#ea7a1f、#16a34a、#7c3aed、#db2777，作用到选中标签、焦点框、开关和按钮。开启背景跟随后，从全局当前槽位配色提取终端背景，为侧栏和标签栏生成底色并保持已有浅深模式的文字对比度。主机配色只覆盖其终端，不重染同窗本地标签。
@@ -44,7 +44,7 @@
 
 ## 3. 外观页、画廊与配色编辑
 
-新建 internal/window/appearance_view.go、terminal_scheme_editor.go，保留 appearanceSettings 为设置页的入口。
+新建 internal/ui/window/appearance_view.go、terminal_scheme_editor.go，保留 appearanceSettings 为设置页的入口。
 
 - [ ] 先用内存驱动写渲染和交互测试。覆盖全部／浅色／深色过滤、跟随系统双槽、固定外观单槽、右键复制编辑、撤销草稿、色值验证和低对比度标记。覆盖 900×510 时预览、编辑和保存操作均可达。
 - [ ] 按设计实现窗口设置、配色卡片、预览和终端细节。跟随系统时默认操作当前实际外观槽位，显式切换浅色或深色槽后，点击卡片更新该槽并立即刷新预览。固定外观只显示相应槽。预览复用接收终端配色的样例视图，显示 16 色块和正文对比度。现有侧栏设置保留在外观页。
@@ -53,7 +53,7 @@
 
 ## 4. 导入三种终端主题
 
-新建 internal/window/terminal_scheme_import.go 与表驱动测试。
+新建 internal/ui/window/terminal_scheme_import.go 与表驱动测试。
 
 - [ ] 为 .itermcolors 写 XML 和 binary plist 样例，为 Ghostty 写注释、重复 palette 行和使用 # 的 RGB 值样例，为 Windows Terminal 写单个方案及 settings.json 多方案样例。各格式覆盖非法数值、截断和部分缺色。测试失败导入后 JSON 保持原值。
 - [ ] 文件选择器读取限长输入并本地解析。iTerm2 按颜色分量读前景／背景／光标／选区和 ANSI Color 0–15。Ghostty 读取主题颜色键及 palette 索引。Windows Terminal 读 schemes 数组或单个方案，允许常见设置文件中的注释及尾逗号。缺少可选颜色时按导入背景亮暗从对应 ohtty 灰色预置补齐。多方案先选择再保存，合法方案沿用自定义 ID 规则。
@@ -61,7 +61,7 @@
 
 ## 5. SSH 主机覆盖、色点和生产标记
 
-涉及 internal/model/ssh.go、internal/window/ssh.go、sidebar.go、sidebar_groups.go、tabbar.go 和 page.go。
+涉及 internal/core/model/ssh.go、internal/ui/window/ssh.go、sidebar.go、sidebar_groups.go、tabbar.go 和 page.go。
 
 - [ ] 写旧主机兼容、主机设置保存、生产边框及远程身份测试。覆盖同一会话含本地与不同 SSH 主机的标签，断言正确主机的色点和配色生效，光标及本地窗口外观仍按各自的设置渲染。验证无效配色 ID 的宿主保持可连接。
 - [ ] 增加 SSH 主机外观字段，写入现有 daemon JSON。主机设置表单和侧栏主机右键共用外观控件。右键更新只提交外观字段，沿用 daemon 的修订校验，保全凭据、转发和连接参数。沿用用户的手工分组与拖拽，在 SSH 对应行和分组入口使用主机色点。远程终端、SFTP 和远程 Git 标签按其 HostID 绘制色点。

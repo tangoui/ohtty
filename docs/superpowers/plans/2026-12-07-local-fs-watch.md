@@ -4,7 +4,7 @@
 
 **Goal:** The local Git page and Files page follow the disk on their own: Git changes, file-tree additions/removals, and external edits to open files show up within about half a second.
 
-**Architecture:** A new package `internal/fswatch` wraps the native recursive watchers (FSEvents via purego, ReadDirectoryChangesW, inotify) behind one `Watch` call that delivers coalesced `Batch`es. The window process owns the watchers: each frame it computes which local roots the visible Git/Files page needs, starts/stops watchers, and routes each Batch into the existing refresh paths. A failed watcher degrades to polling while the page is visible; regaining window focus always refreshes once.
+**Architecture:** A new package `internal/core/fswatch` wraps the native recursive watchers (FSEvents via purego, ReadDirectoryChangesW, inotify) behind one `Watch` call that delivers coalesced `Batch`es. The window process owns the watchers: each frame it computes which local roots the visible Git/Files page needs, starts/stops watchers, and routes each Batch into the existing refresh paths. A failed watcher degrades to polling while the page is visible; regaining window focus always refreshes once.
 
 **Tech Stack:** Go 1.27, `github.com/ebitengine/purego` (macOS), `golang.org/x/sys/windows`, `golang.org/x/sys/unix`, Tango UI (`ui.NewDriver` for headless tests).
 
@@ -23,7 +23,7 @@
 - Existing 1.2 s active-document polling stays as is.
 - Commits: author/committer `tango <903300326@qq.com>`, no trailers. Run `gofmt -l .` (must print nothing) and `go vet ./...` before each commit.
 - No tests that open real desktop windows. Headless `ui.NewDriver` tests are fine.
-- Cross-platform runs: the maintainers' `xtest` helper runs the tests on a Windows machine (`xtest`) and its WSL Ubuntu (`xtest --linux`); pass go test args after `--`, e.g. `xtest --all -- ./internal/fswatch/...`.
+- Cross-platform runs: the maintainers' `xtest` helper runs the tests on a Windows machine (`xtest`) and its WSL Ubuntu (`xtest --linux`); pass go test args after `--`, e.g. `xtest --all -- ./internal/core/fswatch/...`.
 
 ## Review Focus
 
@@ -40,10 +40,10 @@ Paths with spaces and non-ASCII (`中文 目录/文件.txt`) must survive every 
 ### Task 1: `fswatch` core — Batch, classification, coalescing
 
 **Files:**
-- Create: `internal/fswatch/fswatch.go` (public API, `Watch` dispatch, doc comment)
-- Create: `internal/fswatch/coalesce.go`
-- Create: `internal/fswatch/watch_other.go` (`//go:build !darwin && !windows && !linux`, returns `ErrUnsupported`)
-- Test: `internal/fswatch/coalesce_test.go`
+- Create: `internal/core/fswatch/fswatch.go` (public API, `Watch` dispatch, doc comment)
+- Create: `internal/core/fswatch/coalesce.go`
+- Create: `internal/core/fswatch/watch_other.go` (`//go:build !darwin && !windows && !linux`, returns `ErrUnsupported`)
+- Test: `internal/core/fswatch/coalesce_test.go`
 
 **Interfaces:**
 - Produces:
@@ -86,16 +86,16 @@ Paths with spaces and non-ASCII (`中文 目录/文件.txt`) must survive every 
   - `TestCoalesceGitDirOption`: `Options{GitDir:true}`, event `refs/heads/x` → `GitMeta && !Worktree`.
   - `TestCoalesceCaps`: `Options{MaxDirs:2, MaxFiles:3}`, add 5 files in 5 dirs → one Batch with `Overflow == true` (Dirs/Files may be truncated).
   - `TestCoalesceOverflowAndErr`: `rawEvent{overflow:true}` → `Overflow`; `rawEvent{err: e}` → Batch emitted immediately (no timer) with `Err == e`, and later `add` calls emit nothing.
-- [ ] **Step 2: Run** `go test ./internal/fswatch/` — expected FAIL (undefined symbols).
+- [ ] **Step 2: Run** `go test ./internal/core/fswatch/` — expected FAIL (undefined symbols).
 - [ ] **Step 3: Implement** `classify`, `coalescer`, `Options` defaults, `Watch` (dispatches to per-OS `watch(root string, opts Options, c *coalescer) (Stopper, error)`; `Watch` canonicalises `root` with `filepath.EvalSymlinks` + `filepath.Abs` before calling the backend), and `watch_other.go`.
-- [ ] **Step 4: Run** `go test ./internal/fswatch/` — PASS; `GOOS=windows go vet ./internal/fswatch/ && GOOS=linux go vet ./internal/fswatch/ && GOOS=freebsd go vet ./internal/fswatch/` — clean (temporary stubs for darwin/windows/linux backends that return `ErrUnsupported` are fine until Tasks 2–4).
+- [ ] **Step 4: Run** `go test ./internal/core/fswatch/` — PASS; `GOOS=windows go vet ./internal/core/fswatch/ && GOOS=linux go vet ./internal/core/fswatch/ && GOOS=freebsd go vet ./internal/core/fswatch/` — clean (temporary stubs for darwin/windows/linux backends that return `ErrUnsupported` are fine until Tasks 2–4).
 - [ ] **Step 5: Commit** `feat(fswatch): batch coalescing and change classification`.
 
 ### Task 2: macOS backend (FSEvents via purego)
 
 **Files:**
-- Create: `internal/fswatch/watch_darwin.go`
-- Test: `internal/fswatch/watch_test.go` (shared, no build tag; runs on every OS with a real backend)
+- Create: `internal/core/fswatch/watch_darwin.go`
+- Test: `internal/core/fswatch/watch_test.go` (shared, no build tag; runs on every OS with a real backend)
 
 **Interfaces:**
 - Consumes: `coalescer`, `rawEvent`, `Options` (Task 1).
@@ -108,43 +108,43 @@ Paths with spaces and non-ASCII (`中文 目录/文件.txt`) must survive every 
   - `TestWatchGitMeta`: write `.git/HEAD` → a batch with `GitMeta`.
   - `TestWatchStop`: after `Stop()`, writes produce no batches within 1 s, and `Stop()` twice does not panic.
   - `TestWatchRootRemoved`: `os.RemoveAll(root)` → a batch with `Err != nil` within 5 s (on macOS via `kFSEventStreamEventFlagRootChanged`).
-- [ ] **Step 2: Run** `go test ./internal/fswatch/ -run TestWatch -v` — FAIL (darwin stub returns `ErrUnsupported` → tests must not silently skip on darwin; add `if runtime.GOOS == "darwin" && errors.Is(err, ErrUnsupported) { t.Fatal(...) }` and the same for windows/linux).
+- [ ] **Step 2: Run** `go test ./internal/core/fswatch/ -run TestWatch -v` — FAIL (darwin stub returns `ErrUnsupported` → tests must not silently skip on darwin; add `if runtime.GOOS == "darwin" && errors.Is(err, ErrUnsupported) { t.Fatal(...) }` and the same for windows/linux).
 - [ ] **Step 3: Implement** with purego: `Dlopen` `/System/Library/Frameworks/CoreServices.framework/CoreServices`, `CoreFoundation`, and `/usr/lib/libSystem.B.dylib`; register `FSEventStreamCreate`, `FSEventStreamSetDispatchQueue`, `FSEventStreamStart`, `FSEventStreamStop`, `FSEventStreamInvalidate`, `FSEventStreamRelease`, `CFStringCreateWithCString`, `CFArrayCreate`, `CFRelease`, `dispatch_queue_create`, `dispatch_release`. Flags `kFSEventStreamCreateFlagFileEvents|NoDefer|WatchRoot` (0x10|0x2|0x4), `sinceWhen = kFSEventStreamEventIdSinceNow` (0xFFFFFFFFFFFFFFFF), latency 0.05 s (coalescing is ours). Callback via `purego.NewCallback` (one global callback that looks up the stream by its `info`/context pointer in a mutex-guarded map — `NewCallback` slots are limited, never create one per watch). Map event flags: `MustScanSubDirs|UserDropped|KernelDropped` (0x1|0x2|0x4) → `rawEvent{overflow:true}`; `RootChanged` (0x20) → `rawEvent{err: …}`; otherwise convert the absolute path to a slash-separated path relative to the canonical root (drop events outside it). `Stop` stops, invalidates and releases the stream on the queue, then `c.stop()`.
-- [ ] **Step 4: Run** `go test ./internal/fswatch/ -count=1 -v` on the Mac — PASS (all of Task 1 + `TestWatch*`). Run it 5 times (`-count=5`) to check flakiness.
+- [ ] **Step 4: Run** `go test ./internal/core/fswatch/ -count=1 -v` on the Mac — PASS (all of Task 1 + `TestWatch*`). Run it 5 times (`-count=5`) to check flakiness.
 - [ ] **Step 5: Commit** `feat(fswatch): macOS FSEvents backend`.
 
 ### Task 3: Windows backend (ReadDirectoryChangesW)
 
 **Files:**
-- Create: `internal/fswatch/watch_windows.go`
+- Create: `internal/core/fswatch/watch_windows.go`
 
 **Interfaces:** same `watch` signature as Task 2, for windows.
 
-- [ ] **Step 1:** The shared tests from Task 2 are the failing tests; confirm with `xtest -- ./internal/fswatch/ -run TestWatch -v` — FAIL (stub).
+- [ ] **Step 1:** The shared tests from Task 2 are the failing tests; confirm with `xtest -- ./internal/core/fswatch/ -run TestWatch -v` — FAIL (stub).
 - [ ] **Step 2: Implement:** `CreateFile` on the root with `FILE_LIST_DIRECTORY`, `FILE_SHARE_READ|WRITE|DELETE`, `FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OVERLAPPED`; loop `ReadDirectoryChanges(…, watchSubTree=true, FILE_NOTIFY_CHANGE_FILE_NAME|DIR_NAME|SIZE|LAST_WRITE|CREATION, …)` with a 64 KiB buffer and an event handle, `WaitForMultipleObjects` on it plus a stop event. Zero bytes returned → `rawEvent{overflow:true}`. `ERROR_ACCESS_DENIED`/`ERROR_NOTIFY_ENUM_DIR` handling: the former (root deleted) → `rawEvent{err}`, the latter → overflow. Convert names with `filepath.ToSlash`. `Stop` signals the stop event, `CancelIoEx`, waits for the goroutine, closes handles.
-- [ ] **Step 3: Run** `xtest -- ./internal/fswatch/ -count=3 -v` — PASS. Also `GOOS=windows go vet ./internal/fswatch/` on the Mac.
+- [ ] **Step 3: Run** `xtest -- ./internal/core/fswatch/ -count=3 -v` — PASS. Also `GOOS=windows go vet ./internal/core/fswatch/` on the Mac.
 - [ ] **Step 4: Commit** `feat(fswatch): Windows ReadDirectoryChangesW backend`.
 
 ### Task 4: Linux backend (inotify)
 
 **Files:**
-- Create: `internal/fswatch/watch_linux.go`
-- Test: `internal/fswatch/watch_linux_test.go`
+- Create: `internal/core/fswatch/watch_linux.go`
+- Test: `internal/core/fswatch/watch_linux_test.go`
 
 **Interfaces:** same `watch` signature, for linux.
 
 - [ ] **Step 1: Write failing Linux-only tests:** `TestWatchLinuxSkipsNoiseDirs` (tree with `node_modules/a/b` and `.git/objects/xx` → watch count equals the number of other dirs; expose the count through an unexported `watchCount(s Stopper) int`); `TestWatchLinuxLimit` (`Options{MaxWatches: 3}` on a tree with 5 dirs → `Watch` returns an error, no leaked fd: `inotify` fd closed — check `/proc/self/fd` count before/after).
-- [ ] **Step 2: Run** `xtest --linux -- ./internal/fswatch/ -v` — FAIL.
+- [ ] **Step 2: Run** `xtest --linux -- ./internal/core/fswatch/ -v` — FAIL.
 - [ ] **Step 3: Implement:** `unix.InotifyInit1(IN_CLOEXEC|IN_NONBLOCK)`; walk with `filepath.WalkDir`, skipping noise dirs (`node_modules`, `.git/objects`, `.git/logs`) and not following symlinks; add `IN_CREATE|IN_DELETE|IN_MODIFY|IN_CLOSE_WRITE|IN_MOVED_FROM|IN_MOVED_TO|IN_DELETE_SELF|IN_MOVE_SELF|IN_ONLYDIR` per dir; `ENOSPC` or count > `MaxWatches` → close fd, return error. Read loop with `unix.Poll` on the inotify fd and an `eventfd`/pipe for stop. New dir (`IN_CREATE|IN_ISDIR` or `IN_MOVED_TO|IN_ISDIR`) → walk and add it (same limit; exceeding it at runtime → `rawEvent{err}`). `IN_Q_OVERFLOW` → overflow. `IN_DELETE_SELF`/`IN_MOVE_SELF` on the root wd → `rawEvent{err}`. Keep `wd → relative dir` map; drop on `IN_IGNORED`.
-- [ ] **Step 4: Run** `xtest --linux -- ./internal/fswatch/ -count=3 -v` — PASS (shared + Linux tests). `GOOS=linux go vet ./internal/fswatch/` on the Mac — clean.
+- [ ] **Step 4: Run** `xtest --linux -- ./internal/core/fswatch/ -count=3 -v` — PASS (shared + Linux tests). `GOOS=linux go vet ./internal/core/fswatch/` on the Mac — clean.
 - [ ] **Step 5: Commit** `feat(fswatch): Linux inotify backend`.
 
 ### Task 5: Git status-only refresh and watch throttle
 
 **Files:**
-- Modify: `internal/window/git.go` (split `refreshGit`, around lines 172–220)
-- Create: `internal/window/git_watch.go`
-- Test: `internal/window/git_watch_test.go`
+- Modify: `internal/ui/window/git.go` (split `refreshGit`, around lines 172–220)
+- Create: `internal/ui/window/git_watch.go`
+- Test: `internal/ui/window/git_watch_test.go`
 
 **Interfaces:**
 - Produces:
@@ -166,18 +166,18 @@ Paths with spaces and non-ASCII (`中文 目录/文件.txt`) must survive every 
   - `TestGitWatchThrottleBusy`: `take(due, busy=true)` → no run and the request stays pending; next non-busy take runs.
   - `TestGitWatchThrottleBackoff`: 5 cycles of request+take spaced 300 ms apart run at 250 ms delay; the 6th request (still <2 s since the last run) is not due before `last+3s`; after a 2 s quiet gap the delay is back to 250 ms.
   - `TestRefreshGitStatusKeepsDiffs` (headless, follow the setup style of `git_tree_align_test.go`): with an open diff state and a selected path, calling the status-reply helper in status-only mode leaves `g.diffs`/open diff untouched; full mode clears them (assert on whatever field `closeAllDiffs` resets).
-- [ ] **Step 2: Run** `go test ./internal/window/ -run 'GitWatch|RefreshGitStatus'` — FAIL.
+- [ ] **Step 2: Run** `go test ./internal/ui/window/ -run 'GitWatch|RefreshGitStatus'` — FAIL.
 - [ ] **Step 3: Implement** the throttle (base `gitRefreshDelay`, stretched 3 s after streak ≥ 5, streak reset after 2 s without requests) and the `refreshGit` split.
-- [ ] **Step 4: Run** `go test ./internal/window/` — PASS (whole package, nothing else regressed).
+- [ ] **Step 4: Run** `go test ./internal/ui/window/` — PASS (whole package, nothing else regressed).
 - [ ] **Step 5: Commit** `feat(git): status-only refresh and watch throttle`.
 
 ### Task 6: Window watch manager, routing, fallback, focus refresh
 
 **Files:**
-- Create: `internal/window/fs_watch.go`
-- Modify: `internal/window/page.go` (call `w.syncFSWatch(c)` once per frame, next to `w.pollAIWorkspace()`)
-- Modify: `internal/window/window.go` (field on `Window`: `fsWatch fsWatchManager`; stop all watchers where the window tears down its client/context)
-- Test: `internal/window/fs_watch_test.go`
+- Create: `internal/ui/window/fs_watch.go`
+- Modify: `internal/ui/window/page.go` (call `w.syncFSWatch(c)` once per frame, next to `w.pollAIWorkspace()`)
+- Modify: `internal/ui/window/window.go` (field on `Window`: `fsWatch fsWatchManager`; stop all watchers where the window tears down its client/context)
+- Test: `internal/ui/window/fs_watch_test.go`
 
 **Interfaces:**
 - Consumes: `fswatch.Watch`, `fswatch.Options`, `fswatch.Batch` (Task 1); `refreshGit`, `refreshGitStatus`, `gitWatchThrottle` (Task 5); existing `requestFileDirectory(relative string, refresh bool)`, `queueFileGitRefresh()`, `checkFileTab(group, tab)`, `activeFileGroup()`, `isRemoteInspectionTab()`, `w.post`.
@@ -218,9 +218,9 @@ Paths with spaces and non-ASCII (`中文 目录/文件.txt`) must survive every 
   - `TestFSWatchGitRouting`: Worktree batch → status-only refresh (no history request key `git:log` started); GitMeta batch → full refresh (`git:log` requested).
   - `TestFSWatchErrFallsBackToPolling`: Batch `Err` → after 3 s with page visible and focus → one full refresh; while unfocused → none; after 60 s `start` called again.
   - `TestFSWatchFocusRegain`: focused false→true → one full refresh per wanted root.
-- [ ] **Step 2: Run** `go test ./internal/window/ -run FSWatch` — FAIL.
+- [ ] **Step 2: Run** `go test ./internal/ui/window/ -run FSWatch` — FAIL.
 - [ ] **Step 3: Implement** `fs_watch.go`, wire `syncFSWatch` into `page()`, stop all watchers on teardown.
-- [ ] **Step 4: Run** `CGO_ENABLED=1 go test ./... -count=1` on the Mac — PASS; `GOOS=windows CGO_ENABLED=0 go vet ./internal/... && GOOS=linux CGO_ENABLED=0 go vet ./internal/...` — clean; `xtest --all -- ./internal/fswatch/ ./internal/window/ -count=1` — PASS (known unrelated flakes listed in the xtest memory: `TestNotificationReadWithdrawal` hang on Windows full runs, PTY timeouts in WSL — scope the run to these packages).
+- [ ] **Step 4: Run** `CGO_ENABLED=1 go test ./... -count=1` on the Mac — PASS; `GOOS=windows CGO_ENABLED=0 go vet ./internal/... && GOOS=linux CGO_ENABLED=0 go vet ./internal/...` — clean; `xtest --all -- ./internal/core/fswatch/ ./internal/ui/window/ -count=1` — PASS (known unrelated flakes listed in the xtest memory: `TestNotificationReadWithdrawal` hang on Windows full runs, PTY timeouts in WSL — scope the run to these packages).
 - [ ] **Step 5: Build the app** `GOWORK=off tan build -o /tmp/ohtty-fswatch-build` and `codesign --verify --deep --strict /tmp/ohtty-fswatch-build/darwin-arm64/ohtty.app` — succeeds. Do not install it and do not launch it.
 - [ ] **Step 6: Commit** `feat(window): follow local disk changes on the Git and Files pages`.
 

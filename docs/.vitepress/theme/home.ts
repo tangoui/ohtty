@@ -1,11 +1,11 @@
-import claude from '../../../internal/agent/assets/icons/claudecode-color-dark@2x.png'
-import codex from '../../../internal/agent/assets/icons/codex-color-dark@2x.png'
-import gemini from '../../../internal/agent/assets/icons/geminicli-color-dark@2x.png'
-import qwen from '../../../internal/agent/assets/icons/qwen-color-dark@2x.png'
-import kimi from '../../../internal/agent/assets/icons/kimi-color-dark@2x.png'
-import copilot from '../../../internal/agent/assets/icons/githubcopilot-dark@2x.png'
-import cursor from '../../../internal/agent/assets/icons/cursor-dark@2x.png'
-import opencode from '../../../internal/agent/assets/icons/opencode-dark@2x.png'
+import claude from '../../../internal/core/agent/assets/icons/claudecode-color-dark@2x.png'
+import codex from '../../../internal/core/agent/assets/icons/codex-color-dark@2x.png'
+import gemini from '../../../internal/core/agent/assets/icons/geminicli-color-dark@2x.png'
+import qwen from '../../../internal/core/agent/assets/icons/qwen-color-dark@2x.png'
+import kimi from '../../../internal/core/agent/assets/icons/kimi-color-dark@2x.png'
+import copilot from '../../../internal/core/agent/assets/icons/githubcopilot-dark@2x.png'
+import cursor from '../../../internal/core/agent/assets/icons/cursor-dark@2x.png'
+import opencode from '../../../internal/core/agent/assets/icons/opencode-dark@2x.png'
 
 export const agents = [
   { name: 'Claude Code', icon: claude },

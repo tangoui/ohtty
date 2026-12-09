@@ -57,7 +57,7 @@
 - 窗口关闭即停止，符合「没人看就不耗资源」。
 - 刷新仍然走已有路径：Git 用 `refreshGit(false)`（以及 `refreshGitTabs`/`queueFileGitRefresh`），目录用 `requestFileDirectory(dir, true)`，打开的文件用 `checkFileTab`。
 
-### 5.2 新包 `internal/fswatch`
+### 5.2 新包 `internal/core/fswatch`
 平台无关接口，大致：
 
 ```go
@@ -80,7 +80,7 @@ type Batch struct {
 - **噪声过滤**（只影响「是否值得触发」，不影响 Linux 是否登记子目录——Linux 对这些目录不登记以省额度）：`.git/objects/`、`.git/logs/`、`*.lock` 临时文件、`node_modules/`、`.DS_Store`。`.git` 下其余变化（`HEAD`、`index`、`refs/`、`packed-refs`、`MERGE_HEAD` 等）要保留，并在 Batch 里能识别出来（Git 页需要它们，文件页不需要）。
 
 ### 5.3 窗口里的监听管理
-新增一个小管理器（如 `internal/window/fs_watch.go`），每帧（或页面/根目录变化时）根据当前状态计算「需要监听的根目录集合」：
+新增一个小管理器（如 `internal/ui/window/fs_watch.go`），每帧（或页面/根目录变化时）根据当前状态计算「需要监听的根目录集合」：
 
 - Git 页可见且是本机标签：Git 工作树根；若 `.git` 是文件（链接工作树），还要监听它指向的 gitdir（以及 commondir 里的 `HEAD`、`refs`，builder 可按需取舍，至少要能发现在别处提交和切分支）。
 - 文件页可见且是本机标签：文件根目录（`f.root.Path`）。
@@ -106,7 +106,7 @@ type Batch struct {
 
 ### 5.5 可观测与测试
 - 监听失败只在调试日志里记录，不打扰用户；轮询模式下不弹提示。
-- `internal/fswatch` 三平台各自有单元测试：在临时目录里新建/修改/删除/改名文件与目录、在子目录深处写文件、写 `.git/HEAD`，断言 Batch 内容；合并与上限逻辑用假时钟测。macOS 测试在本机跑；仓库没有测试 CI，Windows 原生与 Linux（WSL Ubuntu 24.04）都用 xtest 推到局域网 Windows 机上跑，三平台测试都通过才合入（我的决定）。
+- `internal/core/fswatch` 三平台各自有单元测试：在临时目录里新建/修改/删除/改名文件与目录、在子目录深处写文件、写 `.git/HEAD`，断言 Batch 内容；合并与上限逻辑用假时钟测。macOS 测试在本机跑；仓库没有测试 CI，Windows 原生与 Linux（WSL Ubuntu 24.04）都用 xtest 推到局域网 Windows 机上跑，三平台测试都通过才合入（我的决定）。
 - 窗口层用 Driver 无窗口测试：注入假 watcher，验证 Batch → 刷新的路由（Git 刷新节流、只刷新已加载目录、Overflow 全刷、远程标签不监听、焦点恢复补刷）。
 - 不跑会弹窗口的桌面 E2E；装到本机后由用户实际使用验证。
 

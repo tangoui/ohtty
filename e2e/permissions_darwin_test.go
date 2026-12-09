@@ -8,10 +8,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/tangoui/ohtty/internal/daemon"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/platform/permissions"
-	"github.com/tangoui/ohtty/internal/store"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/platform/permissions"
+	"github.com/tangoui/ohtty/internal/core/store"
+	"github.com/tangoui/ohtty/internal/ui/daemon"
+	permissionui "github.com/tangoui/ohtty/internal/ui/platform/permissions"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -88,7 +89,7 @@ func TestE2EMacOSPermissions(t *testing.T) {
 				{"钥匙串", "选择「始终允许」"},
 				{"登录项和后台运行", "管理登录项"},
 			}
-			if permissions.HasLocalNetworkPanel() {
+			if permissionui.HasLocalNetworkPanel() {
 				rows = append(rows, struct{ name, detail string }{"本地网络", "调整 ohtty 的权限"})
 			}
 			for _, row := range rows {

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/agent"
-	"github.com/tangoui/ohtty/internal/client"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/core/agent"
+	"github.com/tangoui/ohtty/internal/core/client"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )
@@ -129,7 +129,7 @@ for line in sys.stdin:
     if method=="turn/start":
         emit({"method":"item/agentMessage/delta","params":{"turnId":"turn","itemId":"assistant","delta":"FIXTURE CHAT · 我已经定位到标签切换的问题，先检查测试结果。"}})
         emit({"method":"item/completed","params":{"turnId":"turn","item":{"id":"cmd","type":"commandExecution","command":"git status --short","aggregatedOutput":"fixture tool output"}}})
-        emit({"id":72,"method":"item/commandExecution/requestApproval","params":{"turnId":"turn","command":"go test ./internal/window -run TabScroll","availableDecisions":["accept","acceptForSession","decline"]}})
+        emit({"id":72,"method":"item/commandExecution/requestApproval","params":{"turnId":"turn","command":"go test ./internal/ui/window -run TabScroll","availableDecisions":["accept","acceptForSession","decline"]}})
 `
 	if provider == "claude" {
 		data = mockTerminalHandoff + `

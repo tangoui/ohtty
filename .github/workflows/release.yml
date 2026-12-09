@@ -141,7 +141,7 @@ jobs:
             codesign --verify --deep --strict "signed-$arch/ohtty.app"
             args+=(-zip-$arch "$archive" -bundle-$arch "signed-$arch/ohtty.app")
           done
-          go run ./internal/update/releasecmd -version "$version" "${args[@]}" \
+          go run ./internal/core/update/releasecmd -version "$version" "${args[@]}" \
             -notes "docs/releases/$version.md" -out release/latest.json \
             -base "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
       - name: Publish GitHub Release

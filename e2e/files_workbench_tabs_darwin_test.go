@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/i18n"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/core/i18n"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )

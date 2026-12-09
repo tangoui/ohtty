@@ -3,7 +3,7 @@ package e2e
 import (
 	"testing"
 
-	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/core/model"
 	"github.com/tangoui/tango/automation"
 	"github.com/tangoui/tango/ui/a11y"
 )

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/agent"
-	"github.com/tangoui/ohtty/internal/ipc"
-	"github.com/tangoui/ohtty/internal/model"
+	"github.com/tangoui/ohtty/internal/core/agent"
+	"github.com/tangoui/ohtty/internal/core/ipc"
+	"github.com/tangoui/ohtty/internal/core/model"
 )
 
 func TestE2EQwenTerminalChatRoundTrip(t *testing.T) {

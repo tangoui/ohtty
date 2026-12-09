@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tangoui/ohtty/internal/client"
-	"github.com/tangoui/ohtty/internal/ipc"
+	"github.com/tangoui/ohtty/internal/core/client"
+	"github.com/tangoui/ohtty/internal/core/ipc"
 )
 
 // The shutdown reply only acknowledges the request. Wait for the daemon to

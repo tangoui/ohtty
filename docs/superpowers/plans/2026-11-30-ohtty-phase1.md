@@ -51,18 +51,18 @@
 ### 1. 项目骨架、会话模型和磁盘保存
 
 - [ ] 用本地 `tan init -yes -local 本地 Tango 检出 -name ohtty -id com.ohtty.desktop -module github.com/tangoui/ohtty -mobile=false -template ui` 生成骨架。`tan init` 要求空目标，计划提交已占用根目录，因此在仓库内临时空目录生成，再把骨架移到根目录；核对模块路径和本地 replace 后移除临时目录。用 `-template ui` 对应当前 CLI 的参数解析。
-- [ ] 在 `internal/model/model_test.go` 添加 `TestSplitClosePreservesOrder`，断言左右与上下切分后的叶序，收缩兄弟、关闭末格、非法 ratio 与陈旧 revision。`internal/store/store_test.go` 的 `TestSaveLoadInterrupted` 断言完整树和命令恢复、运行状态变为中断、退出状态保持。`TestInvalidStoreIsPreserved` 和 `TestSaveFailureKeepsOldState` 校验错误数据及写入失败。
-- [ ] 运行 `go test ./internal/model ./internal/store` 验证失败。实现 `(*model.State).Validate() error`，以及 `*model.Session` 上的 `Split(targetID string, branchID string, direction Direction, pane Pane) error`、`ClosePane(paneID string) (empty bool, err error)`、`ResizeSplit(nodeID string, ratio float64) error`。持久化用 `store.Open(path string) (*Store, error)`、`Load() (model.State, error)`、`Save(model.State) error`。通过测试后提交。
+- [ ] 在 `internal/core/model/model_test.go` 添加 `TestSplitClosePreservesOrder`，断言左右与上下切分后的叶序，收缩兄弟、关闭末格、非法 ratio 与陈旧 revision。`internal/core/store/store_test.go` 的 `TestSaveLoadInterrupted` 断言完整树和命令恢复、运行状态变为中断、退出状态保持。`TestInvalidStoreIsPreserved` 和 `TestSaveFailureKeepsOldState` 校验错误数据及写入失败。
+- [ ] 运行 `go test ./internal/core/model ./internal/core/store` 验证失败。实现 `(*model.State).Validate() error`，以及 `*model.Session` 上的 `Split(targetID string, branchID string, direction Direction, pane Pane) error`、`ClosePane(paneID string) (empty bool, err error)`、`ResizeSplit(nodeID string, ratio float64) error`。持久化用 `store.Open(path string) (*Store, error)`、`Load() (model.State, error)`、`Save(model.State) error`。通过测试后提交。
 
 ### 2. 本机传输和协议 v1
 
-- [ ] 在 `internal/ipc` 测试 `TestFrameRoundTripAndLimits`、`TestNegotiateVersionAndReplay`、`TestMultiplexRepliesAndStreams`、`TestSlowStreamAndCancellation` 和 `TestUnixEndpointOwnership`。断言非 UTF-8 bytes 原样传输，短读写与大帧报错，无版本交集明确失败，无 VT 交集选 live-only，乱序响应按 ID 分发，关连接会唤醒等待者。Unix 断言目录和 socket 权限，并覆盖活跃 socket、符号链接与陈旧端点。
-- [ ] 运行 `go test ./internal/ipc` 验证失败。实现 `ReadFrame(io.Reader, uint32) (Frame, error)`、`WriteFrame(io.Writer, Frame) error`、`Negotiate(Hello, Hello) (Welcome, error)`、`Listen(Profile) (net.Listener, error)`、`Dial(context.Context, Profile) (net.Conn, error)` 与 writer/read pump。`Profile` 持有数据根和角色单实例作用域。通过测试并在 Windows 目标上 vet 后提交。
+- [ ] 在 `internal/core/ipc` 测试 `TestFrameRoundTripAndLimits`、`TestNegotiateVersionAndReplay`、`TestMultiplexRepliesAndStreams`、`TestSlowStreamAndCancellation` 和 `TestUnixEndpointOwnership`。断言非 UTF-8 bytes 原样传输，短读写与大帧报错，无版本交集明确失败，无 VT 交集选 live-only，乱序响应按 ID 分发，关连接会唤醒等待者。Unix 断言目录和 socket 权限，并覆盖活跃 socket、符号链接与陈旧端点。
+- [ ] 运行 `go test ./internal/core/ipc` 验证失败。实现 `ReadFrame(io.Reader, uint32) (Frame, error)`、`WriteFrame(io.Writer, Frame) error`、`Negotiate(Hello, Hello) (Welcome, error)`、`Listen(Profile) (net.Listener, error)`、`Dial(context.Context, Profile) (net.Conn, error)` 与 writer/read pump。`Profile` 持有数据根和角色单实例作用域。通过测试并在 Windows 目标上 vet 后提交。
 
 ### 3. Daemon 终端与端到端重接
 
-- [ ] 在 `internal/daemon` 添加 `TestReconnectRestoresPTY`、`TestReplayCutAndResizeOrdering`、`TestLiveOnlyFallback`、`TestTerminalReplyWithoutWindow`、`TestViewportOwner`、`TestRestartRestoresInterrupted`、`TestCreateRollsBackPTYOnSaveError`。用真实 PTY 或同步假 PTY 区分 IPC/模型结果与调度偶然性。真实集成在同一个 daemon 上创建终端、输出多行和带样式文本、断开后继续输出、重连并逐格比对 daemon 与 client VT 的状态，再写入验证进程持续运行。另测 CJK/UTF-8 分块、备用屏和重放期间退出，双窗不同尺寸、非焦点 resize 被忽略和焦点转移。
-- [ ] 运行 `go test ./internal/daemon` 验证失败。实现 `daemon.Open(store *store.Store, start func(pty.Options) (Process, error)) (*Daemon, error)`、`Serve(net.Listener) error`、`Shutdown(context.Context) error`。`Process` 提供 `io.ReadWriteCloser`、`Resize(int, int, int, int) error`、`Wait() (int, error)`、`Signal(os.Signal) error`。`internal/daemon/terminal.go` 实现 PTY 所有权、队列、重放订阅及重启。`internal/client` 提供 `Dial(context.Context, ipc.Profile) (*Client, error)`、`Call(ctx context.Context, op string, request, result any) error`、`Attach(ctx context.Context, paneID string, liveOnly bool) (*Stream, error)` 和关闭客户端。会话模型分支使用串行事务，终端切点使用按终端的锁。运行 `go test -race ./internal/...` 后提交。
+- [ ] 在 `internal/ui/daemon` 添加 `TestReconnectRestoresPTY`、`TestReplayCutAndResizeOrdering`、`TestLiveOnlyFallback`、`TestTerminalReplyWithoutWindow`、`TestViewportOwner`、`TestRestartRestoresInterrupted`、`TestCreateRollsBackPTYOnSaveError`。用真实 PTY 或同步假 PTY 区分 IPC/模型结果与调度偶然性。真实集成在同一个 daemon 上创建终端、输出多行和带样式文本、断开后继续输出、重连并逐格比对 daemon 与 client VT 的状态，再写入验证进程持续运行。另测 CJK/UTF-8 分块、备用屏和重放期间退出，双窗不同尺寸、非焦点 resize 被忽略和焦点转移。
+- [ ] 运行 `go test ./internal/ui/daemon` 验证失败。实现 `daemon.Open(store *store.Store, start func(pty.Options) (Process, error)) (*Daemon, error)`、`Serve(net.Listener) error`、`Shutdown(context.Context) error`。`Process` 提供 `io.ReadWriteCloser`、`Resize(int, int, int, int) error`、`Wait() (int, error)`、`Signal(os.Signal) error`。`internal/ui/daemon/terminal.go` 实现 PTY 所有权、队列、重放订阅及重启。`internal/core/client` 提供 `Dial(context.Context, ipc.Profile) (*Client, error)`、`Call(ctx context.Context, op string, request, result any) error`、`Attach(ctx context.Context, paneID string, liveOnly bool) (*Stream, error)` 和关闭客户端。会话模型分支使用串行事务，终端切点使用按终端的锁。运行 `go test -race ./internal/...` 后提交。
 
 ### 4. 应用角色、tray 和多窗口生命周期
 
@@ -71,8 +71,8 @@
 
 ### 5. 自绘主界面与标准终端接入
 
-- [ ] 用 `internal/window` 的测试覆盖稳定 widget ID、分屏比例提交、最大化保留树、会话切换后焦点、最后一格关闭到空态、选择目录和四种命令。另测 `terminal.Conn` 关闭能够解除阻塞的读写，多路订阅统计回到零。带开发标签的 Tango 自动化验证实际控件行为。
-- [ ] 实现 `internal/window/{window,sidebar,panes,create}.go` 和 `internal/client/terminal.go`。每个窗口有自己的客户端及只影响显示的 UI 状态，终端用 Tango `ui/terminal.View`。按审查确认的 Tango 接口接入重放及权威尺寸，建立拒绝前导后 live-only 重新接入路径。会话列表刷新及 RPC 在窗口事件循环外执行，再通过 `App.Post` 更新视图。通过 `go test ./...` 后提交。
+- [ ] 用 `internal/ui/window` 的测试覆盖稳定 widget ID、分屏比例提交、最大化保留树、会话切换后焦点、最后一格关闭到空态、选择目录和四种命令。另测 `terminal.Conn` 关闭能够解除阻塞的读写，多路订阅统计回到零。带开发标签的 Tango 自动化验证实际控件行为。
+- [ ] 实现 `internal/ui/window/{window,sidebar,panes,create}.go` 和 `internal/core/client/terminal.go`。每个窗口有自己的客户端及只影响显示的 UI 状态，终端用 Tango `ui/terminal.View`。按审查确认的 Tango 接口接入重放及权威尺寸，建立拒绝前导后 live-only 重新接入路径。会话列表刷新及 RPC 在窗口事件循环外执行，再通过 `App.Post` 更新视图。通过 `go test ./...` 后提交。
 
 ### 6. macOS 验收、跨平台构建和报告
 

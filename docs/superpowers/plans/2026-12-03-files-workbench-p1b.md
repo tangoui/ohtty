@@ -13,11 +13,11 @@
 ## Global Constraints
 
 - 从 `feat/files-workbench-p1b` 的 P1a 基线 `aac9160` 执行。计划经审阅后进入实现。
-- 沿用 Tango 自绘 UI 和 ohtty 的中英文 i18n。新增可见或无障碍文案一律放在 `internal/i18n`。界面路径显示用 `inspectLabel`，身份、操作和持久化保留原路径字节。
+- 沿用 Tango 自绘 UI 和 ohtty 的中英文 i18n。新增可见或无障碍文案一律放在 `internal/core/i18n`。界面路径显示用 `inspectLabel`，身份、操作和持久化保留原路径字节。
 - 每个文件页最多 12 个文件标签，其中至多一个预览。每个文本标签各自使用一个 `editor.NewState`。ModelPool、分屏、拖出窗口、拖动排序、SFTP 改版、语言服务和 P2 AI 标记在本期范围之外。
 - 复用虚拟树 `fileTreeRows`、T69 的 `workspaceDocument`、P1a 的 `gitStatus` 和 `gitChangedLocked` → `updateGitVersions`。随标签数增加，定时文档请求数保持不变。可见文件的轮询间隔为 1.2 秒。
 - P1b 界面检查 `GitV1 | FilesWorkbenchV1 | FileDocumentV1 | FilesWorkbenchTabsV1` 全部可用。旧 daemon 继续走 P1a 单文件行为。沿用现有 IPC op 和文档保存帧。daemon 无 P1b 持久数据，偏好继续通过窗口设置写入。
-- `main.go` 是仓库根唯一 Go 文件。应用代码在 `internal/<module>`，单元测试随包，E2E 放 `e2e/`。实现提交用作者 `tango <903300326@qq.com>`，提交消息无 trailer。
+- `main.go` 是仓库根唯一 Go 文件。应用代码在 `internal/{ui,core}/<module>`，单元测试随包，E2E 放 `e2e/`。实现提交用作者 `tango <903300326@qq.com>`，提交消息无 trailer。
 - 桌面测试用临时 HOME、临时 Git 仓库、独立 `--data-dir`，隔离 Claude、Codex 和 SSH 配置。热升级场景沿用 README 的 `exec-clean`。截图写到仓库外的约定验收目录。
 
 ## Review Focus
@@ -34,23 +34,23 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `internal/ipc/{frame,inspection}.go`、`internal/daemon/inspection.go` | 能力协商与现有文档请求的可选字段，旧协议兼容。 |
-| `internal/daemon/workspace_document.go`、新建 `workspace_document_path*.go` | 根目录约束下的文件身份核对、结构化缺失结果与排他创建。 |
-| 新建 `internal/window/files_tabs.go` | 文件页所有者、标签顺序、当前项、预览替换、LRU 与标签生命周期。 |
-| 新建 `internal/window/files_tabbar.go` | 编辑区标签栏、键盘和无障碍交互。 |
-| `internal/window/{files,inspection,settings}.go` | 本地文件页挂载、既有文档 IPC 调度、按外层标签读写偏好。 |
-| `internal/window/{workspace_document,workspace_find,files_editor,sftp}.go`、新建 `files_watch.go` | 每标签编辑器、显示状态、保存和冲突、活跃标签检查。SFTP 调用适配共用预览显示状态。 |
-| 新建 `internal/window/files_leave.go`，修改 `{file_context,files_toolbar,files_git,tabs,window,page,tabbar,sessions,projects}.go` | 确认会销毁文件内容的操作，允许切换 ohtty 标签，复用原分页与关闭入口。 |
-| `internal/window/file_edit.go`、新建 `files_external.go` | 处理树操作、改名、废纸篓、缺失标签及另存。 |
-| `internal/i18n/locales/fileWorkspace.{en,zh-CN}.json` | 文件工作台界面及错误文案。 |
+| `internal/core/ipc/{frame,inspection}.go`、`internal/ui/daemon/inspection.go` | 能力协商与现有文档请求的可选字段，旧协议兼容。 |
+| `internal/ui/daemon/workspace_document.go`、新建 `workspace_document_path*.go` | 根目录约束下的文件身份核对、结构化缺失结果与排他创建。 |
+| 新建 `internal/ui/window/files_tabs.go` | 文件页所有者、标签顺序、当前项、预览替换、LRU 与标签生命周期。 |
+| 新建 `internal/ui/window/files_tabbar.go` | 编辑区标签栏、键盘和无障碍交互。 |
+| `internal/ui/window/{files,inspection,settings}.go` | 本地文件页挂载、既有文档 IPC 调度、按外层标签读写偏好。 |
+| `internal/ui/window/{workspace_document,workspace_find,files_editor,sftp}.go`、新建 `files_watch.go` | 每标签编辑器、显示状态、保存和冲突、活跃标签检查。SFTP 调用适配共用预览显示状态。 |
+| 新建 `internal/ui/window/files_leave.go`，修改 `{file_context,files_toolbar,files_git,tabs,window,page,tabbar,sessions,projects}.go` | 确认会销毁文件内容的操作，允许切换 ohtty 标签，复用原分页与关闭入口。 |
+| `internal/ui/window/file_edit.go`、新建 `files_external.go` | 处理树操作、改名、废纸篓、缺失标签及另存。 |
+| `internal/core/i18n/locales/fileWorkspace.{en,zh-CN}.json` | 文件工作台界面及错误文案。 |
 | 对应包的 `*_test.go` 与新建 `e2e/files_workbench_tabs_darwin_test.go` | 状态、协议、可见交互与截图验收。 |
 
 ## Task 1 — 扩展 T69 文档 IPC
 
 **Files**
 
-- Modify `internal/ipc/{frame,inspection,frame_test}.go`、`internal/daemon/{daemon,inspection,workspace_document,file_workspace_test}.go`。
-- Create `internal/daemon/workspace_document_path.go`、`workspace_document_path_unix.go`、`workspace_document_path_windows.go`、`workspace_document_path_other.go`。
+- Modify `internal/core/ipc/{frame,inspection,frame_test}.go`、`internal/ui/daemon/{daemon,inspection,workspace_document,file_workspace_test}.go`。
+- Create `internal/ui/daemon/workspace_document_path.go`、`workspace_document_path_unix.go`、`workspace_document_path_windows.go`、`workspace_document_path_other.go`。
 
 **Interfaces**
 
@@ -68,18 +68,18 @@
   }
   ```
 
-- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ipc ./internal/daemon -run 'Test(FilesWorkbenchTabsCapability|TrackedWorkspaceDocument|CreateWorkspaceDocument)' -count=1`，预期缺字段、能力位或 helper。
+- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/core/ipc ./internal/ui/daemon -run 'Test(FilesWorkbenchTabsCapability|TrackedWorkspaceDocument|CreateWorkspaceDocument)' -count=1`，预期缺字段、能力位或 helper。
 - [ ] **Step 3 — 实现跟踪。** 将结构化缺失限制在根目录和路径均通过验证后的 `fs.ErrNotExist`。文档身份从已打开的普通文件句柄取得，macOS/Linux 用设备和 inode，Windows 用卷序列号和文件索引。额外校验路径仍指向该对象，身份缺失时只处理可确认的缺失。旧路径缺失时，校验一个有明确旧路径对应的 P1a Git R 候选，并尝试在原父目录最多枚举 1024 项。只跟随根内、唯一且身份匹配的目标。原路径仍存在时，采用已有 revision 冲突规则。跨目录且没有 Git R 线索的外部移动按缺失处理，这是本计划对「被检测到」的范围选择。
 - [ ] **Step 4 — 实现另存写入。** 保留现有 `saveDocument` 的 revision 校验。仅协商新能力且 `DocumentCreate` 为真时允许空 revision 的排他创建。经已有 `inspectionPath`、`editPathInfo` 与根校验，限制到现有根内目录。写同目录临时文件，sync 后用 `renameInspectionFile` 排他发布。清理临时文件，对已存在目标返回本地化错误，成功沿用 `fileSaveMu` 和 Git 版本通知。跟踪模式的普通保存和另存均返回实际发布对象的 revision 和身份。普通保存遇到经确认的路径缺失时返回 `"missing"`，供任务 6 保留缓冲区。应用已协商的能力位后才接受跟踪和另存字段。
-- [ ] **Step 5 — 跑 Green。** 重跑 Step 2，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/ipc ./internal/daemon -run 'Test.*(Document|FileWorkspace|Inspection)' -count=1`，预期 PASS。
+- [ ] **Step 5 — 跑 Green。** 重跑 Step 2，再跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/core/ipc ./internal/ui/daemon -run 'Test.*(Document|FileWorkspace|Inspection)' -count=1`，预期 PASS。
 - [ ] **Step 6 — 提交。** 格式化并暂存本任务文件，提交 `feat: extend file document requests for workbench tabs`。
 
 ## Task 2 — 文件标签状态和独立编辑器
 
 **Files**
 
-- Create `internal/window/files_tabs.go`、`internal/window/files_tabs_test.go`、`internal/window/workspace_document_test.go`。
-- Modify `internal/window/{files,inspection,workspace_document,workspace_find,files_editor,files_toolbar,file_context,sftp,remote_file_actions}.go` 及 `internal/window/{files,files_editor,files_toolbar}_test.go` 中构造单文档状态的测试、`internal/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
+- Create `internal/ui/window/files_tabs.go`、`internal/ui/window/files_tabs_test.go`、`internal/ui/window/workspace_document_test.go`。
+- Modify `internal/ui/window/{files,inspection,workspace_document,workspace_find,files_editor,files_toolbar,file_context,sftp,remote_file_actions}.go` 及 `internal/ui/window/{files,files_editor,files_toolbar}_test.go` 中构造单文档状态的测试、`internal/core/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
 
 **Interfaces**
 
@@ -96,18 +96,18 @@
   }
   ```
 
-- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/window -run 'Test(FileTab(Rules|Limit)|WorkspaceDocumentPerTab|FileDocumentSaveReplyOwnership)' -count=1`，预期没有多标签状态和请求归属。
+- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window -run 'Test(FileTab(Rules|Limit)|WorkspaceDocumentPerTab|FileDocumentSaveReplyOwnership)' -count=1`，预期没有多标签状态和请求归属。
 - [ ] **Step 3 — 实现规则与文档状态。** 在窗口内用 `map[filePageKey]*fileTabGroup` 保存活动和已卸载的文件页。在组内先按原始相对路径找已打开项。单击新路径优先替换现有预览，固定打开可与预览共存，双击已有预览原地固定。新增超过 12 时用访问序号淘汰最久未使用的干净项，保存中的项暂不可淘汰。满额用 `fileWorkspace.tabLimit`（「请先保存或关闭一些文件」/ “Save or close some files first”）提示。当前项关闭后选择剩余最近使用项。所有清理路径只关闭对应 editor 和 diff 一次。将预览内容、editor、图像显示、查找、Markdown、保存状态和 revision 移至每标签文档。SFTP 共用预览显示状态并继续走只读入口。旧 daemon 使用单文件适配路径。
 - [ ] **Step 4 — 实现保存请求归属。** 文档操作显式带 owner 的 SessionID、TabID、根和文件路径。复用既有 IPC worker 和 UI 线程回调，构造显式 owner 的 `workspaceDocumentRequest(group *fileTabGroup, tab *fileTab, op string) ipc.Control`。文档写入按所有者、稳定 ID 和请求世代分发，切外层标签时保留其写入。读回包与 root/path 世代不匹配或标签已关闭时丢弃。保存前记录提交时的 AltVersion、内容和 revision，回包更新提交时的版本。已发出的保存在设置文档的成功、冲突或错误状态后调用 `done`。返回 false 表示未发请求。沿用无权限、二进制、大小、冲突和 Git 刷新路径。每次缓冲区变更后提升预览为固定，覆盖输入、粘贴、撤销前的第一次修改和查找替换。活动文档的 P1a 路径、Git 操作、行列和全局保存快捷键同步切换。
-- [ ] **Step 5 — 跑 Green。** 重跑 Step 2，再运行 `GOWORK=off CGO_ENABLED=1 go test ./internal/window ./internal/i18n -count=1`，预期 PASS。
+- [ ] **Step 5 — 跑 Green。** 重跑 Step 2，再运行 `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window ./internal/core/i18n -count=1`，预期 PASS。
 - [ ] **Step 6 — 提交。** 格式化并暂存本任务文件，提交 `feat: keep separate editor state for files workbench tabs`。
 
 ## Task 3 — 方案 C 标签栏与文件打开入口
 
 **Files**
 
-- Create `internal/window/files_tabbar.go`、`internal/window/files_tabbar_test.go`。
-- Modify `internal/window/{files,file_context,workspace_search,file_search}.go`、`internal/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
+- Create `internal/ui/window/files_tabbar.go`、`internal/ui/window/files_tabbar_test.go`。
+- Modify `internal/ui/window/{files,file_context,workspace_search,file_search}.go`、`internal/core/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
 
 **Interfaces**
 
@@ -123,18 +123,18 @@
   }
   ```
 
-- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/window -run 'Test(FileEditorTabsLayout|FileTreeTabClicks)' -count=1`，预期缺标签栏或双击仍只有原预览行为。
+- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window -run 'Test(FileEditorTabsLayout|FileTreeTabClicks)' -count=1`，预期缺标签栏或双击仍只有原预览行为。
 - [ ] **Step 3 — 实现标签栏。** 沿用 ohtty 顶部标签的选中、悬停、焦点、滚动和关闭视觉，缩成 26 px 紧凑内层行，使用 P1a 的容器背景与边框色。这样可以复用熟悉的交互与主题，同时按方案 C 给标题使用 `ui.Text(...).Italic()`，给右端留独立 18 px 命中区。Tango `Tabs` 的 `TabItem` 缺少单项标题样式和按悬停切换尾部图标的入口。用稳定文件 ID 作为 `ui.Key`，栏为 `a11y.RoleTabList`，项为 `a11y.RoleTab` 并提供选中状态、根相对路径、预览和未保存信息。左右键可切换项，关闭按钮可独立键盘访问。使用 `fileWorkspace.editorTabs`（「文件标签」/ “File tabs”）、`fileWorkspace.previewTab`（「预览」/ “Preview”）、`fileWorkspace.closeTab`（「关闭 {name}」/ “Close {name}”）及已有 `fileWorkspace.unsaved`。
 - [ ] **Step 4 — 接通树及搜索。** 文件叶子从现有 `ia.Clicks` 取单/双击，优先固定并复用同一打开计划。目录保留 `firstClickInFrame` 的去重。筛选、快速打开、全文搜索和右键预览统一走预览入口，保留行定位、Markdown 模式、父目录展开和 D 行 Git 路径。
-- [ ] **Step 5 — 跑 Green。** 重跑 Step 2 并跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/window -run 'Test(FileEditor|FileWorkbenchTreeLayout|FileNameFilter|FileTreeTabClicks)' -count=1`，预期 PASS。
+- [ ] **Step 5 — 跑 Green。** 重跑 Step 2 并跑 `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window -run 'Test(FileEditor|FileWorkbenchTreeLayout|FileNameFilter|FileTreeTabClicks)' -count=1`，预期 PASS。
 - [ ] **Step 6 — 提交。** 格式化并暂存本任务文件，提交 `feat: render files workbench editor tabs`。
 
 ## Task 4 — 每页偏好、延迟加载与可见标签轮询
 
 **Files**
 
-- Create `internal/window/files_watch.go`、`internal/window/files_watch_test.go`、`internal/window/files_tabs_preferences_test.go`。
-- Modify `internal/window/{files,files_tabs,inspection,settings,workspace_document,tabs,window,files_git,files_editor,projects}.go`。
+- Create `internal/ui/window/files_watch.go`、`internal/ui/window/files_watch_test.go`、`internal/ui/window/files_tabs_preferences_test.go`。
+- Modify `internal/ui/window/{files,files_tabs,inspection,settings,workspace_document,tabs,window,files_git,files_editor,projects}.go`。
 
 **Interfaces**
 
@@ -152,7 +152,7 @@
   }
   ```
 
-- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/window -run 'Test(FileTabsPreferences|FileTabsResumeDrafts|FileTabWatchRequests)' -count=1`，预期恢复只记一个文件或 watch 仍绑定到 singleton。
+- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window -run 'Test(FileTabsPreferences|FileTabsResumeDrafts|FileTabWatchRequests)' -count=1`，预期恢复只记一个文件或 watch 仍绑定到 singleton。
 - [ ] **Step 3 — 实现偏好和生命周期。** 使用窗口既有按 ohtty tab ID 持久化路径，用显式 owner 写入并克隆 slices，保留共享的 Git/视图设置。空组仍存非 nil 偏好。校验根和路径，路径去重、只留一个预览、限制 12 项，当前项非法时选首个有效项。将旧偏好在相同根下迁为预览。打开已有 Files 页中的定位请求直接走该页的打开入口。外层页与 session 切换时卸载树和隐藏视图，保留本窗口的文件标签组，不调用草稿确认；移除 P1b 普通标签切换、新建、会话切换、Git 跳转和「在终端打开」的退出确认，保留旧 daemon 的确认入口。在具体页或窗口真正关闭后清理对应组，保留销毁前的确认入口供任务 5 扩展。网络重连保留草稿，替换 client 后重新验证根和当前文档。
 - [ ] **Step 4 — 实现激活检查和轮询。** 冷恢复仅在根有效后读取当前项，其他项第一次被选中才发文档请求。切到已载入项以一次即时检查核对 revision 并重置下一次到期为 now+1200ms。可见页只有一个 watch 槽，读取或保存中的当前项合并检查。读请求上下文携带 owner、root、稳定 ID 和世代；离开可见页取消读轮询、保留已经发送的 save。启用 P1b 时读取携带 `TrackDocument: true`，返回身份留在该文档中。一次 document 响应同时作为首次加载或激活检查，后台标签的请求数保持为零。保留 Ctrl/Cmd+S 和冲突面板行为。
 - [ ] **Step 5 — 跑 Green。** 重跑 Step 2 和任务 2 的保存回包归属测试，预期 PASS。
@@ -162,8 +162,8 @@
 
 **Files**
 
-- Create `internal/window/files_leave.go`、`internal/window/files_leave_test.go`。
-- Modify `internal/window/{files,files_tabs,files_tabbar,file_context,files_toolbar,files_git,files_editor,workspace_document,tabs,tabbar,window,page,projects,sessions,files_toolbar_test}.go`、`internal/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
+- Create `internal/ui/window/files_leave.go`、`internal/ui/window/files_leave_test.go`。
+- Modify `internal/ui/window/{files,files_tabs,files_tabbar,file_context,files_toolbar,files_git,files_editor,workspace_document,tabs,tabbar,window,page,projects,sessions,files_toolbar_test}.go`、`internal/core/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
 
 **Interfaces**
 
@@ -181,19 +181,19 @@
   }
   ```
 
-- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/window -run 'Test(FileLeave(Single|Multiple)|FileRootChangeDrafts|FileWorkbenchNavigationKeepsDraftOnCancel)' -count=1`，预期旧对话框只知道当前单一文档。
+- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window -run 'Test(FileLeave(Single|Multiple)|FileRootChangeDrafts|FileWorkbenchNavigationKeepsDraftOnCancel)' -count=1`，预期旧对话框只知道当前单一文档。
 - [ ] **Step 3 — 实现替换对话框。** 把待执行操作和目标列表移到窗口。单个标签的关闭或替换用现有「保存 / 不保存 / 取消」。整页离开即使只有一个草稿也使用列表与 `fileWorkspace.saveAll`（「全部保存」/ “Save All”）、`fileWorkspace.discardAll`（「全部放弃」/ “Discard All”）、取消。滚动列表使用转义后的路径，跨页同名时显示页根。已有保存未完成时等同一请求回包。保存队列每次发一个 IPC，失败、冲突或仍有新编辑时停在该项并显示原因，保留已完成的结果。允许取消后切到失败标签处理冲突。只在全部选中项干净或用户明确放弃后执行操作。存盘、取消及 Escape 回调清除待执行操作一次。
 - [ ] **Step 4 — 接入销毁入口。** 刷新、gitignore 和隐藏文件使用当前文件页的所有草稿，确认后保留标签身份及选择，清除已确认放弃的内容和过期读取状态。换行与仅改动只改显示。关闭顶层 Files 标签及其批量关闭操作按具体 IDs 收集，包括不在前台的页；关闭 session 收集其所有页；关闭窗口收集该窗口全部页；退出串联所有打开窗口的确认后再调用原有 Quit。旧 daemon 对照现有 P1a 关闭与离开路径。
 - [ ] **Step 5 — 接入根目录变更。** 对会修改同一 Files tab.Directory 的 pin，先用现有 `resolveFilePath` 获得规范目标，按整页确认，在 pin 成功后按路径分段转换根内标签并关闭根外标签。用 `filepath.Rel` 与 `filepath.IsLocal` 检查边界，不用字符串前缀。防止 daemon 状态广播先于 pin 回包时重复重载或提前丢弃。目标根不匹配时保留草稿供重新确认；取消或失败时无状态提交。回会话目录沿用 daemon 创建或复用目标 Files 标签的行为，按普通外层切换处理。
-- [ ] **Step 6 — 跑 Green。** 重跑 Step 2 和 `GOWORK=off CGO_ENABLED=1 go test ./internal/window ./internal/i18n -count=1`，预期 PASS。
+- [ ] **Step 6 — 跑 Green。** 重跑 Step 2 和 `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window ./internal/core/i18n -count=1`，预期 PASS。
 - [ ] **Step 7 — 提交。** 格式化并暂存本任务文件，提交 `feat: confirm unsaved files before closing or reloading`。
 
 ## Task 6 — 改名跟随、删除保留草稿和另存
 
 **Files**
 
-- Create `internal/window/files_external.go`、`internal/window/files_external_test.go`。
-- Modify `internal/window/{files,files_tabs,files_watch,files_leave,file_edit,files_editor,workspace_document,files_git}.go`、`internal/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
+- Create `internal/ui/window/files_external.go`、`internal/ui/window/files_external_test.go`。
+- Modify `internal/ui/window/{files,files_tabs,files_watch,files_leave,file_edit,files_editor,workspace_document,files_git}.go`、`internal/core/i18n/locales/fileWorkspace.{en,zh-CN}.json`。
 
 **Interfaces**
 
@@ -209,7 +209,7 @@
   }
   ```
 
-- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/window -run 'TestFileTabs(Rename|Missing|SaveAs)' -count=1`，预期当前文件操作会重置 preview 或把缺失当通用错误。
+- [ ] **Step 2 — 跑 Red。** `GOWORK=off CGO_ENABLED=1 go test ./internal/ui/window -run 'TestFileTabs(Rename|Missing|SaveAs)' -count=1`，预期当前文件操作会重置 preview 或把缺失当通用错误。
 - [ ] **Step 3 — 处理写操作和外部回包。** 沿用任务 2 的所有者分发处理 rename/trash 回包，即使外层页面已经切换。按源根与路径分段匹配受影响的标签，目录包含其所有后代。相关文件正在保存时先等回包，防止旧路径写入与操作交错。本地 rename/trash 可以携带未保存内容继续执行，更新路径或标记缺失。刷新目录和 Git 标记时不重置无关标签。创建文件仍可打开新预览，创建目录保持编辑区。存在与改名目标相同的未保存标签时保留其原草稿，并报告冲突；禁止保存覆盖其文件。跟随外部改名时以返回路径重定位同一个 tab，按旧 revision 处理同次外部内容变更。活跃文档检查只提供一个已知 Git rename 候选；未观察过的路径缺失直接走缺失流程。
 - [ ] **Step 4 — 实现删除提示及另存。** 清洁标签立即关闭并更新偏好，脏标签保留并固定，使用 `fileWorkspace.deleted`（「文件已删除」/ “File deleted”）、`fileWorkspace.saveAs`（「另存为…」/ “Save As…”）和 `fileWorkspace.saveAsPath`（「当前根目录内的新文件路径」/ “New file path within this folder”）。在当前根目录内用相对路径输入，建议同目录带 `-copy` 的文件名。用 `DocumentCreate` 保存至不存在的目标。成功后重绑同一标签的路径、revision 和身份，更新选择与偏好。缺失仍有草稿时，普通保存以及确认中的「保存」引导另存，批量保存等该项处理完再继续。取消或失败保留草稿。若旧名出现别的对象，继续保留待另存状态；只有已验证为同一对象的改名可以解除。延用单可见标签的 1.2 秒检查，不额外扫描各文件。
 - [ ] **Step 5 — 跑 Green。** 重跑 Step 2、任务 4 的轮询计数与任务 5 的批量保存测试，预期 PASS。
